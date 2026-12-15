@@ -2,7 +2,7 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { AppNotification } from '@zelo/shared';
-import { equipment, maintenanceTasks, notifications, properties, serviceRecords } from '../../db/schema';
+import { equipment, maintenanceTasks, notifications, properties, propertyMembers, serviceRecords } from '../../db/schema';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
 export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -32,6 +32,11 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       .innerJoin(
         properties,
         eq(properties.id, sql`coalesce(${maintenanceTasks.propertyId}, ${equipment.propertyId}, ${serviceRecords.propertyId})`),
+      )
+      // Só avisos de imóveis a que a pessoa ainda tem acesso.
+      .innerJoin(
+        propertyMembers,
+        and(eq(propertyMembers.propertyId, properties.id), eq(propertyMembers.userId, user.id)),
       )
       .where(eq(notifications.userId, user.id))
       .orderBy(desc(notifications.createdAt))

@@ -1,0 +1,396 @@
+import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import {
+  addDays,
+  defaultFeatures,
+  todayIn,
+  type FinanceSummary,
+  type InvitePreview,
+  type PendingInvite,
+  type PropertyMember,
+  type PublicDossier,
+  type ServiceRecord,
+} from '@zelo/shared';
+import { notifications, propertyInvites, serviceRecords } from '../src/db/schema';
+import { csvCell } from '../src/modules/finance/routes';
+import { pdfText } from '../src/modules/dossiers/pdf';
+import { sealPendingRecords } from '../src/modules/records/seal';
+import { runReminderScan } from '../src/modules/notifications/reminders';
+import { setupTestApp, tokenFromEmail, validUser } from './helpers';
+
+const t = setupTestApp();
+const today = todayIn('America/Sao_Paulo');
+type Client = Awaited<ReturnType<typeof t.client>>;
+
+async function account(email: string, name = 'Pessoa') {
+  const c = await t.client();
+  const res = await c.post('/api/auth/register', { ...validUser, name, email });
+  expect(res.statusCode).toBe(201);
+  return c;
+}
+
+async function setup() {
+  const owner = await account('dona@exemplo.com', 'Dona Ana');
+  const res = await owner.post('/api/properties', { name: 'Casa da Praia', kind: 'house', features: defaultFeatures('house') });
+  return { owner, propertyId: res.json().property.id as string };
+}
+
+/** Convida e devolve o token do link enviado por e-mail. */
+async function invite(owner: Client, propertyId: string, email: string, role: 'editor' | 'viewer' = 'editor') {
+  t.mailer.outbox.length = 0;
+  const res = await owner.post(`/api/properties/${propertyId}/invites`, { email, role });
+  expect(res.statusCode).toBe(201);
+  const mail = t.mailer.outbox.at(-1)!;
+  expect(mail.to).toBe(email);
+  return { invite: res.json().invite as PendingInvite, token: tokenFromEmail(mail.text) };
+}
+
+async function members(c: Client, propertyId: string) {
+  return (await c.get(`/api/properties/${propertyId}/members`)).json().members as PropertyMember[];
+}
+
+describe('compartilhamento', () => {
+  it('convidado aceita com a conta do e-mail certo e passa a ver o imóvel', async () => {
+    const { owner, propertyId } = await setup();
+    const { token } = await invite(owner, propertyId, 'bia@exemplo.com', 'editor');
+
+    // Antes de entrar, o link já mostra do que se trata.
+    const anon = await t.client();
+    const preview = await anon.get(`/api/invites/preview?token=${token}`);
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json().invite as InvitePreview).toMatchObject({
+      kind: 'member',
+      propertyName: 'Casa da Praia',
+      invitedByName: 'Dona Ana',
+      email: 'bia@exemplo.com',
+      role: 'editor',
+    });
+
+    // Sem login não aceita; com outra conta também não.
+    expect((await anon.post('/api/invites/accept', { token })).statusCode).toBe(401);
+    const other = await account('outra@exemplo.com');
+    const wrong = await other.post('/api/invites/accept', { token });
+    expect(wrong.statusCode).toBe(403);
+    expect(wrong.json().error.message).toContain('bia@exemplo.com');
+
+    const bia = await account('bia@exemplo.com', 'Bia');
+    const ok = await bia.post('/api/invites/accept', { token });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ propertyId, kind: 'member' });
+
+    const list = (await bia.get('/api/properties')).json().properties;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: propertyId, role: 'editor', memberCount: 2 });
+    // O link aceito também confirma o e-mail.
+    expect((await bia.get('/api/auth/me')).json().user.emailVerified).toBe(true);
+
+    // O mesmo link não serve de novo.
+    expect((await bia.post('/api/invites/accept', { token })).statusCode).toBe(400);
+    expect((await anon.get(`/api/invites/preview?token=${token}`)).statusCode).toBe(400);
+  });
+
+  it('papéis: editor registra mas não convida; leitor só vê; e-mails só para o dono', async () => {
+    const { owner, propertyId } = await setup();
+    const ed = await invite(owner, propertyId, 'editor@exemplo.com', 'editor');
+    const vi = await invite(owner, propertyId, 'leitor@exemplo.com', 'viewer');
+    const editor = await account('editor@exemplo.com', 'Edu');
+    const viewer = await account('leitor@exemplo.com', 'Lia');
+    await editor.post('/api/invites/accept', { token: ed.token });
+    await viewer.post('/api/invites/accept', { token: vi.token });
+
+    const rec = { title: 'Pintura da fachada', category: 'structure', performedOn: today };
+    expect((await editor.post(`/api/properties/${propertyId}/records`, rec)).statusCode).toBe(201);
+    expect((await viewer.post(`/api/properties/${propertyId}/records`, rec)).statusCode).toBe(403);
+    expect((await editor.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).statusCode).toBe(403);
+    expect((await editor.delete(`/api/properties/${propertyId}`)).statusCode).toBe(403);
+    expect((await viewer.get(`/api/properties/${propertyId}/finance`)).statusCode).toBe(200);
+    expect((await editor.get(`/api/properties/${propertyId}/dossiers`)).statusCode).toBe(403);
+
+    const seenByOwner = await members(owner, propertyId);
+    expect(seenByOwner.map((m) => m.role)).toEqual(['owner', 'editor', 'viewer']);
+    expect(seenByOwner.every((m) => m.email)).toBe(true);
+    const seenByViewer = await members(viewer, propertyId);
+    expect(seenByViewer.filter((m) => !m.isYou).every((m) => m.email === null)).toBe(true);
+  });
+
+  it('dono muda papel e remove; membro sai sozinho; quem sai deixa de ver avisos', async () => {
+    const { owner, propertyId } = await setup();
+    const { token } = await invite(owner, propertyId, 'bia@exemplo.com', 'viewer');
+    const bia = await account('bia@exemplo.com');
+    await bia.post('/api/invites/accept', { token });
+    const biaId = (await bia.get('/api/auth/me')).json().user.id as string;
+    const ownerId = (await owner.get('/api/auth/me')).json().user.id as string;
+
+    expect((await owner.patch(`/api/properties/${propertyId}/members/${biaId}`, { role: 'editor' })).json()).toEqual({ role: 'editor' });
+    // O dono não rebaixa a si mesmo nem sai: precisa transferir.
+    expect((await owner.patch(`/api/properties/${propertyId}/members/${ownerId}`, { role: 'viewer' })).statusCode).toBe(403);
+    expect((await owner.delete(`/api/properties/${propertyId}/members/${ownerId}`)).statusCode).toBe(403);
+    // Membro não remove outros.
+    expect((await bia.delete(`/api/properties/${propertyId}/members/${ownerId}`)).statusCode).toBe(403);
+
+    // Avisos do imóvel chegam para todos os membros...
+    await runReminderScan({ db: t.db, mailer: t.mailer, config: (await t.appPromise).config }, new Date(`${addDays(today, 400)}T15:00:00Z`));
+    expect((await bia.get('/api/notifications')).json().notifications.length).toBeGreaterThan(0);
+
+    // ...e somem quando a pessoa sai.
+    expect((await bia.delete(`/api/properties/${propertyId}/members/${biaId}`)).statusCode).toBe(204);
+    expect((await bia.get('/api/notifications')).json()).toMatchObject({ notifications: [], unread: 0 });
+    expect(await t.db.$count(notifications, eq(notifications.userId, biaId))).toBe(0);
+    expect((await bia.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
+  });
+
+  it('convites: não duplica, respeita limites e pode ser cancelado', async () => {
+    const { owner, propertyId } = await setup();
+    const first = await invite(owner, propertyId, 'bia@exemplo.com');
+    const second = await invite(owner, propertyId, 'bia@exemplo.com', 'viewer');
+    // Reconvidar substitui o convite anterior.
+    const pending = (await owner.get(`/api/properties/${propertyId}/invites`)).json().invites as PendingInvite[];
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ email: 'bia@exemplo.com', role: 'viewer' });
+    const anon = await t.client();
+    expect((await anon.get(`/api/invites/preview?token=${first.token}`)).statusCode).toBe(400);
+
+    // Já é membro: conflito.
+    const self = await owner.post(`/api/properties/${propertyId}/invites`, { email: 'dona@exemplo.com', role: 'viewer' });
+    expect(self.statusCode).toBe(409);
+
+    expect((await owner.delete(`/api/invites/${second.invite.id}`)).statusCode).toBe(204);
+    expect((await anon.get(`/api/invites/preview?token=${second.token}`)).statusCode).toBe(400);
+
+    // Convite expirado não serve.
+    const third = await invite(owner, propertyId, 'caio@exemplo.com');
+    await t.db.update(propertyInvites).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(propertyInvites.id, third.invite.id));
+    const caio = await account('caio@exemplo.com');
+    expect((await caio.post('/api/invites/accept', { token: third.token })).statusCode).toBe(400);
+
+    // Quem não é membro não vê nem cancela convites (e não descobre que o imóvel existe).
+    expect((await caio.get(`/api/properties/${propertyId}/invites`)).statusCode).toBe(404);
+    expect((await caio.delete(`/api/invites/${third.invite.id}`)).statusCode).toBe(404);
+  });
+});
+
+describe('transferência', () => {
+  it('passa a propriedade com todo o histórico; vendedor fica como leitor; demais saem', async () => {
+    const { owner, propertyId } = await setup();
+    const rec = (await owner.post(`/api/properties/${propertyId}/records`, { title: 'Troca do aquecedor', category: 'climate', performedOn: today }))
+      .json().record as ServiceRecord;
+    await sealPendingRecords(t.db, 0);
+
+    const ed = await invite(owner, propertyId, 'familia@exemplo.com', 'editor');
+    const familia = await account('familia@exemplo.com');
+    await familia.post('/api/invites/accept', { token: ed.token });
+    const pendingMember = await invite(owner, propertyId, 'tio@exemplo.com', 'viewer');
+
+    // Não dá para transferir para si mesmo.
+    const toSelf = await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'dona@exemplo.com' });
+    expect(toSelf.statusCode).toBe(400);
+
+    t.mailer.outbox.length = 0;
+    const tr = await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com', keepAccess: true });
+    expect(tr.statusCode).toBe(201);
+    expect(t.mailer.outbox[0]!.subject).toContain('Transferência');
+    const token = tokenFromEmail(t.mailer.outbox[0]!.text);
+
+    const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
+    const preview = (await buyer.get(`/api/invites/preview?token=${token}`)).json().invite as InvitePreview;
+    expect(preview).toMatchObject({ kind: 'transfer', role: 'owner', keepAccess: true, recordsCount: 1 });
+
+    t.mailer.outbox.length = 0;
+    const ok = await buyer.post('/api/invites/accept', { token });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ propertyId, kind: 'transfer' });
+    // O vendedor recebe a confirmação.
+    expect(t.mailer.outbox.map((m) => m.to)).toEqual(['dona@exemplo.com']);
+
+    const after = await members(buyer, propertyId);
+    expect(after.map((m) => [m.email, m.role])).toEqual([
+      ['comprador@exemplo.com', 'owner'],
+      ['dona@exemplo.com', 'viewer'],
+    ]);
+    // A família do vendedor perdeu o acesso; convites antigos foram cancelados.
+    expect((await familia.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
+    expect((await (await t.client()).get(`/api/invites/preview?token=${pendingMember.token}`)).statusCode).toBe(400);
+
+    // O histórico selado veio junto, com a cadeia íntegra.
+    const history = (await buyer.get(`/api/properties/${propertyId}/records`)).json().records as ServiceRecord[];
+    expect(history.map((r) => r.id)).toEqual([rec.id]);
+    expect((await buyer.get(`/api/properties/${propertyId}/records/verify`)).json().report.ok).toBe(true);
+
+    // O antigo dono agora só lê.
+    expect((await owner.delete(`/api/properties/${propertyId}`)).statusCode).toBe(403);
+    expect((await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'x@exemplo.com' })).statusCode).toBe(403);
+  });
+
+  it('sem manter acesso, o vendedor sai; uma nova transferência substitui a anterior', async () => {
+    const { owner, propertyId } = await setup();
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'a@exemplo.com' });
+    const firstToken = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'b@exemplo.com' });
+    const secondToken = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+
+    const a = await account('a@exemplo.com');
+    expect((await a.post('/api/invites/accept', { token: firstToken })).statusCode).toBe(400);
+    const b = await account('b@exemplo.com');
+    expect((await b.post('/api/invites/accept', { token: secondToken })).statusCode).toBe(200);
+    expect((await owner.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
+    expect((await b.get(`/api/properties/${propertyId}`)).json().property).toMatchObject({ role: 'owner', memberCount: 1 });
+  });
+
+  it('um membro que compra o imóvel vira proprietário sem duplicar o vínculo', async () => {
+    const { owner, propertyId } = await setup();
+    const { token: memberToken } = await invite(owner, propertyId, 'filho@exemplo.com', 'viewer');
+    const filho = await account('filho@exemplo.com');
+    await filho.post('/api/invites/accept', { token: memberToken });
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'filho@exemplo.com' });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    expect((await filho.post('/api/invites/accept', { token })).statusCode).toBe(200);
+    expect((await members(filho, propertyId)).map((m) => m.role)).toEqual(['owner']);
+  });
+});
+
+describe('gastos', () => {
+  it('soma por ano, categoria e prestador e separa preventivo de corretivo', async () => {
+    const { owner, propertyId } = await setup();
+    const task = (await owner.get(`/api/properties/${propertyId}/tasks`)).json().tasks[0];
+    await owner.post(`/api/tasks/${task.id}/complete`, { doneOn: '2025-03-10', costCents: 20000 });
+    const provider = (await owner.post(`/api/properties/${propertyId}/providers`, { name: 'Elétrica Silva' })).json().provider;
+    await owner.post(`/api/properties/${propertyId}/records`, {
+      title: 'Troca do disjuntor',
+      category: 'electrical',
+      performedOn: '2025-07-02',
+      providerId: provider.id,
+      costCents: 35000,
+    });
+    await owner.post(`/api/properties/${propertyId}/records`, { title: '=HYPERLINK("x")', category: 'other', performedOn: '2024-01-15', costCents: 5000 });
+    await owner.post(`/api/properties/${propertyId}/records`, { title: 'Visita sem custo', category: 'other', performedOn: '2025-08-01' });
+    const voided = (
+      await owner.post(`/api/properties/${propertyId}/records`, { title: 'Lançado errado', category: 'other', performedOn: '2025-08-01', costCents: 99999 })
+    ).json().record as ServiceRecord;
+    await owner.post(`/api/records/${voided.id}/seal`);
+    await owner.post(`/api/records/${voided.id}/void`, { reason: 'Valor digitado errado' });
+
+    const all = (await owner.get(`/api/properties/${propertyId}/finance`)).json().finance as FinanceSummary;
+    expect(all).toMatchObject({
+      year: null,
+      years: [2025, 2024],
+      totalCents: 60000,
+      preventiveCents: 20000,
+      correctiveCents: 40000,
+      count: 4,
+      withoutCost: 1,
+    });
+    expect(all.byYear).toEqual([
+      { year: 2024, totalCents: 5000, preventiveCents: 0, correctiveCents: 5000, count: 1 },
+      { year: 2025, totalCents: 55000, preventiveCents: 20000, correctiveCents: 35000, count: 3 },
+    ]);
+    expect(all.byProvider[0]).toEqual({ providerName: 'Elétrica Silva', totalCents: 35000, count: 1 });
+    expect(all.byMonth).toEqual([]);
+
+    const y2025 = (await owner.get(`/api/properties/${propertyId}/finance?year=2025`)).json().finance as FinanceSummary;
+    expect(y2025.totalCents).toBe(55000);
+    expect(y2025.byMonth).toHaveLength(12);
+    expect(y2025.byMonth[6]).toEqual({ month: 7, preventiveCents: 0, correctiveCents: 35000 });
+    expect(y2025.byCategory.map((c) => c.category)).toContain('electrical');
+
+    const csv = await owner.get(`/api/properties/${propertyId}/finance/export.csv`);
+    expect(csv.statusCode).toBe(200);
+    expect(csv.headers['content-type']).toContain('text/csv');
+    expect(csv.headers['content-disposition']).toContain('zelo-gastos-casa-da-praia.csv');
+    const lines = csv.body.replace(/^﻿/, '').trim().split('\r\n');
+    expect(lines[0]).toBe('Data;Serviço;Categoria;Prestador;Valor (R$);Tipo;Garantia até;Selo nº');
+    expect(lines).toHaveLength(5); // cabeçalho + 4 (o anulado fica de fora)
+    expect(csv.body).toContain('02/07/2025;Troca do disjuntor;Elétrica;Elétrica Silva;350,00;Corretiva / avulsa');
+    // Fórmulas viram texto.
+    expect(csv.body).toContain(`"'=HYPERLINK(""x"")"`);
+  });
+
+  it('csvCell neutraliza fórmulas e escapa separadores', () => {
+    expect(csvCell('=1+1')).toBe("'=1+1");
+    expect(csvCell('-5')).toBe("'-5");
+    expect(csvCell('a;b')).toBe('"a;b"');
+    expect(csvCell('diz "oi"')).toBe('"diz ""oi"""');
+    expect(csvCell(null)).toBe('');
+  });
+});
+
+describe('dossiê', () => {
+  async function sealedHistory() {
+    const s = await setup();
+    for (const title of ['Limpeza da caixa d’água', 'Revisão elétrica 🔌']) {
+      await s.owner.post(`/api/properties/${s.propertyId}/records`, { title, category: 'hydraulic', performedOn: today, costCents: 12345 });
+    }
+    await sealPendingRecords(t.db, 0);
+    return s;
+  }
+
+  it('gera o PDF, guarda e a página pública confirma que nada mudou', async () => {
+    const { owner, propertyId } = await sealedHistory();
+    const res = await owner.post(`/api/properties/${propertyId}/dossiers`, { includeCosts: true });
+    expect(res.statusCode).toBe(201);
+    const dossier = res.json().dossier;
+    expect(dossier).toMatchObject({ recordsCount: 2, includeCosts: true, revokedAt: null });
+    expect(dossier.code).toMatch(/^[2-9A-HJKMNP-Z]{12}$/);
+
+    const pdf = await owner.get(`/api/dossiers/${dossier.id}/pdf`);
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect(pdf.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+    // Baixar de novo devolve o mesmo arquivo.
+    expect((await owner.get(`/api/dossiers/${dossier.id}/pdf`)).rawPayload.equals(pdf.rawPayload)).toBe(true);
+
+    // Qualquer pessoa com o código confere, aceitando hífens e minúsculas.
+    const anon = await t.client();
+    const formatted = dossier.code.toLowerCase().match(/.{4}/g).join('-');
+    const pub = await anon.get(`/api/public/dossiers/${formatted}`);
+    expect(pub.statusCode).toBe(200);
+    const body = pub.json().dossier as Extract<PublicDossier, { status: 'active' }>;
+    expect(body).toMatchObject({ status: 'active', intact: true, recordsCount: 2, newerRecords: 0 });
+    expect(body.property.name).toBe('Casa da Praia');
+    expect(body.records.map((r) => r.seq)).toEqual([1, 2]);
+    // A página pública não mostra valores.
+    expect(JSON.stringify(body)).not.toContain('12345');
+
+    // Novos serviços depois da emissão não invalidam o dossiê.
+    await owner.post(`/api/properties/${propertyId}/records`, { title: 'Novo serviço', category: 'other', performedOn: today });
+    await sealPendingRecords(t.db, 0);
+    const later = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
+    expect(later).toMatchObject({ intact: true, newerRecords: 1 });
+    expect(later.records).toHaveLength(2);
+
+    // Mexer num registro selado (direto no banco) é detectado.
+    await t.db.update(serviceRecords).set({ costCents: 1 }).where(eq(serviceRecords.sealSeq, 1));
+    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.intact).toBe(false);
+  });
+
+  it('revogar mostra o aviso na verificação; só o dono gera e baixa', async () => {
+    const { owner, propertyId } = await sealedHistory();
+    const dossier = (await owner.post(`/api/properties/${propertyId}/dossiers`, {})).json().dossier;
+    const stranger = await account('estranho@exemplo.com');
+    expect((await stranger.get(`/api/dossiers/${dossier.id}/pdf`)).statusCode).toBe(404);
+    expect((await stranger.post(`/api/dossiers/${dossier.id}/revoke`)).statusCode).toBe(404);
+
+    expect((await owner.post(`/api/dossiers/${dossier.id}/revoke`)).json().dossier.revokedAt).not.toBeNull();
+    const pub = (await (await t.client()).get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
+    expect(pub).toMatchObject({ status: 'revoked', code: dossier.code });
+    expect(pub.property).toBeUndefined();
+
+    expect((await stranger.get('/api/public/dossiers/AAAA-BBBB-CCCC')).statusCode).toBe(404);
+    expect((await stranger.get('/api/public/dossiers/nada')).statusCode).toBe(404);
+    const list = (await owner.get(`/api/properties/${propertyId}/dossiers`)).json().dossiers;
+    expect(list).toHaveLength(1);
+  });
+
+  it('limita a geração a 10 por hora por imóvel', async () => {
+    const { owner, propertyId } = await setup();
+    for (let i = 0; i < 10; i++) {
+      expect((await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).statusCode).toBe(201);
+    }
+    expect((await owner.post(`/api/properties/${propertyId}/dossiers`, {})).statusCode).toBe(429);
+  });
+
+  it('pdfText mantém os acentos e troca o que a fonte não tem', () => {
+    expect(pdfText('Instalação elétrica — ação “ok”')).toBe('Instalação elétrica — ação “ok”');
+    expect(pdfText('Tomada 🔌 → nova')).toBe('Tomada ? nova');
+    expect(pdfText('Casa 🏠')).toBe('Casa');
+  });
+});

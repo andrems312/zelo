@@ -127,3 +127,53 @@ ${section('Garantias acabando', warranties, '#1a5c4c')}
     html,
   };
 }
+
+const ROLE_TEXT = { editor: 'registrar serviços e acompanhar o plano', viewer: 'acompanhar o plano e o histórico' } as const;
+
+export function propertyInviteMessage(
+  to: string,
+  inviterName: string,
+  propertyName: string,
+  role: 'editor' | 'viewer',
+  url: string,
+): MailMessage {
+  const intro = `${inviterName} convidou você para ${ROLE_TEXT[role]} do imóvel "${propertyName}" no Zelo, o histórico digital de manutenção da casa.`;
+  const outro = `O convite vale por 7 dias e só pode ser aceito com uma conta no Zelo usando este e-mail (${to}). Se você não esperava este convite, ignore esta mensagem.`;
+  return {
+    to,
+    subject: `${inviterName} compartilhou "${propertyName}" com você no Zelo`,
+    text: `${intro}\n\nAceite aqui: ${url}\n\n${outro}`,
+    html: layout({ title: 'Você recebeu um convite', intro, cta: 'Ver convite', url, outro }),
+  };
+}
+
+export function propertyTransferMessage(to: string, sellerName: string, propertyName: string, url: string): MailMessage {
+  const intro = `${sellerName} quer transferir para você o imóvel "${propertyName}" no Zelo, com todo o histórico de manutenção, fotos, notas e garantias. Ao aceitar, você passa a ser o proprietário do registro.`;
+  const outro = `A transferência vale por 7 dias e só pode ser aceita com uma conta no Zelo usando este e-mail (${to}). Se você não reconhece este pedido, ignore esta mensagem.`;
+  return {
+    to,
+    subject: `Transferência do imóvel "${propertyName}" no Zelo`,
+    text: `${intro}\n\nVeja os detalhes e aceite: ${url}\n\n${outro}`,
+    html: layout({ title: 'Um imóvel está sendo transferido para você', intro, cta: 'Ver transferência', url, outro }),
+  };
+}
+
+export function transferCompletedMessage(
+  to: string,
+  name: string,
+  buyerName: string,
+  propertyName: string,
+  keptAccess: boolean,
+  url: string,
+): MailMessage {
+  const intro = `Olá, ${name}! ${buyerName} aceitou a transferência do imóvel "${propertyName}". O histórico agora pertence a essa conta.`;
+  const outro = keptAccess
+    ? 'Você continua com acesso de leitura ao histórico, enquanto o novo proprietário permitir.'
+    : 'Você não tem mais acesso a este imóvel no Zelo.';
+  return {
+    to,
+    subject: `Transferência de "${propertyName}" concluída`,
+    text: `${intro}\n\n${outro}\n\n${url}`,
+    html: layout({ title: 'Transferência concluída', intro, cta: 'Abrir o Zelo', url, outro }),
+  };
+}

@@ -105,6 +105,8 @@ export interface PropertySummary {
   handoverDate: IsoDate | null;
   features: string[];
   role: MemberRole;
+  /** Pessoas com acesso, contando o proprietário. */
+  memberCount: number;
   createdAt: string;
   stats: { total: number; overdue: number; dueSoon: number; nextDueDate: IsoDate | null };
 }

@@ -13,7 +13,15 @@ export type AuditAction =
   | 'password_changed'
   | 'session_revoked'
   | 'profile_updated'
-  | 'account_deleted';
+  | 'account_deleted'
+  | 'property_invite_sent'
+  | 'property_invite_accepted'
+  | 'property_member_removed'
+  | 'property_left'
+  | 'property_transfer_started'
+  | 'property_transferred'
+  | 'dossier_created'
+  | 'dossier_revoked';
 
 export async function audit(
   db: Db,

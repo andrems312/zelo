@@ -107,6 +107,9 @@ export async function listPropertiesForUser(
       dueSoon: sql<number>`count(${maintenanceTasks.id}) filter (where ${maintenanceTasks.active} and ${maintenanceTasks.nextDueDate} >= ${today} and ${maintenanceTasks.nextDueDate} <= ${soon})`.mapWith(
         Number,
       ),
+      memberCount: sql<number>`(select count(*) from ${propertyMembers} pm where pm.property_id = ${properties.id})`.mapWith(
+        Number,
+      ),
       nextDueDate: sql<string | null>`min(${maintenanceTasks.nextDueDate}) filter (where ${maintenanceTasks.active} and ${maintenanceTasks.nextDueDate} >= ${today})`,
     })
     .from(propertyMembers)
@@ -127,7 +130,7 @@ export async function listPropertiesForUser(
 export function toSummary(
   p: Property,
   role: MemberRole,
-  stats: { total: number; overdue: number; dueSoon: number; nextDueDate: string | null },
+  stats: { total: number; overdue: number; dueSoon: number; nextDueDate: string | null; memberCount?: number },
 ): PropertySummary {
   return {
     id: p.id,
@@ -139,6 +142,7 @@ export function toSummary(
     handoverDate: p.handoverDate,
     features: p.features,
     role,
+    memberCount: stats.memberCount ?? 1,
     createdAt: p.createdAt.toISOString(),
     stats: { total: stats.total, overdue: stats.overdue, dueSoon: stats.dueSoon, nextDueDate: stats.nextDueDate },
   };

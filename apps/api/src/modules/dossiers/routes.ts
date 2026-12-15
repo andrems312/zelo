@@ -1,0 +1,309 @@
+import { randomInt, randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
+import {
+  createDossierInput,
+  DOSSIER_CODE_ALPHABET,
+  DOSSIER_CODE_LENGTH,
+  DOSSIERS_PER_HOUR,
+  normalizeDossierCode,
+  todayIn,
+  type Category,
+  type Dossier,
+  type PublicDossier,
+} from '@zelo/shared';
+import {
+  attachments,
+  dossiers,
+  equipment,
+  maintenanceTasks,
+  properties,
+  serviceRecords,
+  users,
+  type DossierRow,
+} from '../../db/schema';
+import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { audit } from '../../lib/audit';
+import { errors } from '../../lib/errors';
+import type { Storage } from '../../lib/storage';
+import { currentAuth, requireAuth } from '../../plugins/auth';
+import { verifyProperty } from '../records/seal';
+import { renderDossierPdf } from './pdf';
+
+const idParams = z.object({ id: z.uuid() });
+const MAX_PHOTOS = 12;
+const MAX_DOSSIER_BYTES = 80 * 1024 * 1024;
+
+export function generateDossierCode() {
+  let code = '';
+  for (let i = 0; i < DOSSIER_CODE_LENGTH; i++) code += DOSSIER_CODE_ALPHABET[randomInt(DOSSIER_CODE_ALPHABET.length)];
+  return code;
+}
+
+function toDossier(row: DossierRow & { createdByName: string | null }): Dossier {
+  return {
+    id: row.id,
+    code: row.code,
+    recordsCount: row.recordsCount,
+    headHash: row.headHash,
+    includeCosts: row.includeCosts,
+    includePhotos: row.includePhotos,
+    sizeBytes: row.sizeBytes,
+    createdAt: row.createdAt.toISOString(),
+    createdByName: row.createdByName,
+    revokedAt: row.revokedAt?.toISOString() ?? null,
+  };
+}
+
+async function readAll(storage: Storage, key: string, maxBytes: number): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of storage.get(key)) {
+      size += (chunk as Buffer).length;
+      if (size > maxBytes) return null;
+      chunks.push(chunk as Buffer);
+    }
+  } catch {
+    return null;
+  }
+  return Buffer.concat(chunks);
+}
+
+export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { db, storage, config } = app;
+
+  await app.register(async (instance) => {
+    const scoped = instance.withTypeProvider<ZodTypeProvider>();
+    scoped.addHook('preHandler', requireAuth);
+
+    scoped.get('/properties/:id/dossiers', { schema: { params: idParams } }, async (req) => {
+      const { user } = currentAuth(req);
+      await requirePropertyRole(db, user.id, req.params.id, 'owner');
+      const rows = await db
+        .select({ dossier: dossiers, createdByName: users.name })
+        .from(dossiers)
+        .leftJoin(users, eq(users.id, dossiers.createdById))
+        .where(eq(dossiers.propertyId, req.params.id))
+        .orderBy(desc(dossiers.createdAt))
+        .limit(50);
+      return { dossiers: rows.map((r) => toDossier({ ...r.dossier, createdByName: r.createdByName })) };
+    });
+
+    /** Gera o PDF na hora e guarda como foi emitido: baixar de novo devolve exatamente o mesmo arquivo. */
+    scoped.post(
+      '/properties/:id/dossiers',
+      { schema: { params: idParams, body: createDossierInput } },
+      async (req, reply) => {
+        const { user } = currentAuth(req);
+        const propertyId = req.params.id;
+        await requirePropertyRole(db, user.id, propertyId, 'owner');
+        const { includeCosts, includePhotos } = req.body;
+
+        const recent = await db.$count(
+          dossiers,
+          and(eq(dossiers.propertyId, propertyId), gt(dossiers.createdAt, sql`now() - interval '1 hour'`)),
+        );
+        if (recent >= DOSSIERS_PER_HOUR) {
+          throw errors.rateLimited(`Limite de ${DOSSIERS_PER_HOUR} dossiês por hora. Tente de novo mais tarde.`);
+        }
+
+        const property = (await db.query.properties.findFirst({ where: eq(properties.id, propertyId) }))!;
+        const today = todayIn(user.timezone);
+        const [tasks, sealed, unsealedCount, equipmentRows] = await Promise.all([
+          db.select().from(maintenanceTasks).where(eq(maintenanceTasks.propertyId, propertyId)),
+          db
+            .select()
+            .from(serviceRecords)
+            .where(and(eq(serviceRecords.propertyId, propertyId), isNotNull(serviceRecords.sealSeq)))
+            .orderBy(asc(serviceRecords.sealSeq)),
+          db.$count(
+            serviceRecords,
+            and(eq(serviceRecords.propertyId, propertyId), isNull(serviceRecords.sealSeq), isNull(serviceRecords.voidedAt)),
+          ),
+          db.select().from(equipment).where(eq(equipment.propertyId, propertyId)).orderBy(asc(equipment.name)),
+        ]);
+
+        const ids = sealed.map((r) => r.id);
+        const files = ids.length
+          ? await db
+              .select()
+              .from(attachments)
+              .where(inArray(attachments.recordId, ids))
+              .orderBy(desc(attachments.createdAt))
+          : [];
+        const fileCount = new Map<string, number>();
+        for (const f of files) fileCount.set(f.recordId!, (fileCount.get(f.recordId!) ?? 0) + 1);
+
+        const photos: { data: Buffer; caption: string }[] = [];
+        if (includePhotos) {
+          const byId = new Map(sealed.map((r) => [r.id, r]));
+          const candidates = files
+            .filter((f) => (f.mimeType === 'image/jpeg' || f.mimeType === 'image/png') && !byId.get(f.recordId!)?.voidedAt)
+            .sort((a, b) => byId.get(b.recordId!)!.performedOn.localeCompare(byId.get(a.recordId!)!.performedOn));
+          for (const f of candidates.slice(0, MAX_PHOTOS)) {
+            const data = await readAll(storage, f.storageKey, 16 * 1024 * 1024);
+            const r = byId.get(f.recordId!)!;
+            const [y, m, d] = r.performedOn.split('-');
+            if (data) photos.push({ data, caption: `${d}/${m}/${y} · ${r.title}` });
+          }
+        }
+
+        const head = sealed.at(-1);
+        const code = generateDossierCode();
+        const createdAt = new Date();
+        const pdf = await renderDossierPdf({
+          code,
+          createdAt,
+          generatedByName: user.name,
+          verifyUrl: `${config.APP_URL}/verificar/${code}`,
+          property,
+          today,
+          tasks,
+          records: sealed.map((r) => ({ ...r, attachmentCount: fileCount.get(r.id) ?? 0 })),
+          unsealedCount,
+          equipment: equipmentRows,
+          photos,
+          includeCosts,
+          headHash: head?.sealHash ?? null,
+        });
+
+        const id = randomUUID();
+        const storageKey = `properties/${propertyId}/dossiers/${id}`;
+        const stored = await storage.put(storageKey, Readable.from(pdf), MAX_DOSSIER_BYTES);
+        const [row] = await db
+          .insert(dossiers)
+          .values({
+            id,
+            propertyId,
+            code,
+            headHash: head?.sealHash ?? null,
+            recordsCount: head?.sealSeq ?? 0,
+            includeCosts,
+            includePhotos,
+            storageKey,
+            sizeBytes: stored.sizeBytes,
+            createdById: user.id,
+            createdAt,
+          })
+          .returning();
+        await audit(db, req, 'dossier_created', { userId: user.id, subject: propertyId, metadata: { code } });
+        return reply.status(201).send({ dossier: toDossier({ ...row!, createdByName: user.name }) });
+      },
+    );
+
+    scoped.get('/dossiers/:id/pdf', { schema: { params: idParams } }, async (req, reply) => {
+      const { user } = currentAuth(req);
+      const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
+      const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
+      const property = await db.query.properties.findFirst({ where: eq(properties.id, item.propertyId) });
+      const slug = (property?.name ?? 'imovel')
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .toLowerCase()
+        .slice(0, 40);
+      return reply
+        .header('content-type', 'application/pdf')
+        .header('content-disposition', `attachment; filename="dossie-${slug || 'imovel'}-${item.code}.pdf"`)
+        .header('cache-control', 'private, no-store')
+        .header('x-content-type-options', 'nosniff')
+        .send(storage.get(item.storageKey));
+    });
+
+    /** Revogar não apaga o PDF de quem já recebeu, mas a página de verificação passa a dizer que foi revogado. */
+    scoped.post('/dossiers/:id/revoke', { schema: { params: idParams } }, async (req) => {
+      const { user } = currentAuth(req);
+      const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
+      const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
+      const [updated] = await db
+        .update(dossiers)
+        .set({ revokedAt: sql`coalesce(${dossiers.revokedAt}, now())` })
+        .where(eq(dossiers.id, item.id))
+        .returning();
+      await audit(db, req, 'dossier_revoked', { userId: user.id, subject: item.propertyId, metadata: { code: item.code } });
+      return { dossier: toDossier({ ...updated!, createdByName: null }) };
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Verificação pública: quem recebeu o PDF confere se o histórico continua o mesmo.
+  // -------------------------------------------------------------------------
+  app.get(
+    '/public/dossiers/:code',
+    {
+      schema: { params: z.object({ code: z.string().max(40) }) },
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+    },
+    async (req, reply): Promise<{ dossier: PublicDossier }> => {
+      const code = normalizeDossierCode(req.params.code);
+      const row = code ? await db.query.dossiers.findFirst({ where: eq(dossiers.code, code) }) : undefined;
+      if (!row) throw errors.notFound('Não encontramos um dossiê com esse código. Confira se digitou certo.');
+      reply.header('cache-control', 'no-store');
+      reply.header('x-robots-tag', 'noindex');
+
+      if (row.revokedAt) {
+        return {
+          dossier: {
+            status: 'revoked',
+            code: row.code,
+            createdAt: row.createdAt.toISOString(),
+            revokedAt: row.revokedAt.toISOString(),
+          },
+        };
+      }
+
+      const property = (await db.query.properties.findFirst({ where: eq(properties.id, row.propertyId) }))!;
+      const report = await verifyProperty(db, storage, row.propertyId, { checkFiles: false });
+      const records = await db
+        .select({
+          seq: serviceRecords.sealSeq,
+          performedOn: serviceRecords.performedOn,
+          title: serviceRecords.title,
+          category: serviceRecords.category,
+          providerName: serviceRecords.providerName,
+          hash: serviceRecords.sealHash,
+          voidedAt: serviceRecords.voidedAt,
+        })
+        .from(serviceRecords)
+        .where(and(eq(serviceRecords.propertyId, row.propertyId), lte(serviceRecords.sealSeq, row.recordsCount)))
+        .orderBy(asc(serviceRecords.sealSeq));
+      const [{ total } = { total: 0 }] = await db
+        .select({ total: count() })
+        .from(serviceRecords)
+        .where(and(eq(serviceRecords.propertyId, row.propertyId), isNotNull(serviceRecords.sealSeq)));
+
+      const lastHash = records.at(-1)?.hash ?? null;
+      const intact =
+        !report.problems.some((p) => p.seq <= row.recordsCount) &&
+        records.length === row.recordsCount &&
+        lastHash === row.headHash;
+
+      return {
+        dossier: {
+          status: 'active',
+          code: row.code,
+          createdAt: row.createdAt.toISOString(),
+          property: { name: property.name, city: property.city, state: property.state },
+          recordsCount: row.recordsCount,
+          headHash: row.headHash,
+          intact,
+          newerRecords: Math.max(0, total - row.recordsCount),
+          records: records.map((r) => ({
+            seq: r.seq!,
+            performedOn: r.performedOn,
+            title: r.title,
+            category: r.category as Category,
+            providerName: r.providerName,
+            hash: r.hash!,
+            // A anulação acontece depois do selo e não altera o conteúdo selado.
+            voided: r.voidedAt !== null,
+          })),
+        },
+      };
+    },
+  );
+};

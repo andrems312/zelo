@@ -1,0 +1,192 @@
+import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
+import { z } from 'zod';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { CATEGORIES, type Category, type FinanceSummary } from '@zelo/shared';
+import { properties, serviceRecords } from '../../db/schema';
+import { requirePropertyRole } from '../../lib/access';
+import { currentAuth, requireAuth } from '../../plugins/auth';
+
+const params = z.object({ id: z.uuid() });
+const query = z.object({ year: z.coerce.number().int().min(1900).max(2200).optional() });
+
+/** Serviço ligado ao plano de manutenção = preventivo; o resto (reparos, avulsos) = corretivo. */
+const isPreventive = sql<boolean>`(${serviceRecords.taskId} is not null or ${serviceRecords.completionId} is not null)`;
+const yearOf = sql<number>`extract(year from ${serviceRecords.performedOn})::int`;
+const cents = (expr: SQL) => sql<number>`coalesce(sum(${expr}), 0)::bigint`.mapWith(Number);
+
+/** Evita que planilhas interpretem um texto como fórmula (injeção de CSV). */
+export function csvCell(value: string | number | null | undefined) {
+  if (value === null || value === undefined) return '';
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[";\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function brDate(iso: string) {
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+export const financeRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { db } = app;
+  app.addHook('preHandler', requireAuth);
+
+  app.get('/properties/:id/finance', { schema: { params, querystring: query } }, async (req): Promise<{ finance: FinanceSummary }> => {
+    const { user } = currentAuth(req);
+    const propertyId = req.params.id;
+    await requirePropertyRole(db, user.id, propertyId, 'viewer');
+    const year = req.query.year ?? null;
+
+    const base = and(eq(serviceRecords.propertyId, propertyId), isNull(serviceRecords.voidedAt));
+    const scoped = year === null ? base : and(base, sql`${yearOf} = ${year}`);
+    const withCost = and(scoped, sql`${serviceRecords.costCents} is not null`);
+
+    const byYear = await db
+      .select({
+        year: yearOf,
+        totalCents: cents(sql`${serviceRecords.costCents}`),
+        preventiveCents: cents(sql`case when ${isPreventive} then ${serviceRecords.costCents} end`),
+        correctiveCents: cents(sql`case when not ${isPreventive} then ${serviceRecords.costCents} end`),
+        count: sql<number>`count(*)::int`,
+      })
+      .from(serviceRecords)
+      .where(base)
+      .groupBy(yearOf)
+      .orderBy(asc(yearOf));
+
+    const [totals] = await db
+      .select({
+        totalCents: cents(sql`${serviceRecords.costCents}`),
+        preventiveCents: cents(sql`case when ${isPreventive} then ${serviceRecords.costCents} end`),
+        correctiveCents: cents(sql`case when not ${isPreventive} then ${serviceRecords.costCents} end`),
+        count: sql<number>`count(*)::int`,
+        withoutCost: sql<number>`count(*) filter (where ${serviceRecords.costCents} is null)::int`,
+      })
+      .from(serviceRecords)
+      .where(scoped);
+
+    const byCategory = await db
+      .select({
+        category: serviceRecords.category,
+        totalCents: cents(sql`${serviceRecords.costCents}`),
+        count: sql<number>`count(*)::int`,
+      })
+      .from(serviceRecords)
+      .where(withCost)
+      .groupBy(serviceRecords.category)
+      .orderBy(sql`2 desc`);
+
+    // Serviços sem prestador formam um grupo à parte (nome null).
+    const providerName = sql<string | null>`nullif(trim(${serviceRecords.providerName}), '')`;
+    const byProvider = await db
+      .select({
+        providerName,
+        totalCents: cents(sql`${serviceRecords.costCents}`),
+        count: sql<number>`count(*)::int`,
+      })
+      .from(serviceRecords)
+      .where(withCost)
+      .groupBy(providerName)
+      .orderBy(sql`2 desc`)
+      .limit(9);
+
+    let byMonth: FinanceSummary['byMonth'] = [];
+    if (year !== null) {
+      const monthOf = sql<number>`extract(month from ${serviceRecords.performedOn})::int`;
+      const rows = await db
+        .select({
+          month: monthOf,
+          preventiveCents: cents(sql`case when ${isPreventive} then ${serviceRecords.costCents} end`),
+          correctiveCents: cents(sql`case when not ${isPreventive} then ${serviceRecords.costCents} end`),
+        })
+        .from(serviceRecords)
+        .where(scoped)
+        .groupBy(monthOf);
+      byMonth = Array.from({ length: 12 }, (_, i) => {
+        const row = rows.find((r) => r.month === i + 1);
+        return { month: i + 1, preventiveCents: row?.preventiveCents ?? 0, correctiveCents: row?.correctiveCents ?? 0 };
+      });
+    }
+
+    return {
+      finance: {
+        year,
+        years: byYear.map((y) => y.year).reverse(),
+        totalCents: totals!.totalCents,
+        preventiveCents: totals!.preventiveCents,
+        correctiveCents: totals!.correctiveCents,
+        count: totals!.count,
+        withoutCost: totals!.withoutCost,
+        byYear,
+        byMonth,
+        byCategory: byCategory.map((c) => ({ ...c, category: (c.category in CATEGORIES ? c.category : 'other') as Category })),
+        byProvider,
+      },
+    };
+  });
+
+  /** Planilha dos serviços (separador ";" e vírgula decimal, como o Excel em português espera). */
+  app.get(
+    '/properties/:id/finance/export.csv',
+    { schema: { params, querystring: query }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const { user } = currentAuth(req);
+      const propertyId = req.params.id;
+      await requirePropertyRole(db, user.id, propertyId, 'viewer');
+      const year = req.query.year;
+      const property = await db.query.properties.findFirst({ where: eq(properties.id, propertyId) });
+
+      const rows = await db
+        .select({
+          performedOn: serviceRecords.performedOn,
+          title: serviceRecords.title,
+          category: serviceRecords.category,
+          providerName: serviceRecords.providerName,
+          costCents: serviceRecords.costCents,
+          preventive: isPreventive,
+          warrantyUntil: serviceRecords.warrantyUntil,
+          sealSeq: serviceRecords.sealSeq,
+        })
+        .from(serviceRecords)
+        .where(
+          and(
+            eq(serviceRecords.propertyId, propertyId),
+            isNull(serviceRecords.voidedAt),
+            year ? sql`${yearOf} = ${year}` : undefined,
+          ),
+        )
+        .orderBy(asc(serviceRecords.performedOn), asc(serviceRecords.createdAt));
+
+      const header = ['Data', 'Serviço', 'Categoria', 'Prestador', 'Valor (R$)', 'Tipo', 'Garantia até', 'Selo nº'];
+      const lines = rows.map((r) =>
+        [
+          brDate(r.performedOn),
+          r.title,
+          CATEGORIES[r.category as Category] ?? r.category,
+          r.providerName,
+          r.costCents === null ? '' : (r.costCents / 100).toFixed(2).replace('.', ','),
+          r.preventive ? 'Preventiva (plano)' : 'Corretiva / avulsa',
+          r.warrantyUntil ? brDate(r.warrantyUntil) : '',
+          r.sealSeq ?? '',
+        ]
+          .map(csvCell)
+          .join(';'),
+      );
+      // BOM no início: o Excel reconhece o UTF-8 e mostra os acentos certos.
+      const csv = `﻿${[header.join(';'), ...lines].join('\r\n')}\r\n`;
+      const slug = (property?.name ?? 'imovel')
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .toLowerCase()
+        .slice(0, 40);
+      const filename = `zelo-gastos-${slug || 'imovel'}${year ? `-${year}` : ''}.csv`;
+      return reply
+        .header('content-type', 'text/csv; charset=utf-8')
+        .header('content-disposition', `attachment; filename="${filename}"`)
+        .header('cache-control', 'private, no-store')
+        .send(csv);
+    },
+  );
+};

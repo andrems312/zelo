@@ -111,7 +111,16 @@ export async function sealPendingRecords(db: Db, afterHours: number, now = new D
  * Refaz as contas de todos os registros selados de um imóvel e confere os arquivos guardados.
  * Detecta conteúdo alterado no banco, registros removidos ou reordenados e arquivos trocados.
  */
-export async function verifyProperty(db: Db, storage: Storage, propertyId: string): Promise<IntegrityReport> {
+/**
+ * Refaz os selos e confere a corrente. Com `checkFiles`, também relê cada arquivo guardado
+ * (mais lento); sem ele, confere só os hashes dos anexos registrados no banco.
+ */
+export async function verifyProperty(
+  db: Db,
+  storage: Storage,
+  propertyId: string,
+  { checkFiles = true }: { checkFiles?: boolean } = {},
+): Promise<IntegrityReport> {
   const records = await db
     .select()
     .from(serviceRecords)
@@ -135,7 +144,7 @@ export async function verifyProperty(db: Db, storage: Storage, propertyId: strin
     const hash = computeSealHash(r, recFiles, { seq, prevHash: r.sealPrevHash, sealedAt: r.sealedAt! });
     if (hash !== r.sealHash) problems.push({ recordId: r.id, seq, issue: 'content_changed' });
 
-    for (const f of recFiles) {
+    for (const f of checkFiles ? recFiles : []) {
       const actual = await storage.hash(f.storageKey);
       if (actual === null) problems.push({ recordId: r.id, seq, issue: 'file_missing', detail: f.filename });
       else if (actual !== f.sha256) problems.push({ recordId: r.id, seq, issue: 'file_changed', detail: f.filename });

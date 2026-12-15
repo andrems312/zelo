@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Home, MapPin, Plus } from 'lucide-react';
+import { ChevronRight, Home, MapPin, Plus, Users } from 'lucide-react';
 import { PROPERTY_KIND_LABEL, todayIn } from '@zelo/shared';
 import { buttonClass } from '@/components/ui/button';
 import { Alert, Card, PageHeader } from '@/components/ui/misc';
@@ -59,6 +59,12 @@ export function PropertiesPage() {
                 <HealthRing value={healthPercent(p.stats.total, p.stats.overdue)} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-lg font-semibold text-stone-900">{p.name}</p>
+                  {(p.role !== 'owner' || p.memberCount > 1) && (
+                    <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800">
+                      <Users className="size-3" aria-hidden />
+                      {p.role !== 'owner' ? 'Compartilhado com você' : `Compartilhado · ${p.memberCount} pessoas`}
+                    </p>
+                  )}
                   <p className="mt-0.5 flex items-center gap-1 truncate text-sm text-stone-500">
                     {PROPERTY_KIND_LABEL[p.kind]}
                     {p.city && (

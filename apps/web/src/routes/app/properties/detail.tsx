@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Check, ClipboardList, ListChecks, MapPin, Plus } from 'lucide-react';
+import { ArrowLeft, Check, ClipboardList, FileText, ListChecks, MapPin, Plus, Users } from 'lucide-react';
 import {
   PROPERTY_KIND_LABEL,
   addDays,
@@ -33,6 +33,10 @@ import { CategoryIcon, DueBadge, EmptyState, HealthRing, healthPercent } from '@
 import { EquipmentTab } from '@/features/records/equipment-tab';
 import { HistoryTab } from '@/features/records/history-tab';
 import { ProvidersTab } from '@/features/records/providers-tab';
+import { meQuery } from '@/features/auth/queries';
+import { DossierDialog } from '@/features/sharing/dossier';
+import { FinanceTab } from '@/features/sharing/finance-tab';
+import { LeaveCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -40,6 +44,7 @@ export function PropertyDetailPage() {
   const { propertyId } = useParams({ from: '/app/imoveis/$propertyId' });
   const { aba } = useSearch({ from: '/app/imoveis/$propertyId' });
   const property = useQuery(propertyQuery(propertyId));
+  const [dialog, setDialog] = useState<'people' | 'dossier' | null>(null);
 
   if (property.isPending) {
     return (
@@ -92,7 +97,25 @@ export function PropertyDetailPage() {
             </span>
           </p>
         </div>
+        <div className="flex w-full gap-2 sm:w-auto">
+          <Button variant="secondary" className="flex-1 sm:flex-none" onClick={() => setDialog('people')}>
+            <Users className="size-4" aria-hidden />
+            {p.memberCount > 1 ? `${p.memberCount} pessoas` : 'Compartilhar'}
+          </Button>
+          {p.role === 'owner' && (
+            <Button variant="secondary" className="flex-1 sm:flex-none" onClick={() => setDialog('dossier')}>
+              <FileText className="size-4" aria-hidden /> Dossiê PDF
+            </Button>
+          )}
+        </div>
       </div>
+      {p.role !== 'owner' && (
+        <p className="-mt-3 mb-5 text-sm text-stone-500">
+          Compartilhado com você · {p.role === 'editor' ? 'você pode registrar serviços' : 'acesso só de leitura'}
+        </p>
+      )}
+      <PeopleDialog property={p} open={dialog === 'people'} onClose={() => setDialog(null)} />
+      {p.role === 'owner' && <DossierDialog property={p} open={dialog === 'dossier'} onClose={() => setDialog(null)} />}
 
       <nav
         className="-mx-4 mb-6 flex gap-1 overflow-x-auto border-b border-stone-200 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0"
@@ -102,6 +125,7 @@ export function PropertyDetailPage() {
           [
             ['plano', 'Plano'],
             ['historico', 'Histórico'],
+            ['gastos', 'Gastos'],
             ['equipamentos', 'Equipamentos'],
             ['prestadores', 'Prestadores'],
             ['sobre', 'Sobre o imóvel'],
@@ -126,6 +150,7 @@ export function PropertyDetailPage() {
 
       {tab === 'plano' && <PlanTab property={p} canEdit={canEdit} />}
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={canEdit} />}
+      {tab === 'gastos' && <FinanceTab propertyId={p.id} />}
       {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'prestadores' && <ProvidersTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'sobre' && <AboutTab property={p} canEdit={canEdit} />}
@@ -318,6 +343,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
   const navigate = useNavigate();
   const update = useUpdateProperty(property.id);
   const remove = useDeleteProperty(property.id);
+  const me = useQuery(meQuery);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [values, setValues] = useState<PropertyFormValues>({
@@ -382,6 +408,9 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
           </div>
         )}
       </form>
+
+      {property.role === 'owner' && <TransferCard property={property} />}
+      {property.role !== 'owner' && me.data && <LeaveCard property={property} userId={me.data.id} />}
 
       {property.role === 'owner' && (
         <Card className="ring-red-200">

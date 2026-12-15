@@ -140,7 +140,12 @@ export const propertyMembers = pgTable(
     role: memberRole().notNull(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.propertyId, t.userId] }), index('property_members_user_id_idx').on(t.userId)],
+  (t) => [
+    primaryKey({ columns: [t.propertyId, t.userId] }),
+    index('property_members_user_id_idx').on(t.userId),
+    // Todo imóvel tem exatamente um proprietário; a transferência troca um pelo outro.
+    uniqueIndex('property_members_one_owner').on(t.propertyId).where(sql`${t.role} = 'owner'`),
+  ],
 );
 
 export const maintenanceTasks = pgTable(
@@ -346,3 +351,73 @@ export type ProviderRow = typeof providers.$inferSelect;
 export type EquipmentRow = typeof equipment.$inferSelect;
 export type ServiceRecordRow = typeof serviceRecords.$inferSelect;
 export type AttachmentRow = typeof attachments.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Compartilhamento, transferência e dossiês
+// ---------------------------------------------------------------------------
+
+export const inviteKind = pgEnum('invite_kind', ['member', 'transfer']);
+
+/**
+ * Convites por e-mail. `member` dá acesso de editor ou leitor; `transfer` passa a propriedade
+ * do imóvel (com todo o histórico) para outra conta, como uma passagem de escritura.
+ * Só o hash do token fica no banco; o link vale por 7 dias e uma única vez.
+ */
+export const propertyInvites = pgTable(
+  'property_invites',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    kind: inviteKind().notNull(),
+    email: text().notNull(),
+    role: memberRole().notNull(),
+    /** Transferência: o vendedor continua com acesso de leitura. */
+    keepAccess: boolean().notNull().default(false),
+    tokenHash: text().notNull(),
+    invitedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    acceptedAt: timestamp({ withTimezone: true }),
+    acceptedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    revokedAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('property_invites_token_hash_unique').on(t.tokenHash),
+    index('property_invites_property_idx').on(t.propertyId, t.createdAt),
+    // No máximo uma transferência pendente por imóvel.
+    uniqueIndex('property_invites_one_transfer')
+      .on(t.propertyId)
+      .where(sql`${t.kind} = 'transfer' and ${t.acceptedAt} is null and ${t.revokedAt} is null`),
+  ],
+);
+
+/**
+ * Dossiês emitidos. O PDF fica guardado como foi gerado; o código impresso nele leva à página
+ * pública de verificação, que confere se o histórico ainda bate com o selo da emissão (`headHash`).
+ */
+export const dossiers = pgTable(
+  'dossiers',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    code: text().notNull(),
+    /** Selo do último registro incluído; null se ainda não havia registros selados. */
+    headHash: text(),
+    recordsCount: integer().notNull(),
+    includeCosts: boolean().notNull(),
+    includePhotos: boolean().notNull(),
+    storageKey: text().notNull(),
+    sizeBytes: integer().notNull(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [uniqueIndex('dossiers_code_unique').on(t.code), index('dossiers_property_idx').on(t.propertyId, t.createdAt)],
+);
+
+export type PropertyInviteRow = typeof propertyInvites.$inferSelect;
+export type DossierRow = typeof dossiers.$inferSelect;

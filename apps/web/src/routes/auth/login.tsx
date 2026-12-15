@@ -27,7 +27,7 @@ export function LoginPage() {
       footer={
         <>
           Ainda não tem conta?{' '}
-          <Link to="/criar-conta" className="font-semibold text-brand-700 hover:underline">
+          <Link to="/criar-conta" search={{ redirect: search.redirect }} className="font-semibold text-brand-700 hover:underline">
             Criar conta grátis
           </Link>
         </>

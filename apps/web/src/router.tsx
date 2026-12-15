@@ -29,6 +29,9 @@ const PropertiesPage = lazyRouteComponent(() => import('@/routes/app/properties/
 const NewPropertyPage = lazyRouteComponent(() => import('@/routes/app/properties/new'), 'NewPropertyPage');
 const PropertyDetailPage = lazyRouteComponent(() => import('@/routes/app/properties/detail'), 'PropertyDetailPage');
 const AgendaPage = lazyRouteComponent(() => import('@/routes/app/agenda'), 'AgendaPage');
+const InvitePage = lazyRouteComponent(() => import('@/routes/public/invite'), 'InvitePage');
+const VerifyDossierPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierPage');
+const VerifyDossierFormPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierFormPage');
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -59,7 +62,8 @@ const loginRoute = createRoute({
 const registerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/criar-conta',
-  beforeLoad: ({ context }) => redirectIfAuthenticated({ context, search: {} }),
+  validateSearch: z.object({ redirect: z.string().optional(), email: z.string().max(254).optional() }),
+  beforeLoad: redirectIfAuthenticated,
   component: RegisterPage,
 });
 
@@ -81,6 +85,26 @@ const verifyRoute = createRoute({
   path: '/verificar-email',
   validateSearch: z.object({ token: z.string().optional() }),
   component: VerifyEmailPage,
+});
+
+/** Link do e-mail de convite ou transferência: funciona com ou sem login. */
+const inviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/convite',
+  validateSearch: z.object({ token: z.string().optional() }),
+  component: InvitePage,
+});
+
+/** Página pública para quem recebeu um dossiê conferir a autenticidade. */
+const verifyDossierFormRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/verificar',
+  component: VerifyDossierFormPage,
+});
+const verifyDossierRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/verificar/$code',
+  component: VerifyDossierPage,
 });
 
 const termsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/termos', component: TermsPage });
@@ -106,7 +130,7 @@ const propertyRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/imoveis/$propertyId',
   validateSearch: z.object({
-    aba: z.enum(['plano', 'historico', 'equipamentos', 'prestadores', 'sobre']).optional().catch(undefined),
+    aba: z.enum(['plano', 'historico', 'gastos', 'equipamentos', 'prestadores', 'sobre']).optional().catch(undefined),
   }),
   component: PropertyDetailPage,
 });
@@ -119,6 +143,9 @@ const routeTree = rootRoute.addChildren([
   forgotRoute,
   resetRoute,
   verifyRoute,
+  inviteRoute,
+  verifyDossierFormRoute,
+  verifyDossierRoute,
   termsRoute,
   privacyRoute,
   appRoute.addChildren([appHomeRoute, settingsRoute, propertiesRoute, newPropertyRoute, propertyRoute, agendaRoute]),

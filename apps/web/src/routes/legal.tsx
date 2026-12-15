@@ -93,6 +93,22 @@ export function PrivacyPage() {
           removidos antes do envio.
         </li>
         <li>Enviar e-mails essenciais, como confirmação de cadastro e redefinição de senha.</li>
+        <li>
+          Enviar convites e pedidos de transferência para os e-mails que você indicar. Esses e-mails são usados apenas
+          para o convite e ficam guardados enquanto ele existir.
+        </li>
+      </ul>
+      <h2>Compartilhamento e dossiê</h2>
+      <ul>
+        <li>
+          As pessoas que você convida veem os dados do imóvel conforme o tipo de acesso. Ao transferir o imóvel, o novo
+          proprietário recebe todo o histórico, inclusive fotos, documentos e contatos de prestadores.
+        </li>
+        <li>
+          Quem tem o código de um dossiê que você emitiu vê, na página de verificação, o nome, a cidade do imóvel e a lista
+          de serviços selados (título, data, categoria e prestador), sem valores. Você pode revogar o dossiê a qualquer
+          momento.
+        </li>
       </ul>
       <h2>O que não fazemos</h2>
       <p>Não vendemos seus dados e não os compartilhamos para publicidade.</p>

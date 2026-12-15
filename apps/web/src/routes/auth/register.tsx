@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { PASSWORD_MIN_LENGTH, registerInput } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Checkbox, Field } from '@/components/ui/field';
@@ -6,16 +6,18 @@ import { Alert } from '@/components/ui/misc';
 import { useRegister } from '@/features/auth/queries';
 import { useForm } from '@/lib/use-form';
 import { AuthLayout } from './auth-layout';
+import { safeRedirect } from './login';
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const search = useSearch({ from: '/criar-conta' });
   const register = useRegister();
   const form = useForm({
     schema: registerInput,
-    initial: { name: '', email: '', password: '', acceptTerms: false as unknown as true },
+    initial: { name: '', email: search.email ?? '', password: '', acceptTerms: false as unknown as true },
     onSubmit: async (data) => {
       await register.mutateAsync(data);
-      await navigate({ to: '/app', replace: true });
+      await navigate({ to: safeRedirect(search.redirect), replace: true });
     },
   });
 
@@ -26,7 +28,7 @@ export function RegisterPage() {
       footer={
         <>
           Já tem conta?{' '}
-          <Link to="/entrar" className="font-semibold text-brand-700 hover:underline">
+          <Link to="/entrar" search={{ redirect: search.redirect }} className="font-semibold text-brand-700 hover:underline">
             Entrar
           </Link>
         </>

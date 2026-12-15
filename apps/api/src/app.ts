@@ -17,11 +17,14 @@ import { authRoutes } from './modules/auth/routes';
 import { accountRoutes } from './modules/account/routes';
 import { agendaRoutes } from './modules/agenda/routes';
 import { attachmentRoutes } from './modules/attachments/routes';
+import { dossierRoutes } from './modules/dossiers/routes';
 import { equipmentRoutes } from './modules/equipment/routes';
+import { financeRoutes } from './modules/finance/routes';
 import { notificationRoutes } from './modules/notifications/routes';
 import { propertyRoutes } from './modules/properties/routes';
 import { providerRoutes } from './modules/providers/routes';
 import { recordRoutes } from './modules/records/routes';
+import { sharingRoutes } from './modules/sharing/routes';
 import { taskRoutes } from './modules/tasks/routes';
 
 declare module 'fastify' {
@@ -111,6 +114,9 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(attachmentRoutes);
       await api.register(providerRoutes);
       await api.register(equipmentRoutes);
+      await api.register(sharingRoutes);
+      await api.register(financeRoutes);
+      await api.register(dossierRoutes);
       api.setNotFoundHandler((_req, reply) => {
         const body: ApiErrorBody = { error: { code: 'NOT_FOUND', message: 'Rota não encontrada.' } };
         return reply.status(404).send(body);

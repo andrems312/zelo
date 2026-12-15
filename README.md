@@ -9,8 +9,8 @@ O Zelo é a caderneta de revisões que a casa nunca teve. Ele monta o plano de m
 | 1. Fundação | Monorepo, banco, autenticação completa, design system, layout responsivo, CI, Docker | ✅ Concluída |
 | 2. Núcleo | Imóveis, catálogo e geração do plano de manutenção, calendário, lembretes (fila de jobs) | ✅ Concluída |
 | 3. Provas | Registro de serviços, anexos, selo de integridade, equipamentos e garantias, prestadores | ✅ Concluída |
-| 4. Valor | Finanças, dossiê em PDF, compartilhamento por papéis, transferência do imóvel | ⏳ Próxima |
-| 5. Acabamento | Onboarding guiado, testes de ponta a ponta, revisão de segurança, documentação de deploy | |
+| 4. Valor | Finanças, dossiê em PDF, compartilhamento por papéis, transferência do imóvel | ✅ Concluída |
+| 5. Acabamento | Onboarding guiado, testes de ponta a ponta, revisão de segurança, documentação de deploy | ⏳ Próxima |
 
 ## Arquitetura
 
@@ -39,6 +39,14 @@ zelo/
 
 **Arquivos:** as fotos são reduzidas no próprio aparelho (lado maior de 2048 px, JPEG), o que deixa o envio de 10 a 20 vezes menor e remove os metadados EXIF, inclusive a localização GPS. O servidor identifica o tipo pelo conteúdo do arquivo (só aceita JPEG, PNG, WebP e PDF), limita a 15 MB por arquivo, 20 por item e 1 GB por imóvel, e serve cada arquivo apenas para quem tem acesso ao imóvel, com `nosniff` e CSP restritiva. O armazenamento fica atrás de uma interface pequena (`apps/api/src/lib/storage.ts`): hoje grava em disco (`STORAGE_DIR`) e pode passar a usar um armazenamento de objetos (S3, R2) sem mudar o resto.
 
+**Compartilhamento:** o proprietário convida outras pessoas por e-mail como *editor* (registra serviços e fotos) ou *leitor* (só acompanha). O convite vale 7 dias, é de uso único e só pode ser aceito por uma conta com aquele mesmo e-mail. Há limites de 10 pessoas por imóvel e 20 convites pendentes. Quem sai ou é removido deixa de ver o imóvel e os avisos dele.
+
+**Transferência:** funciona como a passagem de escritura do histórico. O vendedor envia um pedido ao comprador, que aceita com a própria conta e vira proprietário, com o plano, o histórico, as fotos e as garantias. A corrente de selos continua a mesma, então o histórico segue comprovável. As demais pessoas perdem o acesso, e o vendedor pode continuar como leitor se escolher. O banco garante um único proprietário por imóvel.
+
+**Gastos:** totais por ano e por mês, por tipo de serviço e por prestador. Também mostra a parte preventiva (o que estava no plano) e a corretiva (reparos avulsos). A planilha CSV sai no formato do Excel em português, e células que começam com `=`, `+`, `-` ou `@` são neutralizadas para evitar injeção de fórmulas.
+
+**Dossiê em PDF:** é o "laudo" do imóvel para vender, alugar ou mostrar ao seguro. Traz o plano, os serviços selados com o número e o selo de cada um, os equipamentos, as garantias e até 12 fotos. O PDF é gerado no servidor (pdfkit) e guardado como foi emitido. Ele leva um código e um QR que abrem `/verificar/<código>`, uma página pública que refaz a verificação da corrente e confirma se o que está no PDF continua igual. Essa página nunca mostra valores. O proprietário pode revogar um dossiê, e a geração é limitada a 10 por hora por imóvel.
+
 **Validação única:** as regras (e-mail válido, força da senha...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
 
 ## Segurança
@@ -54,6 +62,7 @@ zelo/
 - Cookies e cabeçalhos de autenticação nunca aparecem nos logs.
 - Arquivos enviados: o tipo é checado pelo conteúdo, o nome nunca vira caminho no disco, e o download sai com `X-Content-Type-Options: nosniff` e uma CSP própria (imagens em sandbox).
 - Excluir a conta apaga também os imóveis de que a pessoa é dona, com todas as fotos e documentos.
+- Convites e transferências: o banco guarda só o hash do token, o aceite é atômico e exige login com o e-mail convidado. Quem não é membro recebe 404 em qualquer rota do imóvel. A página pública do dossiê tem limite de requisições, código de 12 caracteres (cerca de 59 bits) e `noindex`.
 
 ## Rodando localmente
 
