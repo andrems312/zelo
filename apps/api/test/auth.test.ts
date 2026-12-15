@@ -85,6 +85,15 @@ describe('login e logout', () => {
     expect(blocked.statusCode).toBe(429);
   });
 
+  it('informa a sessão sem erro para visitantes', async () => {
+    const c = await t.client();
+    const anon = await c.get('/api/auth/session');
+    expect(anon.statusCode).toBe(200);
+    expect(anon.json()).toEqual({ user: null });
+    await c.post('/api/auth/register', validUser);
+    expect((await c.get('/api/auth/session')).json().user.email).toBe(validUser.email);
+  });
+
   it('recusa sessão com cookie inválido', async () => {
     const c = await t.client();
     const res = await c.get('/api/auth/me', { cookie: 'zelo_session=inventado' });

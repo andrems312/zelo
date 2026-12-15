@@ -122,6 +122,11 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     return { user: toPublicUser(req.auth!.user) };
   });
 
+  /** Como /me, mas responde 200 com user: null para visitantes (sem erro no console do navegador). */
+  app.get('/session', async (req) => {
+    return { user: req.auth ? toPublicUser(req.auth.user) : null };
+  });
+
   app.post('/verify-email', { schema: { body: verifyEmailInput }, config: strictLimit }, async (req) => {
     const userId = await consumeToken(db, req.body.token, 'verify_email');
     if (!userId) {

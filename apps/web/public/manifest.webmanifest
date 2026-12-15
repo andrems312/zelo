@@ -1,0 +1,15 @@
+{
+  "name": "Zelo · O histórico digital do seu imóvel",
+  "short_name": "Zelo",
+  "description": "Plano de manutenção, lembretes, garantias e o histórico completo do seu imóvel.",
+  "lang": "pt-BR",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fafaf9",
+  "theme_color": "#1a5c4c",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

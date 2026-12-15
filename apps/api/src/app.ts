@@ -116,7 +116,7 @@ export async function buildApp(opts: BuildAppOptions) {
     });
     // Rotas do SPA (ex.: /app/configuracoes) devolvem o index.html.
     app.setNotFoundHandler((req, reply) => {
-      if (req.method !== 'GET' || req.url.startsWith('/api/')) {
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.url.startsWith('/api/')) {
         return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Não encontrado.' } });
       }
       return reply.header('cache-control', 'no-cache').sendFile('index.html');

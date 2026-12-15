@@ -1,0 +1,40 @@
+# Ambiente completo para rodar o Zelo localmente ou num servidor:
+#   docker compose up --build
+# App em http://localhost:3333 · Caixa de e-mails de teste em http://localhost:8025
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: zelo
+      POSTGRES_PASSWORD: zelo
+      POSTGRES_DB: zelo
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U zelo']
+      interval: 5s
+      retries: 10
+
+  # Servidor de e-mail falso: captura todas as mensagens para você ver no navegador.
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - '8025:8025'
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://zelo:zelo@db:5432/zelo
+      APP_URL: http://localhost:3333
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      # Só para testes locais em HTTP. Em produção real, use HTTPS e remova esta linha.
+      NODE_ENV: development
+    ports:
+      - '3333:3333'
+
+volumes:
+  db-data:

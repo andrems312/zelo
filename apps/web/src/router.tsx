@@ -1,0 +1,138 @@
+import {
+  Outlet,
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  redirect,
+  type ErrorComponentProps,
+} from '@tanstack/react-router';
+import type { QueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
+import { buttonClass } from '@/components/ui/button';
+import { FullPageSpinner } from '@/components/ui/spinner';
+import { meQuery } from '@/features/auth/queries';
+import { AppLayout } from '@/routes/app/app-layout';
+import { HomePage } from '@/routes/app/home';
+import { SettingsPage } from '@/routes/app/settings';
+import { ForgotPasswordPage } from '@/routes/auth/forgot-password';
+import { LoginPage, safeRedirect } from '@/routes/auth/login';
+import { RegisterPage } from '@/routes/auth/register';
+import { ResetPasswordPage } from '@/routes/auth/reset-password';
+import { VerifyEmailPage } from '@/routes/auth/verify-email';
+import { LandingPage } from '@/routes/landing';
+import { NotFoundPage, PrivacyPage, TermsPage } from '@/routes/legal';
+
+interface RouterContext {
+  queryClient: QueryClient;
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  component: Outlet,
+  notFoundComponent: NotFoundPage,
+  errorComponent: RootError,
+});
+
+/** Telas de acesso: quem já está logado vai direto para o app. */
+async function redirectIfAuthenticated({ context, search }: { context: RouterContext; search: { redirect?: string } }) {
+  const user = await context.queryClient.ensureQueryData(meQuery);
+  if (user) throw redirect({ to: safeRedirect(search.redirect) });
+}
+
+const landingRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: LandingPage });
+
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/entrar',
+  validateSearch: z.object({ redirect: z.string().optional(), reset: z.boolean().optional() }),
+  beforeLoad: redirectIfAuthenticated,
+  component: LoginPage,
+});
+
+const registerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/criar-conta',
+  beforeLoad: ({ context }) => redirectIfAuthenticated({ context, search: {} }),
+  component: RegisterPage,
+});
+
+const forgotRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/esqueci-senha',
+  component: ForgotPasswordPage,
+});
+
+const resetRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/redefinir-senha',
+  validateSearch: z.object({ token: z.string().optional() }),
+  component: ResetPasswordPage,
+});
+
+const verifyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/verificar-email',
+  validateSearch: z.object({ token: z.string().optional() }),
+  component: VerifyEmailPage,
+});
+
+const termsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/termos', component: TermsPage });
+const privacyRoute = createRoute({ getParentRoute: () => rootRoute, path: '/privacidade', component: PrivacyPage });
+
+/** Área logada: sem sessão, volta para o login lembrando para onde a pessoa ia. */
+const appRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/app',
+  beforeLoad: async ({ context, location }) => {
+    const user = await context.queryClient.ensureQueryData(meQuery);
+    if (!user) throw redirect({ to: '/entrar', search: { redirect: location.href } });
+  },
+  pendingComponent: FullPageSpinner,
+  component: AppLayout,
+});
+
+const appHomeRoute = createRoute({ getParentRoute: () => appRoute, path: '/', component: HomePage });
+const settingsRoute = createRoute({ getParentRoute: () => appRoute, path: '/configuracoes', component: SettingsPage });
+
+const routeTree = rootRoute.addChildren([
+  landingRoute,
+  loginRoute,
+  registerRoute,
+  forgotRoute,
+  resetRoute,
+  verifyRoute,
+  termsRoute,
+  privacyRoute,
+  appRoute.addChildren([appHomeRoute, settingsRoute]),
+]);
+
+export function createAppRouter(queryClient: QueryClient) {
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    defaultPreload: 'intent',
+    defaultPendingMs: 300,
+    scrollRestoration: true,
+  });
+}
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: ReturnType<typeof createAppRouter>;
+  }
+}
+
+function RootError({ reset }: ErrorComponentProps) {
+  return (
+    <div className="grid min-h-dvh place-items-center px-5 text-center">
+      <div className="max-w-sm">
+        <h1 className="text-2xl font-bold tracking-tight text-stone-900">Algo deu errado</h1>
+        <p className="mt-3 text-stone-600">
+          Não conseguimos carregar esta página. Verifique sua conexão e tente de novo.
+        </p>
+        <button type="button" onClick={reset} className={buttonClass({ className: 'mt-6' })}>
+          Tentar de novo
+        </button>
+      </div>
+    </div>
+  );
+}

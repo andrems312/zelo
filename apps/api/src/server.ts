@@ -4,6 +4,17 @@ import { createDb } from './db/client';
 import { deleteExpiredSessions } from './modules/auth/sessions';
 
 const config = loadConfig();
+
+/** Logs coloridos só em desenvolvimento e só se o pino-pretty estiver instalado (não vai na imagem Docker). */
+function prettyLogsAvailable() {
+  if (config.isProduction) return false;
+  try {
+    import.meta.resolve('pino-pretty');
+    return true;
+  } catch {
+    return false;
+  }
+}
 const { db, sql } = createDb(config.DATABASE_URL);
 
 const app = await buildApp({
@@ -13,7 +24,7 @@ const app = await buildApp({
     level: config.LOG_LEVEL ?? (config.isProduction ? 'info' : 'debug'),
     // Nunca registrar cookies ou cabeçalhos de autenticação nos logs.
     redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers["set-cookie"]'],
-    ...(!config.isProduction && {
+    ...(prettyLogsAvailable() && {
       transport: { target: 'pino-pretty', options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' } },
     }),
   },

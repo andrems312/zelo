@@ -1,0 +1,272 @@
+import { useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Laptop, Smartphone } from 'lucide-react';
+import { z } from 'zod';
+import {
+  PASSWORD_MIN_LENGTH,
+  changePasswordInput,
+  deleteAccountInput,
+  updateProfileInput,
+  type PublicUser,
+  type SessionInfo,
+} from '@zelo/shared';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
+import { Spinner } from '@/components/ui/spinner';
+import { useToast } from '@/components/ui/toast';
+import { meQuery, useCurrentUser } from '@/features/auth/queries';
+import { api, errorMessage } from '@/lib/api';
+import { formatRelative } from '@/lib/format';
+import { useForm } from '@/lib/use-form';
+
+export function SettingsPage() {
+  return (
+    <>
+      <PageHeader title="Configurações" description="Seus dados, sua segurança e sua privacidade." />
+      <div className="space-y-6">
+        <ProfileCard />
+        <PasswordCard />
+        <SessionsCard />
+        <DangerZone />
+      </div>
+    </>
+  );
+}
+
+function ProfileCard() {
+  const user = useCurrentUser();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const form = useForm({
+    schema: updateProfileInput,
+    initial: { name: user.name },
+    onSubmit: async (data) => {
+      const res = await api<{ user: PublicUser }>('PATCH', '/account/profile', data);
+      qc.setQueryData(meQuery.queryKey, res.user);
+      form.reset({ name: res.user.name });
+      toast.success('Perfil atualizado.');
+    },
+  });
+
+  return (
+    <Card>
+      <CardHeader title="Perfil" description="Como você aparece no Zelo." />
+      <form onSubmit={form.handleSubmit} noValidate className="space-y-5 p-5 sm:p-6">
+        {form.formError && <Alert tone="error">{form.formError}</Alert>}
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field label="Nome" autoComplete="name" {...form.field('name')} />
+          <Field
+            label="E-mail"
+            value={user.email}
+            disabled
+            readOnly
+            hint={user.emailVerified ? 'Confirmado.' : 'Ainda não confirmado.'}
+          />
+        </div>
+        <div className="flex justify-end">
+          <Button type="submit" loading={form.submitting} disabled={form.values.name.trim() === user.name}>
+            Salvar
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+const passwordFormSchema = changePasswordInput
+  .extend({ confirm: z.string() })
+  .refine((v) => v.newPassword === v.confirm, { path: ['confirm'], error: 'As senhas não são iguais.' });
+
+function PasswordCard() {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const initial = { currentPassword: '', newPassword: '', confirm: '' };
+  const form = useForm({
+    schema: passwordFormSchema,
+    initial,
+    onSubmit: async ({ currentPassword, newPassword }) => {
+      await api('POST', '/account/password', { currentPassword, newPassword });
+      form.reset(initial);
+      await qc.invalidateQueries({ queryKey: ['sessions'] });
+      toast.success('Senha alterada. Os outros dispositivos foram desconectados.');
+    },
+  });
+
+  return (
+    <Card>
+      <CardHeader title="Senha" description="Ao trocar a senha, os outros dispositivos são desconectados." />
+      <form onSubmit={form.handleSubmit} noValidate className="space-y-5 p-5 sm:p-6">
+        {form.formError && <Alert tone="error">{form.formError}</Alert>}
+        <Field
+          label="Senha atual"
+          type="password"
+          autoComplete="current-password"
+          className="sm:max-w-[calc(50%-10px)]"
+          {...form.field('currentPassword')}
+        />
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field
+            label="Nova senha"
+            type="password"
+            autoComplete="new-password"
+            hint={`Pelo menos ${PASSWORD_MIN_LENGTH} caracteres.`}
+            {...form.field('newPassword')}
+          />
+          <Field label="Repita a nova senha" type="password" autoComplete="new-password" {...form.field('confirm')} />
+        </div>
+        <div className="flex justify-end">
+          <Button type="submit" loading={form.submitting}>
+            Alterar senha
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function SessionsCard() {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const sessions = useQuery({
+    queryKey: ['sessions'],
+    queryFn: () => api<{ sessions: SessionInfo[] }>('GET', '/account/sessions').then((r) => r.sessions),
+  });
+  const revoke = useMutation({
+    mutationFn: (id: string) => api('DELETE', `/account/sessions/${id}`),
+    onSuccess: () => {
+      toast.success('Dispositivo desconectado.');
+      return qc.invalidateQueries({ queryKey: ['sessions'] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const revokeOthers = useMutation({
+    mutationFn: () => api('POST', '/account/sessions/revoke-others'),
+    onSuccess: () => {
+      toast.success('Todos os outros dispositivos foram desconectados.');
+      return qc.invalidateQueries({ queryKey: ['sessions'] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const others = sessions.data?.filter((s) => !s.current).length ?? 0;
+
+  return (
+    <Card>
+      <CardHeader
+        title="Dispositivos conectados"
+        description="Onde sua conta está aberta agora. Não reconhece algum? Desconecte."
+        action={
+          others > 0 && (
+            <Button variant="secondary" size="sm" loading={revokeOthers.isPending} onClick={() => revokeOthers.mutate()}>
+              Desconectar os outros
+            </Button>
+          )
+        }
+      />
+      {sessions.isPending ? (
+        <div className="flex justify-center p-8 text-brand-700">
+          <Spinner className="size-6" label="Carregando dispositivos" />
+        </div>
+      ) : sessions.isError ? (
+        <div className="p-5 sm:p-6">
+          <Alert tone="error">{errorMessage(sessions.error)}</Alert>
+        </div>
+      ) : (
+        <ul className="divide-y divide-stone-100">
+          {sessions.data.map((s) => {
+            const mobile = /iOS|Android/.test(s.device);
+            const Icon = mobile ? Smartphone : Laptop;
+            return (
+              <li key={s.id} className="flex items-center gap-4 px-5 py-4 sm:px-6">
+                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-stone-100 text-stone-600">
+                  <Icon className="size-5" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-stone-900">
+                    {s.device}
+                    {s.current && (
+                      <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-800 ring-1 ring-brand-200">
+                        Este dispositivo
+                      </span>
+                    )}
+                  </p>
+                  <p className="mt-0.5 truncate text-sm text-stone-500">
+                    {s.current ? 'Ativo agora' : `Último acesso ${formatRelative(s.lastSeenAt)}`}
+                    {s.ip && ` · IP ${s.ip}`}
+                  </p>
+                </div>
+                {!s.current && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={revoke.isPending && revoke.variables === s.id}
+                    onClick={() => revoke.mutate(s.id)}
+                  >
+                    Desconectar
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function DangerZone() {
+  const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const form = useForm({
+    schema: deleteAccountInput,
+    initial: { password: '' },
+    onSubmit: async (data) => {
+      await api('POST', '/account/delete', data);
+      qc.clear();
+      qc.setQueryData(meQuery.queryKey, null);
+      await navigate({ to: '/', replace: true });
+    },
+  });
+
+  return (
+    <Card className="ring-red-200">
+      <CardHeader
+        title="Excluir conta"
+        description="Apaga sua conta e todos os seus dados de forma permanente."
+        action={
+          <Button
+            variant="danger-outline"
+            onClick={() => {
+              form.reset();
+              setOpen(true);
+            }}
+          >
+            Excluir conta
+          </Button>
+        }
+      />
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Excluir sua conta?"
+        description="Todos os seus dados serão apagados e não poderão ser recuperados. Confirme com sua senha."
+      >
+        <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
+          {form.formError && <Alert tone="error">{form.formError}</Alert>}
+          <Field label="Sua senha" type="password" autoComplete="current-password" autoFocus {...form.field('password')} />
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" variant="danger" loading={form.submitting}>
+              Excluir definitivamente
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </Card>
+  );
+}

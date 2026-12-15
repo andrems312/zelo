@@ -1,1 +1,112 @@
-# zelo
+# Zelo · O histórico digital do seu imóvel
+
+O Zelo é a caderneta de revisões que a casa nunca teve. Ele monta o plano de manutenção do imóvel, avisa na hora certa, guarda garantias e notas fiscais e registra cada serviço com provas. Com isso, o proprietário evita gastos com manutenção esquecida, preserva garantias e tem um histórico que valoriza o imóvel na venda ou no aluguel.
+
+## Status
+
+| Fase | Conteúdo | Situação |
+|---|---|---|
+| 1. Fundação | Monorepo, banco, autenticação completa, design system, layout responsivo, CI, Docker | ✅ Concluída |
+| 2. Núcleo | Imóveis, catálogo e geração do plano de manutenção, calendário, lembretes (fila de jobs) | ⏳ Próxima |
+| 3. Provas | Registro de serviços, anexos, selo de integridade, equipamentos e garantias, prestadores | |
+| 4. Valor | Finanças, dossiê em PDF, compartilhamento por papéis, transferência do imóvel | |
+| 5. Acabamento | Onboarding guiado, testes de ponta a ponta, revisão de segurança, documentação de deploy | |
+
+## Arquitetura
+
+```
+zelo/
+├── apps/
+│   ├── api/        API REST · Node.js + Fastify + Drizzle ORM (PostgreSQL)
+│   │   ├── src/modules/   Um módulo por domínio (auth, account, ...): cada um tem suas rotas
+│   │   ├── src/plugins/   Segurança (headers, CSRF) e sessão
+│   │   ├── src/db/        Esquema e migrações
+│   │   └── test/          Testes de integração contra um banco real
+│   └── web/        Frontend · React + Vite + TanStack Router/Query + Tailwind (PWA)
+└── packages/
+    └── shared/     Esquemas de validação (Zod) e tipos usados pelos dois lados
+```
+
+**Monólito modular:** uma única aplicação com módulos bem separados por domínio. É simples de operar no começo, e cada módulo pode virar um serviço próprio se crescer. Em produção, a API também serve o frontend compilado, então tudo roda na mesma origem, com um contêiner só.
+
+**Validação única:** as regras (e-mail válido, força da senha...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
+
+## Segurança
+
+- Senhas com **Argon2id** (parâmetros da OWASP). O login leva o mesmo tempo exista ou não a conta, para que não dê para descobrir quais e-mails estão cadastrados.
+- **Sessão em cookie** `HttpOnly`, `SameSite=Lax`, `Secure` e com prefixo `__Host-` em produção. O banco guarda só o hash SHA-256 do token. A sessão dura 30 dias e é renovada com o uso.
+- **CSRF:** requisições que alteram dados exigem origem permitida e um cabeçalho customizado.
+- **Limites de tentativas** por IP e por conta (8 falhas em 15 minutos bloqueiam temporariamente o login daquele e-mail).
+- Links de e-mail **de uso único**, com validade (48 h para confirmação, 1 h para redefinição) e consumo atômico.
+- Trocar ou redefinir a senha **encerra as outras sessões**, e o dono da conta é avisado por e-mail.
+- Cabeçalhos de segurança (CSP restritiva, HSTS em produção, `frame-ancestors 'none'`).
+- **LGPD:** a pessoa pode excluir a conta com todos os dados. A trilha de auditoria fica anonimizada.
+- Cookies e cabeçalhos de autenticação nunca aparecem nos logs.
+
+## Rodando localmente
+
+Requisitos: Node.js 22.12 ou mais recente, pnpm 10 e PostgreSQL 16.
+
+1. Instale as dependências:
+
+   ```bash
+   pnpm install
+   ```
+
+2. Crie os bancos de desenvolvimento e de teste:
+
+   ```bash
+   psql -U postgres -c "CREATE USER zelo WITH PASSWORD 'zelo' CREATEDB;" -c "CREATE DATABASE zelo OWNER zelo;" -c "CREATE DATABASE zelo_test OWNER zelo;"
+   ```
+
+3. Configure a API:
+
+   ```bash
+   cp apps/api/.env.example apps/api/.env
+   ```
+
+4. Aplique as migrações:
+
+   ```bash
+   pnpm db:migrate
+   ```
+
+5. Suba a API (porta 3333) e o frontend (porta 5173):
+
+   ```bash
+   pnpm dev
+   ```
+
+Abra http://localhost:5173. Sem SMTP configurado, os e-mails (confirmação e redefinição de senha) aparecem no terminal da API, com o link clicável.
+
+### Com Docker
+
+```bash
+docker compose up --build
+```
+
+O app abre em http://localhost:3333, e os e-mails de teste podem ser vistos no Mailpit, em http://localhost:8025.
+
+## Scripts
+
+| Comando | O que faz |
+|---|---|
+| `pnpm dev` | Sobe a API e o frontend com recarga automática |
+| `pnpm test` | Roda os testes (a API usa o banco `zelo_test`) |
+| `pnpm typecheck` | Checa os tipos em todo o monorepo |
+| `pnpm build` | Compila o frontend e a API para produção |
+| `pnpm start` | Sobe a API compilada (serve também o frontend se `WEB_DIST_DIR` estiver definido) |
+| `pnpm db:generate` | Gera uma migração a partir de mudanças em `apps/api/src/db/schema.ts` |
+| `pnpm db:migrate` | Aplica as migrações pendentes |
+
+## Produção
+
+Variáveis essenciais (veja `apps/api/.env.example`):
+
+- `NODE_ENV=production`, que ativa cookies `Secure`, HSTS e logs em JSON
+- `APP_URL`: o endereço público com HTTPS, usado nos links de e-mail e na checagem de origem
+- `DATABASE_URL`
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` e `MAIL_FROM`
+- `TRUST_PROXY=true` quando houver um proxy reverso ou balanceador na frente
+
+A imagem Docker aplica as migrações pendentes ao iniciar.
