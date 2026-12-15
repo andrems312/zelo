@@ -1,0 +1,17 @@
+{
+  "name": "zelo",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @zelo/api --filter @zelo/web dev",
+    "build": "pnpm --filter @zelo/web build && pnpm --filter @zelo/api build",
+    "start": "pnpm --filter @zelo/api start",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @zelo/api db:generate",
+    "db:migrate": "pnpm --filter @zelo/api db:migrate"
+  }
+}

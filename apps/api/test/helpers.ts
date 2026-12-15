@@ -1,0 +1,76 @@
+import { afterAll, beforeEach } from 'vitest';
+import { CSRF_HEADER, CSRF_HEADER_VALUE } from '@zelo/shared';
+import { buildApp } from '../src/app';
+import { loadConfig } from '../src/config';
+import { createDb } from '../src/db/client';
+import { MemoryMailer } from '../src/lib/mailer';
+import { TEST_DATABASE_URL } from './global-setup';
+
+/**
+ * Sobe uma instância da API ligada ao banco de teste, limpo antes de cada teste.
+ * As requisições são simuladas em memória (sem abrir porta de rede).
+ */
+export function setupTestApp() {
+  const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: TEST_DATABASE_URL, APP_URL: 'http://localhost:5173' });
+  const { db, sql } = createDb(TEST_DATABASE_URL);
+  const mailer = new MemoryMailer();
+  const appPromise = buildApp({ config, db, mailer, rateLimit: false });
+
+  beforeEach(async () => {
+    await sql`TRUNCATE users, sessions, auth_tokens, audit_events CASCADE`;
+    mailer.outbox.length = 0;
+  });
+
+  afterAll(async () => {
+    await (await appPromise).close();
+    await sql.end();
+  });
+
+  /** Cliente com "pote de cookies", como um navegador. */
+  async function client() {
+    const app = await appPromise;
+    let cookie = '';
+
+    async function request(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown, headers = {}) {
+      const res = await app.inject({
+        method,
+        url,
+        payload: body as object | undefined,
+        headers: {
+          ...(cookie && { cookie }),
+          ...(method !== 'GET' && { [CSRF_HEADER]: CSRF_HEADER_VALUE }),
+          ...headers,
+        },
+      });
+      const setCookie = res.cookies.find((c) => c.name === 'zelo_session');
+      if (setCookie) cookie = setCookie.value ? `zelo_session=${setCookie.value}` : '';
+      return res;
+    }
+
+    return {
+      get: (url: string, headers?: object) => request('GET', url, undefined, headers),
+      post: (url: string, body?: unknown, headers?: object) => request('POST', url, body ?? {}, headers),
+      patch: (url: string, body?: unknown) => request('PATCH', url, body ?? {}),
+      delete: (url: string) => request('DELETE', url),
+      get cookie() {
+        return cookie;
+      },
+    };
+  }
+
+  return { appPromise, db, sql, mailer, client };
+}
+
+export const validUser = {
+  name: 'Maria Souza',
+  email: 'maria@exemplo.com',
+  password: 'casa-azul-2026!',
+  acceptTerms: true,
+};
+
+/** Extrai o token do link enviado por e-mail. */
+export function tokenFromEmail(text: string) {
+  const match = text.match(/token=([A-Za-z0-9_-]+)/);
+  if (!match) throw new Error('Token não encontrado no e-mail');
+  return decodeURIComponent(match[1]!);
+}

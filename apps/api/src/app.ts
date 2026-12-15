@@ -1,0 +1,127 @@
+import Fastify, { type FastifyError, type FastifyServerOptions } from 'fastify';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
+import type { ApiErrorBody } from '@zelo/shared';
+import type { Config } from './config';
+import type { Db } from './db/client';
+import { AppError } from './lib/errors';
+import { createMailer, type Mailer } from './lib/mailer';
+import { authPlugin } from './plugins/auth';
+import { securityPlugin } from './plugins/security';
+import { authRoutes } from './modules/auth/routes';
+import { accountRoutes } from './modules/account/routes';
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    config: Config;
+    db: Db;
+    mailer: Mailer;
+  }
+}
+
+export interface BuildAppOptions {
+  config: Config;
+  db: Db;
+  mailer?: Mailer;
+  /** Desligue nos testes automatizados, que fazem muitas requisições do mesmo IP. */
+  rateLimit?: boolean;
+  logger?: FastifyServerOptions['logger'];
+}
+
+export async function buildApp(opts: BuildAppOptions) {
+  const { config } = opts;
+  const app = Fastify({
+    logger: opts.logger ?? false,
+    trustProxy: config.TRUST_PROXY,
+    bodyLimit: 1024 * 1024, // 1 MiB para JSON; uploads de arquivos terão rota própria
+  }).withTypeProvider<ZodTypeProvider>();
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  app.decorate('config', config);
+  app.decorate('db', opts.db);
+  app.decorate('mailer', opts.mailer ?? createMailer(config, app.log));
+
+  app.setErrorHandler<FastifyError>((err, req, reply) => {
+    let body: ApiErrorBody;
+    let status: number;
+
+    if (err instanceof AppError) {
+      status = err.statusCode;
+      body = { error: { code: err.code, message: err.message, fields: err.fields } };
+    } else if (err.validation) {
+      status = 400;
+      const fields: Record<string, string> = {};
+      for (const issue of err.validation) {
+        const key = issue.instancePath.replace(/^\//, '').replace(/\//g, '.') || '_';
+        fields[key] ??= issue.message ?? 'Valor inválido.';
+      }
+      body = { error: { code: 'VALIDATION_ERROR', message: 'Confira os campos destacados.', fields } };
+    } else if (err.statusCode === 429) {
+      status = 429;
+      body = { error: { code: 'RATE_LIMITED', message: 'Muitas tentativas. Aguarde um pouco e tente de novo.' } };
+    } else if (err.statusCode && err.statusCode < 500) {
+      status = err.statusCode;
+      body = { error: { code: 'VALIDATION_ERROR', message: 'Requisição inválida.' } };
+    } else {
+      req.log.error({ err }, 'Erro inesperado');
+      status = 500;
+      body = { error: { code: 'INTERNAL_ERROR', message: 'Algo deu errado do nosso lado. Tente de novo em instantes.' } };
+    }
+    return reply.status(status).send(body);
+  });
+
+  await app.register(cookie);
+  await app.register(securityPlugin);
+  await app.register(rateLimit, {
+    global: false,
+    // Com rateLimit desligado (testes), os limites por rota viram valores inalcançáveis.
+    max: opts.rateLimit === false ? 1_000_000 : 100,
+    ...(opts.rateLimit === false && { allowList: () => true }),
+  });
+  await app.register(authPlugin);
+
+  await app.register(
+    async (api) => {
+      api.get('/health', async () => ({ status: 'ok' }));
+      await api.register(authRoutes, { prefix: '/auth' });
+      await api.register(accountRoutes, { prefix: '/account' });
+      api.setNotFoundHandler((_req, reply) => {
+        const body: ApiErrorBody = { error: { code: 'NOT_FOUND', message: 'Rota não encontrada.' } };
+        return reply.status(404).send(body);
+      });
+    },
+    { prefix: '/api' },
+  );
+
+  // Em produção, a própria API serve o frontend (mesma origem: cookies e CSP mais simples).
+  const webDist = config.WEB_DIST_DIR ? path.resolve(config.WEB_DIST_DIR) : undefined;
+  if (webDist && existsSync(path.join(webDist, 'index.html'))) {
+    await app.register(fastifyStatic, {
+      root: webDist,
+      wildcard: false,
+      setHeaders: (res, filePath) => {
+        // Arquivos com hash no nome nunca mudam: cache de 1 ano. O index.html, nunca em cache.
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.header('cache-control', 'public, max-age=31536000, immutable');
+        } else {
+          res.header('cache-control', 'no-cache');
+        }
+      },
+    });
+    // Rotas do SPA (ex.: /app/configuracoes) devolvem o index.html.
+    app.setNotFoundHandler((req, reply) => {
+      if (req.method !== 'GET' || req.url.startsWith('/api/')) {
+        return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Não encontrado.' } });
+      }
+      return reply.header('cache-control', 'no-cache').sendFile('index.html');
+    });
+  }
+
+  return app;
+}
