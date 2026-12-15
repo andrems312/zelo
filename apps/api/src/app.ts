@@ -14,6 +14,10 @@ import { authPlugin } from './plugins/auth';
 import { securityPlugin } from './plugins/security';
 import { authRoutes } from './modules/auth/routes';
 import { accountRoutes } from './modules/account/routes';
+import { agendaRoutes } from './modules/agenda/routes';
+import { notificationRoutes } from './modules/notifications/routes';
+import { propertyRoutes } from './modules/properties/routes';
+import { taskRoutes } from './modules/tasks/routes';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -91,6 +95,10 @@ export async function buildApp(opts: BuildAppOptions) {
       api.get('/health', async () => ({ status: 'ok' }));
       await api.register(authRoutes, { prefix: '/auth' });
       await api.register(accountRoutes, { prefix: '/account' });
+      await api.register(propertyRoutes, { prefix: '/properties' });
+      await api.register(taskRoutes, { prefix: '/tasks' });
+      await api.register(notificationRoutes, { prefix: '/notifications' });
+      await api.register(agendaRoutes);
       api.setNotFoundHandler((_req, reply) => {
         const body: ApiErrorBody = { error: { code: 'NOT_FOUND', message: 'Rota não encontrada.' } };
         return reply.status(404).send(body);

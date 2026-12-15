@@ -1,6 +1,7 @@
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
-import { ChevronsUpDown, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
+import { Building2, CalendarDays, ChevronsUpDown, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
+import { NotificationBell } from '@/features/properties/notification-bell';
 import { Avatar, Logo } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { useCurrentUser, useLogout } from '@/features/auth/queries';
@@ -19,6 +20,8 @@ interface NavItem {
  */
 const NAV: NavItem[] = [
   { to: '/app', label: 'Início', icon: Home, exact: true },
+  { to: '/app/imoveis', label: 'Imóveis', icon: Building2 },
+  { to: '/app/agenda', label: 'Agenda', icon: CalendarDays },
   { to: '/app/configuracoes', label: 'Configurações', icon: Settings },
 ];
 
@@ -38,10 +41,11 @@ export function AppLayout() {
 function Sidebar() {
   return (
     <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-stone-200 bg-white lg:flex">
-      <div className="flex h-16 items-center px-5">
+      <div className="flex h-16 items-center justify-between px-5">
         <Link to="/app" className="rounded-lg">
           <Logo />
         </Link>
+        <NotificationBell />
       </div>
       <nav aria-label="Principal" className="flex-1 space-y-1 px-3 py-4">
         {NAV.map((item) => (
@@ -69,7 +73,10 @@ function MobileTopBar() {
       <Link to="/app" className="rounded-lg">
         <Logo className="[&_span]:text-lg" />
       </Link>
-      <UserMenu variant="compact" />
+      <div className="flex items-center gap-1">
+        <NotificationBell />
+        <UserMenu variant="compact" />
+      </div>
     </header>
   );
 }

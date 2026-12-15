@@ -1,5 +1,13 @@
-import { forwardRef, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import {
+  forwardRef,
+  useId,
+  useState,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from 'react';
+import { ChevronDown, Eye, EyeOff } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
 const inputBase =
@@ -108,5 +116,110 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
         </p>
       )}
     </div>
+  );
+});
+
+function FieldShell({
+  id,
+  label,
+  hint,
+  error,
+  className,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: ReactNode;
+  error?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn('space-y-1.5', className)}>
+      <label htmlFor={id} className="block text-sm font-medium text-stone-800">
+        {label}
+      </label>
+      {children}
+      {error && (
+        <p id={`${id}-error`} className="text-sm text-red-700">
+          {error}
+        </p>
+      )}
+      {hint && !error && (
+        <p id={`${id}-hint`} className="text-sm text-stone-500">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function describedBy(id: string, hint?: ReactNode, error?: string) {
+  return [error && `${id}-error`, hint && !error && `${id}-hint`].filter(Boolean).join(' ') || undefined;
+}
+
+interface SelectFieldProps extends SelectHTMLAttributes<HTMLSelectElement> {
+  label: string;
+  hint?: ReactNode;
+  error?: string;
+}
+
+export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(function SelectField(
+  { label, hint, error, className, id, children, ...props },
+  ref,
+) {
+  const autoId = useId();
+  const selectId = id ?? autoId;
+  return (
+    <FieldShell id={selectId} label={label} hint={hint} error={error} className={className}>
+      <div className="relative">
+        <select
+          ref={ref}
+          id={selectId}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy(selectId, hint, error)}
+          className={cn(
+            inputBase,
+            'h-11 appearance-none pr-10',
+            error ? 'ring-red-500 focus:ring-red-600' : 'ring-stone-300 focus:ring-brand-600',
+          )}
+          {...props}
+        >
+          {children}
+        </select>
+        <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-stone-500" />
+      </div>
+    </FieldShell>
+  );
+});
+
+interface TextareaFieldProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label: string;
+  hint?: ReactNode;
+  error?: string;
+}
+
+export const TextareaField = forwardRef<HTMLTextAreaElement, TextareaFieldProps>(function TextareaField(
+  { label, hint, error, className, id, rows = 3, ...props },
+  ref,
+) {
+  const autoId = useId();
+  const textareaId = id ?? autoId;
+  return (
+    <FieldShell id={textareaId} label={label} hint={hint} error={error} className={className}>
+      <textarea
+        ref={ref}
+        id={textareaId}
+        rows={rows}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(textareaId, hint, error)}
+        className={cn(
+          inputBase,
+          'resize-y py-2.5 leading-relaxed',
+          error ? 'ring-red-500 focus:ring-red-600' : 'ring-stone-300 focus:ring-brand-600',
+        )}
+        {...props}
+      />
+    </FieldShell>
   );
 });

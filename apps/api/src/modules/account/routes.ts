@@ -1,7 +1,13 @@
 import { and, desc, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { changePasswordInput, deleteAccountInput, updateProfileInput, type SessionInfo } from '@zelo/shared';
+import {
+  changePasswordInput,
+  deleteAccountInput,
+  updatePreferencesInput,
+  updateProfileInput,
+  type SessionInfo,
+} from '@zelo/shared';
 import { sessions, users } from '../../db/schema';
 import { audit } from '../../lib/audit';
 import { hashPassword, verifyPassword } from '../../lib/crypto';
@@ -20,6 +26,16 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const [updated] = await db.update(users).set({ name: req.body.name }).where(eq(users.id, user.id)).returning();
     await audit(db, req, 'profile_updated', { userId: user.id });
+    return { user: toPublicUser(updated!) };
+  });
+
+  app.patch('/preferences', { schema: { body: updatePreferencesInput } }, async (req) => {
+    const { user } = currentAuth(req);
+    const [updated] = await db
+      .update(users)
+      .set({ emailReminders: req.body.emailReminders })
+      .where(eq(users.id, user.id))
+      .returning();
     return { user: toPublicUser(updated!) };
   });
 

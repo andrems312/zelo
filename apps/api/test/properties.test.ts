@@ -1,0 +1,248 @@
+import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+import { addInterval, defaultFeatures, templatesFor, todayIn } from '@zelo/shared';
+import { maintenanceTasks, notifications, users } from '../src/db/schema';
+import { runReminderScan } from '../src/modules/notifications/reminders';
+import { setupTestApp, validUser } from './helpers';
+
+const t = setupTestApp();
+const today = todayIn('America/Sao_Paulo');
+
+async function owner(email = validUser.email) {
+  const c = await t.client();
+  await c.post('/api/auth/register', { ...validUser, email });
+  return c;
+}
+
+async function createHouse(c: Awaited<ReturnType<typeof owner>>, extra: object = {}) {
+  const res = await c.post('/api/properties', {
+    name: 'Casa da praia',
+    kind: 'house',
+    city: 'Ubatuba',
+    state: 'SP',
+    features: defaultFeatures('house'),
+    ...extra,
+  });
+  expect(res.statusCode).toBe(201);
+  return res.json().property as { id: string; stats: { total: number; overdue: number } };
+}
+
+describe('imóveis', () => {
+  it('cria o imóvel já com o plano de manutenção do catálogo', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    const expected = templatesFor(defaultFeatures('house')).length;
+    expect(property.stats.total).toBe(expected);
+    expect(property.stats.overdue).toBe(0);
+
+    const tasks = (await c.get(`/api/properties/${property.id}/tasks`)).json().tasks;
+    expect(tasks).toHaveLength(expected);
+    expect(tasks.some((x: { templateKey: string }) => x.templateKey === 'water_tank_cleaning')).toBe(true);
+  });
+
+  it('valida os dados', async () => {
+    const c = await owner();
+    const res = await c.post('/api/properties', { name: 'X', kind: 'castelo', state: 'ZZ', features: ['nada'] });
+    expect(res.statusCode).toBe(400);
+    expect(Object.keys(res.json().error.fields)).toEqual(expect.arrayContaining(['name', 'kind', 'state']));
+  });
+
+  it('isola imóveis entre contas', async () => {
+    const maria = await owner();
+    const property = await createHouse(maria);
+    const joao = await owner('joao@exemplo.com');
+
+    expect((await joao.get('/api/properties')).json().properties).toHaveLength(0);
+    expect((await joao.get(`/api/properties/${property.id}`)).statusCode).toBe(404);
+    expect((await joao.get(`/api/properties/${property.id}/tasks`)).statusCode).toBe(404);
+    expect((await joao.patch(`/api/properties/${property.id}`, { name: 'Invadida' })).statusCode).toBe(404);
+    expect((await joao.delete(`/api/properties/${property.id}`)).statusCode).toBe(404);
+
+    const taskId = (await maria.get(`/api/properties/${property.id}/tasks`)).json().tasks[0].id;
+    expect((await joao.get(`/api/tasks/${taskId}`)).statusCode).toBe(404);
+    expect((await joao.post(`/api/tasks/${taskId}/complete`, { doneOn: today })).statusCode).toBe(404);
+    expect((await joao.get('/api/agenda')).json().items).toHaveLength(0);
+  });
+
+  it('ao mudar características, cria tarefas novas e pausa as que deixaram de valer', async () => {
+    const c = await owner();
+    const property = await createHouse(c, { features: ['roof'] });
+    const res = await c.patch(`/api/properties/${property.id}`, { features: ['air_conditioning'] });
+    expect(res.statusCode).toBe(200);
+
+    const tasks = (await c.get(`/api/properties/${property.id}/tasks`)).json().tasks as { templateKey: string }[];
+    const keys = tasks.map((x) => x.templateKey);
+    expect(keys).toContain('ac_filters');
+    expect(keys).not.toContain('gutters_cleaning');
+
+    const all = (await c.get(`/api/properties/${property.id}/tasks?includeInactive=true`)).json().tasks;
+    expect(all.find((x: { templateKey: string }) => x.templateKey === 'gutters_cleaning').active).toBe(false);
+
+    // Voltar a marcar reativa a mesma tarefa, sem duplicar.
+    await c.patch(`/api/properties/${property.id}`, { features: ['roof', 'air_conditioning'] });
+    const again = (await c.get(`/api/properties/${property.id}/tasks?includeInactive=true`)).json().tasks;
+    expect(again.filter((x: { templateKey: string }) => x.templateKey === 'gutters_cleaning')).toHaveLength(1);
+    expect(again.find((x: { templateKey: string }) => x.templateKey === 'gutters_cleaning').active).toBe(true);
+  });
+
+  it('exclui o imóvel com tudo que pertence a ele', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    expect((await c.delete(`/api/properties/${property.id}`)).statusCode).toBe(204);
+    expect(await t.db.select().from(maintenanceTasks)).toHaveLength(0);
+  });
+});
+
+describe('tarefas', () => {
+  it('concluir agenda a próxima a partir do dia em que foi feita, e desfazer volta atrás', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    const tasks = (await c.get(`/api/properties/${property.id}/tasks`)).json().tasks;
+    const tank = tasks.find((x: { templateKey: string }) => x.templateKey === 'water_tank_cleaning');
+    const before = tank.nextDueDate;
+
+    const done = await c.post(`/api/tasks/${tank.id}/complete`, { doneOn: today, notes: 'Feito pela Limpa Caixas' });
+    expect(done.statusCode).toBe(201);
+    expect(done.json().task.nextDueDate).toBe(addInterval(today, 6, 'month'));
+    expect(done.json().task.lastDoneOn).toBe(today);
+
+    const detail = (await c.get(`/api/tasks/${tank.id}`)).json();
+    expect(detail.history).toHaveLength(1);
+    expect(detail.history[0].notes).toBe('Feito pela Limpa Caixas');
+    expect(detail.history[0].createdByName).toBe(validUser.name);
+
+    const undo = await c.delete(`/api/tasks/${tank.id}/completions/${done.json().completionId}`);
+    expect(undo.statusCode).toBe(204);
+    const after = (await c.get(`/api/tasks/${tank.id}`)).json().task;
+    expect(after.lastDoneOn).toBeNull();
+    expect(after.nextDueDate).toBe(today);
+    expect(before).not.toBe(after.nextDueDate);
+  });
+
+  it('registrar uma execução antiga não muda a próxima data', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    const task = (await c.get(`/api/properties/${property.id}/tasks`)).json().tasks[0];
+    await c.post(`/api/tasks/${task.id}/complete`, { doneOn: today });
+    const next = (await c.get(`/api/tasks/${task.id}`)).json().task.nextDueDate;
+
+    await c.post(`/api/tasks/${task.id}/complete`, { doneOn: '2024-01-10' });
+    const detail = (await c.get(`/api/tasks/${task.id}`)).json();
+    expect(detail.task.nextDueDate).toBe(next);
+    expect(detail.history).toHaveLength(2);
+  });
+
+  it('recusa conclusão com data futura', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    const task = (await c.get(`/api/properties/${property.id}/tasks`)).json().tasks[0];
+    const res = await c.post(`/api/tasks/${task.id}/complete`, { doneOn: '2999-01-01' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.fields.doneOn).toBeDefined();
+  });
+
+  it('cria, edita e exclui tarefa personalizada; tarefas do catálogo só podem ser pausadas', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    const created = await c.post(`/api/properties/${property.id}/tasks`, {
+      title: 'Trocar lâmpadas do jardim',
+      intervalValue: 2,
+      intervalUnit: 'year',
+      nextDueDate: '2027-03-01',
+    });
+    expect(created.statusCode).toBe(201);
+    const custom = created.json().task;
+    expect(custom.category).toBe('other');
+
+    const edited = await c.patch(`/api/tasks/${custom.id}`, { intervalValue: 1, title: 'Trocar lâmpadas externas' });
+    expect(edited.json().task).toMatchObject({ intervalValue: 1, title: 'Trocar lâmpadas externas' });
+    expect((await c.delete(`/api/tasks/${custom.id}`)).statusCode).toBe(204);
+
+    const catalogTask = (await c.get(`/api/properties/${property.id}/tasks`)).json().tasks[0];
+    expect((await c.delete(`/api/tasks/${catalogTask.id}`)).statusCode).toBe(400);
+    const paused = await c.patch(`/api/tasks/${catalogTask.id}`, { active: false });
+    expect(paused.json().task.active).toBe(false);
+  });
+});
+
+describe('agenda e resumo', () => {
+  it('projeta ocorrências futuras e separa atrasadas', async () => {
+    const c = await owner();
+    const property = await createHouse(c, { features: ['air_conditioning'] });
+    const filters = (await c.get(`/api/properties/${property.id}/tasks`)).json().tasks.find(
+      (x: { templateKey: string }) => x.templateKey === 'ac_filters',
+    );
+    // Força a tarefa mensal a estar atrasada.
+    await c.patch(`/api/tasks/${filters.id}`, { nextDueDate: '2020-01-01' });
+
+    const agenda = (await c.get('/api/agenda?months=6')).json();
+    const occurrences = agenda.items.filter((i: { taskId: string }) => i.taskId === filters.id);
+    expect(occurrences[0]).toMatchObject({ dueDate: '2020-01-01', status: 'overdue', projected: false });
+    expect(occurrences.length).toBeGreaterThanOrEqual(6);
+    expect(occurrences.slice(1).every((i: { projected: boolean }) => i.projected)).toBe(true);
+
+    const overview = (await c.get('/api/overview')).json();
+    expect(overview.propertyCount).toBe(1);
+    expect(overview.totals.overdue).toBe(1);
+    expect(overview.overdue[0].title).toBe(filters.title);
+  });
+});
+
+describe('lembretes', () => {
+  async function setup() {
+    const c = await owner();
+    const property = await createHouse(c, { features: [] });
+    const tasks = (await c.get(`/api/properties/${property.id}/tasks`)).json().tasks;
+    await c.patch(`/api/tasks/${tasks[0].id}`, { nextDueDate: '2020-01-01' });
+    await t.db.update(maintenanceTasks).set({ nextDueDate: '2999-01-01' }).where(eq(maintenanceTasks.id, tasks[1].id));
+    return { c, overdueTask: tasks[0] };
+  }
+
+  it('avisa uma única vez e manda um e-mail por pessoa', async () => {
+    const { c } = await setup();
+    await t.db.update(users).set({ emailVerifiedAt: new Date() });
+    t.mailer.outbox.length = 0;
+
+    const first = await runReminderScan({ db: t.db, mailer: t.mailer, config: (await t.appPromise).config });
+    expect(first.created).toBeGreaterThanOrEqual(1);
+    expect(first.emailed).toBe(1);
+    expect(t.mailer.outbox).toHaveLength(1);
+    expect(t.mailer.outbox[0]!.subject).toMatch(/atrasad/);
+
+    const second = await runReminderScan({ db: t.db, mailer: t.mailer, config: (await t.appPromise).config });
+    expect(second.created).toBe(0);
+    expect(t.mailer.outbox).toHaveLength(1);
+
+    const list = (await c.get('/api/notifications')).json();
+    expect(list.unread).toBe(first.created);
+    await c.post('/api/notifications/read-all');
+    expect((await c.get('/api/notifications')).json().unread).toBe(0);
+  });
+
+  it('não manda e-mail para quem desativou ou não confirmou o e-mail', async () => {
+    const { c } = await setup();
+    t.mailer.outbox.length = 0;
+    const config = (await t.appPromise).config;
+
+    const unverified = await runReminderScan({ db: t.db, mailer: t.mailer, config });
+    expect(unverified.created).toBeGreaterThanOrEqual(1);
+    expect(t.mailer.outbox).toHaveLength(0);
+
+    await t.db.update(users).set({ emailVerifiedAt: new Date() });
+    const prefs = await c.patch('/api/account/preferences', { emailReminders: false });
+    expect(prefs.json().user.emailReminders).toBe(false);
+    await runReminderScan({ db: t.db, mailer: t.mailer, config });
+    expect(t.mailer.outbox).toHaveLength(0);
+    // O aviso continua disponível dentro do app.
+    expect((await c.get('/api/notifications')).json().unread).toBeGreaterThanOrEqual(1);
+  });
+
+  it('concluir a tarefa marca o aviso como lido', async () => {
+    const { c, overdueTask } = await setup();
+    const config = (await t.appPromise).config;
+    await runReminderScan({ db: t.db, mailer: t.mailer, config });
+    await c.post(`/api/tasks/${overdueTask.id}/complete`, { doneOn: today });
+    const rows = await t.db.select().from(notifications).where(eq(notifications.taskId, overdueTask.id));
+    expect(rows.every((r) => r.readAt !== null)).toBe(true);
+  });
+});

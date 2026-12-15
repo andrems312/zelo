@@ -1,0 +1,95 @@
+import { Link } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronRight, Home, MapPin, Plus } from 'lucide-react';
+import { PROPERTY_KIND_LABEL, todayIn } from '@zelo/shared';
+import { buttonClass } from '@/components/ui/button';
+import { Alert, Card, PageHeader } from '@/components/ui/misc';
+import { Spinner } from '@/components/ui/spinner';
+import { propertiesQuery } from '@/features/properties/queries';
+import { EmptyState, HealthRing, formatIsoDate, healthPercent, relativeDue } from '@/features/properties/ui';
+import { errorMessage } from '@/lib/api';
+
+export function PropertiesPage() {
+  const properties = useQuery(propertiesQuery);
+  const today = todayIn();
+
+  return (
+    <>
+      <PageHeader
+        title="Imóveis"
+        description="Cada imóvel tem o próprio plano de manutenção."
+        action={
+          properties.data?.length ? (
+            <Link to="/app/imoveis/novo" className={buttonClass()}>
+              <Plus className="size-4" aria-hidden /> Cadastrar imóvel
+            </Link>
+          ) : null
+        }
+      />
+
+      {properties.isPending ? (
+        <div className="flex justify-center py-16 text-brand-700">
+          <Spinner className="size-6" label="Carregando imóveis" />
+        </div>
+      ) : properties.isError ? (
+        <Alert tone="error">{errorMessage(properties.error)}</Alert>
+      ) : properties.data.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={Home}
+            title="Cadastre seu primeiro imóvel"
+            action={
+              <Link to="/app/imoveis/novo" className={buttonClass({ size: 'lg' })}>
+                <Plus className="size-4" aria-hidden /> Cadastrar imóvel
+              </Link>
+            }
+          >
+            Conte o que existe na sua casa ou apartamento e o Zelo monta o plano de manutenção sob medida.
+          </EmptyState>
+        </Card>
+      ) : (
+        <ul className="grid gap-4 md:grid-cols-2">
+          {properties.data.map((p) => (
+            <li key={p.id}>
+              <Link
+                to="/app/imoveis/$propertyId"
+                params={{ propertyId: p.id }}
+                className="group flex items-center gap-4 rounded-xl bg-white p-5 shadow-card ring-1 ring-stone-200/70 transition-shadow hover:shadow-pop"
+              >
+                <HealthRing value={healthPercent(p.stats.total, p.stats.overdue)} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-lg font-semibold text-stone-900">{p.name}</p>
+                  <p className="mt-0.5 flex items-center gap-1 truncate text-sm text-stone-500">
+                    {PROPERTY_KIND_LABEL[p.kind]}
+                    {p.city && (
+                      <>
+                        <MapPin className="ml-1 size-3.5 shrink-0" aria-hidden /> {p.city}
+                      </>
+                    )}
+                  </p>
+                  <p className="mt-2 text-sm">
+                    {p.stats.overdue > 0 ? (
+                      <span className="font-semibold text-red-700">
+                        {p.stats.overdue} {p.stats.overdue === 1 ? 'atrasada' : 'atrasadas'}
+                      </span>
+                    ) : p.stats.nextDueDate ? (
+                      <span className="text-stone-600" title={formatIsoDate(p.stats.nextDueDate)}>
+                        Próxima: {relativeDue(p.stats.nextDueDate, today).toLowerCase()}
+                      </span>
+                    ) : (
+                      <span className="text-stone-600">Tudo em dia</span>
+                    )}
+                    {p.stats.dueSoon > 0 && (
+                      <span className="text-amber-700"> · {p.stats.dueSoon} em breve</span>
+                    )}
+                  </p>
+                </div>
+                <ChevronRight className="size-5 shrink-0 text-stone-300 group-hover:text-stone-500" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}

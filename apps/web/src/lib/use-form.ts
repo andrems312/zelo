@@ -34,7 +34,8 @@ export function useForm<S extends z.ZodType<unknown, Values>>(opts: {
       name,
       value: (values[name] as string | undefined) ?? '',
       error: errors[name],
-      onChange: (e: ChangeEvent<HTMLInputElement>) => setValue(name, e.target.value as z.input<S>[K]),
+      onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+        setValue(name, e.target.value as z.input<S>[K]),
     };
   }
 

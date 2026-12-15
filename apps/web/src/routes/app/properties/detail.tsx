@@ -1,0 +1,416 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft, Check, ClipboardList, ListChecks, MapPin, Plus } from 'lucide-react';
+import {
+  PROPERTY_KIND_LABEL,
+  addDays,
+  formatInterval,
+  todayIn,
+  type MaintenanceTask,
+  type PropertySummary,
+} from '@zelo/shared';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { Alert, Card, CardHeader } from '@/components/ui/misc';
+import { Spinner } from '@/components/ui/spinner';
+import { useToast } from '@/components/ui/toast';
+import {
+  FeaturePicker,
+  PropertyDetailsFields,
+  toPropertyInput,
+  type PropertyFormValues,
+} from '@/features/properties/property-form';
+import {
+  propertyQuery,
+  propertyTasksQuery,
+  useCreateTask,
+  useDeleteProperty,
+  useUpdateProperty,
+} from '@/features/properties/queries';
+import { TaskDialog, TaskFormFields, useTaskForm } from '@/features/properties/task-dialog';
+import { CategoryIcon, DueBadge, EmptyState, HealthRing, healthPercent } from '@/features/properties/ui';
+import { ApiError, errorMessage } from '@/lib/api';
+import { cn } from '@/lib/cn';
+
+export function PropertyDetailPage() {
+  const { propertyId } = useParams({ from: '/app/imoveis/$propertyId' });
+  const { aba } = useSearch({ from: '/app/imoveis/$propertyId' });
+  const property = useQuery(propertyQuery(propertyId));
+
+  if (property.isPending) {
+    return (
+      <div className="flex justify-center py-20 text-brand-700">
+        <Spinner className="size-8" label="Carregando imóvel" />
+      </div>
+    );
+  }
+  if (property.isError) {
+    return (
+      <div className="mx-auto max-w-md py-16">
+        <Alert tone="error" title="Não foi possível abrir o imóvel">
+          {errorMessage(property.error)}
+        </Alert>
+        <Link to="/app/imoveis" className="mt-4 inline-block font-semibold text-brand-700 hover:underline">
+          Voltar para Imóveis
+        </Link>
+      </div>
+    );
+  }
+
+  const p = property.data;
+  const canEdit = p.role !== 'viewer';
+  const tab = aba ?? 'plano';
+
+  return (
+    <>
+      <Link
+        to="/app/imoveis"
+        className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"
+      >
+        <ArrowLeft className="size-4" aria-hidden /> Imóveis
+      </Link>
+
+      <div className="mb-6 flex flex-wrap items-center gap-4">
+        <HealthRing value={healthPercent(p.stats.total, p.stats.overdue)} size={64} />
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-2xl font-bold tracking-tight text-stone-900 sm:text-[28px]">{p.name}</h1>
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-stone-600">
+            {PROPERTY_KIND_LABEL[p.kind]}
+            {(p.city || p.state) && (
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="size-3.5" aria-hidden />
+                {[p.city, p.state].filter(Boolean).join(' · ')}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1">
+              <ListChecks className="size-3.5" aria-hidden />
+              {p.stats.total} {p.stats.total === 1 ? 'manutenção' : 'manutenções'} no plano
+            </span>
+          </p>
+        </div>
+      </div>
+
+      <nav className="mb-6 flex gap-1 border-b border-stone-200" aria-label="Seções do imóvel">
+        {(
+          [
+            ['plano', 'Plano de manutenção'],
+            ['sobre', 'Sobre o imóvel'],
+          ] as const
+        ).map(([key, label]) => (
+          <Link
+            key={key}
+            to="/app/imoveis/$propertyId"
+            params={{ propertyId }}
+            search={{ aba: key }}
+            replace
+            aria-current={tab === key ? 'page' : undefined}
+            className={cn(
+              '-mb-px border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors',
+              tab === key ? 'border-brand-600 text-brand-800' : 'border-transparent text-stone-500 hover:text-stone-800',
+            )}
+          >
+            {label}
+          </Link>
+        ))}
+      </nav>
+
+      {tab === 'plano' ? <PlanTab property={p} canEdit={canEdit} /> : <AboutTab property={p} canEdit={canEdit} />}
+    </>
+  );
+}
+
+function PlanTab({ property, canEdit }: { property: PropertySummary; canEdit: boolean }) {
+  const [showPaused, setShowPaused] = useState(false);
+  const [openTask, setOpenTask] = useState<{ id: string; mode: 'view' | 'complete' } | null>(null);
+  const [creating, setCreating] = useState(false);
+  const tasks = useQuery(propertyTasksQuery(property.id, showPaused));
+  const today = todayIn();
+
+  const groups = useMemo(() => {
+    const list = tasks.data ?? [];
+    const in30 = addDays(today, 30);
+    return [
+      { key: 'overdue', title: 'Atrasadas', items: list.filter((t) => t.active && t.status === 'overdue') },
+      {
+        key: 'soon',
+        title: 'Próximos 30 dias',
+        items: list.filter((t) => t.active && t.status !== 'overdue' && t.nextDueDate <= in30),
+      },
+      { key: 'later', title: 'Mais adiante', items: list.filter((t) => t.active && t.nextDueDate > in30) },
+      { key: 'paused', title: 'Pausadas', items: list.filter((t) => !t.active) },
+    ].filter((g) => g.items.length > 0);
+  }, [tasks.data, today]);
+
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <label className="inline-flex items-center gap-2 text-sm text-stone-600">
+          <input
+            type="checkbox"
+            className="size-4 accent-brand-700"
+            checked={showPaused}
+            onChange={(e) => setShowPaused(e.target.checked)}
+          />
+          Mostrar pausadas
+        </label>
+        {canEdit && (
+          <Button variant="secondary" size="sm" onClick={() => setCreating(true)}>
+            <Plus className="size-4" aria-hidden /> Nova tarefa
+          </Button>
+        )}
+      </div>
+
+      {tasks.isPending ? (
+        <div className="flex justify-center py-16 text-brand-700">
+          <Spinner className="size-6" label="Carregando plano" />
+        </div>
+      ) : tasks.isError ? (
+        <Alert tone="error">{errorMessage(tasks.error)}</Alert>
+      ) : groups.length === 0 ? (
+        <Card>
+          <EmptyState icon={ClipboardList} title="Nenhuma tarefa no plano">
+            Marque o que existe no imóvel na aba “Sobre o imóvel” ou crie uma tarefa própria.
+          </EmptyState>
+        </Card>
+      ) : (
+        <div className="space-y-6">
+          {groups.map((g) => (
+            <section key={g.key} aria-labelledby={`group-${g.key}`}>
+              <h2
+                id={`group-${g.key}`}
+                className={cn(
+                  'mb-2 text-xs font-semibold tracking-wide uppercase',
+                  g.key === 'overdue' ? 'text-red-700' : 'text-stone-500',
+                )}
+              >
+                {g.title} · {g.items.length}
+              </h2>
+              <Card>
+                <ul className="divide-y divide-stone-100">
+                  {g.items.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      today={today}
+                      canEdit={canEdit}
+                      onOpen={() => setOpenTask({ id: task.id, mode: 'view' })}
+                      onComplete={() => setOpenTask({ id: task.id, mode: 'complete' })}
+                    />
+                  ))}
+                </ul>
+              </Card>
+            </section>
+          ))}
+        </div>
+      )}
+
+      <TaskDialog taskId={openTask?.id ?? null} initialMode={openTask?.mode} onClose={() => setOpenTask(null)} />
+      <NewTaskDialog propertyId={property.id} open={creating} onClose={() => setCreating(false)} />
+    </>
+  );
+}
+
+function TaskRow({
+  task,
+  today,
+  canEdit,
+  onOpen,
+  onComplete,
+}: {
+  task: MaintenanceTask;
+  today: string;
+  canEdit: boolean;
+  onOpen: () => void;
+  onComplete: () => void;
+}) {
+  return (
+    <li className="flex items-center gap-3 px-4 py-3.5 sm:px-5">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+        <CategoryIcon category={task.category} />
+        <span className="min-w-0 flex-1">
+          <span className={cn('block font-medium', task.active ? 'text-stone-900' : 'text-stone-500')}>
+            {task.title}
+          </span>
+          <span className="mt-0.5 block text-sm text-stone-500">
+            {formatInterval(task.intervalValue, task.intervalUnit)}
+            {task.lastDoneOn && ' · já registrada'}
+          </span>
+        </span>
+        {task.active && (
+          <span className="hidden sm:block">
+            <DueBadge date={task.nextDueDate} status={task.status} today={today} />
+          </span>
+        )}
+      </button>
+      {canEdit && task.active && (
+        <button
+          type="button"
+          title="Marcar como feita"
+          aria-label={`Marcar "${task.title}" como feita`}
+          onClick={onComplete}
+          className="grid size-10 shrink-0 place-items-center rounded-full text-stone-400 ring-1 ring-stone-200 transition-colors hover:bg-brand-50 hover:text-brand-700 hover:ring-brand-300"
+        >
+          <Check className="size-5" aria-hidden />
+        </button>
+      )}
+    </li>
+  );
+}
+
+function NewTaskDialog({ propertyId, open, onClose }: { propertyId: string; open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const create = useCreateTask(propertyId);
+  const initial = {
+    title: '',
+    description: '',
+    category: 'other' as const,
+    responsible: 'owner' as const,
+    intervalValue: '1',
+    intervalUnit: 'year' as const,
+    nextDueDate: addDays(todayIn(), 30),
+  };
+  const form = useTaskForm(initial, async (data) => {
+    await create.mutateAsync(data);
+    toast.success('Tarefa criada.');
+    form.reset(initial);
+    onClose();
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => !o && onClose()}
+      title="Nova tarefa"
+      description="Para algo específico do seu imóvel que não está no plano sugerido."
+    >
+      <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
+        {form.formError && <Alert tone="error">{form.formError}</Alert>}
+        <TaskFormFields form={form} />
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button type="submit" loading={form.submitting}>
+            Criar tarefa
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: boolean }) {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const update = useUpdateProperty(property.id);
+  const remove = useDeleteProperty(property.id);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [values, setValues] = useState<PropertyFormValues>({
+    name: property.name,
+    kind: property.kind,
+    city: property.city ?? '',
+    state: property.state ?? '',
+    builtYear: property.builtYear ? String(property.builtYear) : '',
+    handoverDate: property.handoverDate ?? '',
+    features: property.features as PropertyFormValues['features'],
+  });
+
+  function set<K extends keyof PropertyFormValues>(key: K, value: PropertyFormValues[K]) {
+    setValues((v) => ({ ...v, [key]: value }));
+    setErrors(({ [key]: _removed, ...rest }) => rest);
+  }
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const before = property.stats.total;
+      const updated = await update.mutateAsync(toPropertyInput(values));
+      const diff = updated.stats.total - before;
+      toast.success(
+        diff > 0
+          ? `Salvo. ${diff} ${diff === 1 ? 'manutenção nova entrou' : 'manutenções novas entraram'} no plano.`
+          : diff < 0
+            ? `Salvo. ${-diff} ${diff === -1 ? 'manutenção foi pausada' : 'manutenções foram pausadas'}.`
+            : 'Imóvel atualizado.',
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.fields) setErrors(err.fields);
+      else toast.error(errorMessage(err));
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={save} noValidate className="space-y-6">
+        <fieldset disabled={!canEdit} className="space-y-6">
+          <Card>
+            <CardHeader title="Dados do imóvel" />
+            <div className="p-5 sm:p-6">
+              <PropertyDetailsFields values={values} errors={errors} set={set} />
+            </div>
+          </Card>
+          <Card>
+            <CardHeader
+              title="O que existe no imóvel"
+              description="Ao marcar um item, as manutenções dele entram no plano. Ao desmarcar, elas são pausadas, e o histórico é mantido."
+            />
+            <div className="p-5 sm:p-6">
+              <FeaturePicker value={values.features} onChange={(f) => set('features', f)} />
+            </div>
+          </Card>
+        </fieldset>
+        {canEdit && (
+          <div className="flex justify-end">
+            <Button type="submit" size="lg" loading={update.isPending}>
+              Salvar alterações
+            </Button>
+          </div>
+        )}
+      </form>
+
+      {property.role === 'owner' && (
+        <Card className="ring-red-200">
+          <CardHeader
+            title="Excluir imóvel"
+            description="Apaga o imóvel, o plano e todo o histórico de manutenções."
+            action={
+              <Button variant="danger-outline" onClick={() => setConfirmDelete(true)}>
+                Excluir imóvel
+              </Button>
+            }
+          />
+        </Card>
+      )}
+      <Dialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={`Excluir “${property.name}”?`}
+        description="O plano e todo o histórico de manutenções serão apagados. Isso não pode ser desfeito."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>
+              Cancelar
+            </Button>
+            <Button
+              variant="danger"
+              loading={remove.isPending}
+              onClick={async () => {
+                try {
+                  await remove.mutateAsync();
+                  toast.success('Imóvel excluído.');
+                  await navigate({ to: '/app/imoveis', replace: true });
+                } catch (err) {
+                  toast.error(errorMessage(err));
+                }
+              }}
+            >
+              Excluir definitivamente
+            </Button>
+          </>
+        }
+      />
+    </div>
+  );
+}

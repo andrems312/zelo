@@ -1,8 +1,17 @@
+import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { CalendarCheck2, Check, FileCheck2, House, ShieldCheck, type LucideIcon } from 'lucide-react';
-import { Card, CardHeader, PageHeader } from '@/components/ui/misc';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, CalendarClock, CalendarDays, CheckCircle2, Home, Plus, type LucideIcon } from 'lucide-react';
+import type { AgendaItem } from '@zelo/shared';
+import { buttonClass } from '@/components/ui/button';
+import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
+import { Spinner } from '@/components/ui/spinner';
 import { useCurrentUser } from '@/features/auth/queries';
 import { VerifyEmailBanner } from '@/features/auth/verify-banner';
+import { overviewQuery } from '@/features/properties/queries';
+import { TaskDialog } from '@/features/properties/task-dialog';
+import { CategoryIcon, DueBadge, EmptyState } from '@/features/properties/ui';
+import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
 function greeting() {
@@ -12,114 +21,148 @@ function greeting() {
   return 'Boa noite';
 }
 
-interface Step {
-  title: string;
-  description: string;
-  icon: LucideIcon;
-  done: boolean;
-  /** Etapas que dependem de módulos ainda não lançados ficam marcadas como "em breve". */
-  soon?: boolean;
-  to?: string;
-}
-
 export function HomePage() {
   const user = useCurrentUser();
+  const overview = useQuery(overviewQuery);
+  const [openTask, setOpenTask] = useState<{ id: string; mode: 'view' | 'complete' } | null>(null);
   const firstName = user.name.split(' ')[0];
-
-  const steps: Step[] = [
-    {
-      title: 'Crie sua conta',
-      description: 'Feito! Sua conta está protegida.',
-      icon: ShieldCheck,
-      done: true,
-    },
-    {
-      title: 'Confirme seu e-mail',
-      description: 'É por ele que chegam os lembretes e os avisos de garantia.',
-      icon: Check,
-      done: user.emailVerified,
-    },
-    {
-      title: 'Cadastre seu imóvel',
-      description: 'Conte o que existe na sua casa e o Zelo monta o plano de manutenção sob medida.',
-      icon: House,
-      done: false,
-      soon: true,
-    },
-    {
-      title: 'Receba seu plano de manutenção',
-      description: 'Um calendário com o que fazer e quando, baseado nas normas técnicas brasileiras.',
-      icon: CalendarCheck2,
-      done: false,
-      soon: true,
-    },
-    {
-      title: 'Registre o primeiro serviço',
-      description: 'Fotos, comprovante e prestador: a prova de que seu imóvel é bem cuidado.',
-      icon: FileCheck2,
-      done: false,
-      soon: true,
-    },
-  ];
-  const doneCount = steps.filter((s) => s.done).length;
 
   return (
     <>
-      <PageHeader title={`${greeting()}, ${firstName}`} description="Vamos deixar seu imóvel em dia." />
+      <PageHeader title={`${greeting()}, ${firstName}`} description="Veja o que seu imóvel precisa agora." />
       <VerifyEmailBanner />
 
-      <Card>
-        <CardHeader
-          title="Primeiros passos"
-          description={`${doneCount} de ${steps.length} concluídos`}
-          action={
-            <div
-              className="h-2 w-32 overflow-hidden rounded-full bg-stone-100"
-              role="progressbar"
-              aria-label="Progresso dos primeiros passos"
-              aria-valuemin={0}
-              aria-valuemax={steps.length}
-              aria-valuenow={doneCount}
-            >
-              <div
-                className="h-full rounded-full bg-brand-600 transition-[width]"
-                style={{ width: `${(doneCount / steps.length) * 100}%` }}
+      {overview.isPending ? (
+        <div className="flex justify-center py-16 text-brand-700">
+          <Spinner className="size-6" label="Carregando resumo" />
+        </div>
+      ) : overview.isError ? (
+        <Alert tone="error">{errorMessage(overview.error)}</Alert>
+      ) : overview.data.propertyCount === 0 ? (
+        <Card>
+          <EmptyState
+            icon={Home}
+            title="Comece cadastrando seu imóvel"
+            action={
+              <Link to="/app/imoveis/novo" className={buttonClass({ size: 'lg' })}>
+                <Plus className="size-4" aria-hidden /> Cadastrar imóvel
+              </Link>
+            }
+          >
+            Em 2 minutos você conta o que existe na sua casa e recebe um plano de manutenção sob medida, com lembretes
+            na hora certa.
+          </EmptyState>
+        </Card>
+      ) : (
+        <div className="space-y-6">
+          <div className="grid grid-cols-3 gap-3 sm:gap-4">
+            <Stat
+              icon={AlertTriangle}
+              label="Atrasadas"
+              value={overview.data.totals.overdue}
+              tone={overview.data.totals.overdue > 0 ? 'red' : 'neutral'}
+            />
+            <Stat icon={CalendarClock} label="Nos próximos 7 dias" value={overview.data.totals.next7} tone="amber" />
+            <Stat icon={CalendarDays} label="Nos próximos 30 dias" value={overview.data.totals.next30} tone="neutral" />
+          </div>
+
+          {overview.data.overdue.length === 0 && overview.data.upcoming.length === 0 ? (
+            <Card>
+              <EmptyState icon={CheckCircle2} title="Tudo em dia!">
+                Nenhuma manutenção atrasada nem prevista para os próximos 30 dias.
+              </EmptyState>
+            </Card>
+          ) : (
+            <Card>
+              <CardHeader
+                title="O que fazer agora"
+                description="Atrasadas e próximas 30 dias, em todos os seus imóveis."
+                action={
+                  <Link to="/app/agenda" className="text-sm font-semibold text-brand-700 hover:underline">
+                    Ver agenda
+                  </Link>
+                }
               />
-            </div>
-          }
-        />
-        <ol className="divide-y divide-stone-100">
-          {steps.map((step) => (
-            <li key={step.title} className="flex items-start gap-4 px-5 py-4 sm:px-6">
-              <span
-                className={cn(
-                  'grid size-10 shrink-0 place-items-center rounded-full',
-                  step.done ? 'bg-brand-600 text-white' : 'bg-stone-100 text-stone-500',
-                )}
-              >
-                {step.done ? <Check className="size-5" aria-hidden /> : <step.icon className="size-5" aria-hidden />}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className={cn('font-semibold', step.done ? 'text-stone-500 line-through' : 'text-stone-900')}>
-                  {step.title}
-                  <span className="sr-only">{step.done ? ' (concluído)' : ' (pendente)'}</span>
-                </p>
-                <p className="mt-0.5 text-sm text-stone-600">{step.description}</p>
-              </div>
-              {step.soon && (
-                <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-600">
-                  Em breve
-                </span>
-              )}
-              {step.to && !step.soon && (
-                <Link to={step.to} className="shrink-0 text-sm font-semibold text-brand-700 hover:underline">
-                  Começar
-                </Link>
-              )}
-            </li>
-          ))}
-        </ol>
-      </Card>
+              <ul className="divide-y divide-stone-100">
+                {[...overview.data.overdue, ...overview.data.upcoming].slice(0, 12).map((item) => (
+                  <AgendaRow
+                    key={item.taskId}
+                    item={item}
+                    today={overview.data.today}
+                    showProperty={overview.data.propertyCount > 1}
+                    onOpen={() => setOpenTask({ id: item.taskId, mode: 'view' })}
+                    onComplete={() => setOpenTask({ id: item.taskId, mode: 'complete' })}
+                  />
+                ))}
+              </ul>
+            </Card>
+          )}
+        </div>
+      )}
+
+      <TaskDialog taskId={openTask?.id ?? null} initialMode={openTask?.mode} onClose={() => setOpenTask(null)} />
     </>
+  );
+}
+
+function Stat({
+  icon: Icon,
+  label,
+  value,
+  tone,
+}: {
+  icon: LucideIcon;
+  label: string;
+  value: number;
+  tone: 'red' | 'amber' | 'neutral';
+}) {
+  return (
+    <Card className="p-4 sm:p-5">
+      <Icon
+        className={cn(
+          'size-5',
+          tone === 'red' ? 'text-red-600' : tone === 'amber' ? 'text-amber-600' : 'text-stone-400',
+        )}
+        aria-hidden
+      />
+      <p className="mt-3 text-2xl font-bold text-stone-900 sm:text-3xl">{value}</p>
+      <p className="mt-0.5 text-xs leading-snug text-stone-500 sm:text-sm">{label}</p>
+    </Card>
+  );
+}
+
+function AgendaRow({
+  item,
+  today,
+  showProperty,
+  onOpen,
+  onComplete,
+}: {
+  item: AgendaItem;
+  today: string;
+  showProperty: boolean;
+  onOpen: () => void;
+  onComplete: () => void;
+}) {
+  return (
+    <li className="flex items-center gap-3 px-4 py-3.5 sm:px-6">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+        <CategoryIcon category={item.category} />
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium text-stone-900">{item.title}</span>
+          <span className="mt-1 flex flex-wrap items-center gap-2 text-sm text-stone-500">
+            <DueBadge date={item.dueDate} status={item.status} today={today} />
+            {showProperty && <span className="truncate">{item.propertyName}</span>}
+          </span>
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={onComplete}
+        className={buttonClass({ variant: 'secondary', size: 'sm', className: 'shrink-0' })}
+      >
+        Concluir
+      </button>
+    </li>
   );
 }

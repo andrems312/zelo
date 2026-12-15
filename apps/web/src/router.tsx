@@ -12,7 +12,11 @@ import { buttonClass } from '@/components/ui/button';
 import { FullPageSpinner } from '@/components/ui/spinner';
 import { meQuery } from '@/features/auth/queries';
 import { AppLayout } from '@/routes/app/app-layout';
+import { AgendaPage } from '@/routes/app/agenda';
 import { HomePage } from '@/routes/app/home';
+import { PropertyDetailPage } from '@/routes/app/properties/detail';
+import { PropertiesPage } from '@/routes/app/properties/list';
+import { NewPropertyPage } from '@/routes/app/properties/new';
 import { SettingsPage } from '@/routes/app/settings';
 import { ForgotPasswordPage } from '@/routes/auth/forgot-password';
 import { LoginPage, safeRedirect } from '@/routes/auth/login';
@@ -92,6 +96,15 @@ const appRoute = createRoute({
 
 const appHomeRoute = createRoute({ getParentRoute: () => appRoute, path: '/', component: HomePage });
 const settingsRoute = createRoute({ getParentRoute: () => appRoute, path: '/configuracoes', component: SettingsPage });
+const propertiesRoute = createRoute({ getParentRoute: () => appRoute, path: '/imoveis', component: PropertiesPage });
+const newPropertyRoute = createRoute({ getParentRoute: () => appRoute, path: '/imoveis/novo', component: NewPropertyPage });
+const propertyRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/imoveis/$propertyId',
+  validateSearch: z.object({ aba: z.enum(['plano', 'sobre']).optional() }),
+  component: PropertyDetailPage,
+});
+const agendaRoute = createRoute({ getParentRoute: () => appRoute, path: '/agenda', component: AgendaPage });
 
 const routeTree = rootRoute.addChildren([
   landingRoute,
@@ -102,7 +115,7 @@ const routeTree = rootRoute.addChildren([
   verifyRoute,
   termsRoute,
   privacyRoute,
-  appRoute.addChildren([appHomeRoute, settingsRoute]),
+  appRoute.addChildren([appHomeRoute, settingsRoute, propertiesRoute, newPropertyRoute, propertyRoute, agendaRoute]),
 ]);
 
 export function createAppRouter(queryClient: QueryClient) {

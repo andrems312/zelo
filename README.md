@@ -7,8 +7,8 @@ O Zelo é a caderneta de revisões que a casa nunca teve. Ele monta o plano de m
 | Fase | Conteúdo | Situação |
 |---|---|---|
 | 1. Fundação | Monorepo, banco, autenticação completa, design system, layout responsivo, CI, Docker | ✅ Concluída |
-| 2. Núcleo | Imóveis, catálogo e geração do plano de manutenção, calendário, lembretes (fila de jobs) | ⏳ Próxima |
-| 3. Provas | Registro de serviços, anexos, selo de integridade, equipamentos e garantias, prestadores | |
+| 2. Núcleo | Imóveis, catálogo e geração do plano de manutenção, calendário, lembretes (fila de jobs) | ✅ Concluída |
+| 3. Provas | Registro de serviços, anexos, selo de integridade, equipamentos e garantias, prestadores | ⏳ Próxima |
 | 4. Valor | Finanças, dossiê em PDF, compartilhamento por papéis, transferência do imóvel | |
 | 5. Acabamento | Onboarding guiado, testes de ponta a ponta, revisão de segurança, documentação de deploy | |
 
@@ -28,6 +28,10 @@ zelo/
 ```
 
 **Monólito modular:** uma única aplicação com módulos bem separados por domínio. É simples de operar no começo, e cada módulo pode virar um serviço próprio se crescer. Em produção, a API também serve o frontend compilado, então tudo roda na mesma origem, com um contêiner só.
+
+**Plano de manutenção:** o catálogo em `packages/shared/src/catalog.ts` reúne cerca de 36 manutenções recorrentes, inspiradas nas recomendações das normas ABNT NBR 5674 e NBR 14037. O plano de cada imóvel é montado a partir do que existe nele (caixa d'água, piscina, gás...). Quando o imóvel acabou de ser entregue, as datas seguem a entrega. Para um imóvel antigo, as primeiras datas são espalhadas pelas próximas semanas para não acumular tudo de uma vez.
+
+**Lembretes:** uma fila de jobs no próprio PostgreSQL ([pg-boss](https://github.com/timgit/pg-boss)) roda todo dia às 7h55 (horário de Brasília). Ela gera avisos no app 7 dias antes do vencimento e quando a tarefa atrasa, e manda um único e-mail-resumo por pessoa. Cada aviso é criado uma vez só, mesmo que o job rode duas vezes. O e-mail só vai para contas confirmadas e pode ser desligado nas configurações.
 
 **Validação única:** as regras (e-mail válido, força da senha...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
 
@@ -108,5 +112,6 @@ Variáveis essenciais (veja `apps/api/.env.example`):
 - `DATABASE_URL`
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` e `MAIL_FROM`
 - `TRUST_PROXY=true` quando houver um proxy reverso ou balanceador na frente
+- `JOBS_ENABLED` (padrão `true`): com várias réplicas, pode ficar ligado em todas, porque a fila evita execuções duplicadas. Use `false` para desligar os lembretes em uma instância
 
 A imagem Docker aplica as migrações pendentes ao iniciar.

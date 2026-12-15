@@ -19,6 +19,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { meQuery, useCurrentUser } from '@/features/auth/queries';
 import { api, errorMessage } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { formatRelative } from '@/lib/format';
 import { useForm } from '@/lib/use-form';
 
@@ -28,6 +29,7 @@ export function SettingsPage() {
       <PageHeader title="Configurações" description="Seus dados, sua segurança e sua privacidade." />
       <div className="space-y-6">
         <ProfileCard />
+        <NotificationsCard />
         <PasswordCard />
         <SessionsCard />
         <DangerZone />
@@ -72,6 +74,57 @@ function ProfileCard() {
           </Button>
         </div>
       </form>
+    </Card>
+  );
+}
+
+function NotificationsCard() {
+  const user = useCurrentUser();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const update = useMutation({
+    mutationFn: (emailReminders: boolean) =>
+      api<{ user: PublicUser }>('PATCH', '/account/preferences', { emailReminders }),
+    onSuccess: ({ user: updated }) => {
+      qc.setQueryData(meQuery.queryKey, updated);
+      toast.success(updated.emailReminders ? 'Lembretes por e-mail ativados.' : 'Lembretes por e-mail desativados.');
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+
+  return (
+    <Card>
+      <CardHeader title="Lembretes" description="Avisamos 7 dias antes de cada manutenção e quando ela atrasa." />
+      <div className="flex items-start justify-between gap-4 p-5 sm:p-6">
+        <div>
+          <p id="email-reminders-label" className="font-medium text-stone-900">
+            Resumo por e-mail
+          </p>
+          <p className="mt-0.5 text-sm text-stone-600">
+            No máximo um e-mail por dia, só quando houver algo novo.
+            {!user.emailVerified && ' Confirme seu e-mail para recebê-lo.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={user.emailReminders}
+          aria-labelledby="email-reminders-label"
+          disabled={update.isPending}
+          onClick={() => update.mutate(!user.emailReminders)}
+          className={cn(
+            'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60',
+            user.emailReminders ? 'bg-brand-600' : 'bg-stone-300',
+          )}
+        >
+          <span
+            className={cn(
+              'inline-block size-5 rounded-full bg-white shadow transition-transform',
+              user.emailReminders ? 'translate-x-6' : 'translate-x-1',
+            )}
+          />
+        </button>
+      </div>
     </Card>
   );
 }

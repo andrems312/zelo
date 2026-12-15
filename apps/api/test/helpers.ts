@@ -17,7 +17,7 @@ export function setupTestApp() {
   const appPromise = buildApp({ config, db, mailer, rateLimit: false });
 
   beforeEach(async () => {
-    await sql`TRUNCATE users, sessions, auth_tokens, audit_events CASCADE`;
+    await sql`TRUNCATE users, sessions, auth_tokens, audit_events, properties CASCADE`;
     mailer.outbox.length = 0;
   });
 

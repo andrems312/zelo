@@ -1,7 +1,7 @@
 import { buildApp } from './app';
 import { loadConfig } from './config';
 import { createDb } from './db/client';
-import { deleteExpiredSessions } from './modules/auth/sessions';
+import { startJobs } from './jobs';
 
 const config = loadConfig();
 
@@ -30,16 +30,12 @@ const app = await buildApp({
   },
 });
 
-// Limpeza periódica de sessões expiradas. (Na Fase 2, vira um job agendado na fila.)
-const cleanup = setInterval(() => {
-  deleteExpiredSessions(db).catch((err) => app.log.error({ err }, 'Falha na limpeza de sessões'));
-}, 60 * 60 * 1000);
-cleanup.unref();
+const boss = config.JOBS_ENABLED ? await startJobs({ config, db, mailer: app.mailer, log: app.log }) : null;
 
 async function shutdown(signal: string) {
   app.log.info(`Recebido ${signal}, encerrando...`);
-  clearInterval(cleanup);
   await app.close();
+  await boss?.stop({ graceful: true, timeout: 10_000 });
   await sql.end({ timeout: 5 });
   process.exit(0);
 }

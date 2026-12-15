@@ -91,6 +91,9 @@ export type ChangePasswordInput = z.infer<typeof changePasswordInput>;
 export const updateProfileInput = z.object({ name: nameSchema });
 export type UpdateProfileInput = z.infer<typeof updateProfileInput>;
 
+export const updatePreferencesInput = z.object({ emailReminders: z.boolean() });
+export type UpdatePreferencesInput = z.infer<typeof updatePreferencesInput>;
+
 export const deleteAccountInput = z.object({
   password: z.string().min(1, 'Informe sua senha.').max(PASSWORD_MAX_LENGTH),
 });
@@ -101,6 +104,7 @@ export interface PublicUser {
   name: string;
   email: string;
   emailVerified: boolean;
+  emailReminders: boolean;
   createdAt: string;
 }
 
