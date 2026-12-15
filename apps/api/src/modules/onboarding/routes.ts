@@ -1,0 +1,69 @@
+import { and, asc, eq, exists, inArray, sql } from 'drizzle-orm';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import type { OnboardingStatus } from '@zelo/shared';
+import { dossiers, equipment, propertyInvites, propertyMembers, serviceRecords, users } from '../../db/schema';
+import { currentAuth, requireAuth } from '../../plugins/auth';
+
+/**
+ * Primeiros passos: calculados a partir do que a pessoa já fez, sem estado extra para manter em dia.
+ * Só "fechar a lista" é guardado.
+ */
+export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { db } = app;
+  app.addHook('onRequest', requireAuth);
+
+  app.get('/', async (req): Promise<{ onboarding: OnboardingStatus }> => {
+    const { user } = currentAuth(req);
+    const mine = db
+      .select({ id: propertyMembers.propertyId })
+      .from(propertyMembers)
+      .where(eq(propertyMembers.userId, user.id));
+    const owned = db
+      .select({ id: propertyMembers.propertyId })
+      .from(propertyMembers)
+      .where(and(eq(propertyMembers.userId, user.id), eq(propertyMembers.role, 'owner')));
+
+    const [first] = await db
+      .select({ id: propertyMembers.propertyId })
+      .from(propertyMembers)
+      .where(eq(propertyMembers.userId, user.id))
+      .orderBy(asc(propertyMembers.createdAt))
+      .limit(1);
+
+    const [row] = await db
+      .select({
+        record: sql<boolean>`${exists(db.select({ x: sql`1` }).from(serviceRecords).where(inArray(serviceRecords.propertyId, mine)))}`,
+        equipment: sql<boolean>`${exists(db.select({ x: sql`1` }).from(equipment).where(inArray(equipment.propertyId, mine)))}`,
+        shared: sql<boolean>`${exists(
+          db
+            .select({ x: sql`1` })
+            .from(propertyMembers)
+            .where(and(inArray(propertyMembers.propertyId, mine), sql`${propertyMembers.userId} <> ${user.id}`)),
+        )}`,
+        invited: sql<boolean>`${exists(db.select({ x: sql`1` }).from(propertyInvites).where(inArray(propertyInvites.propertyId, owned)))}`,
+        dossier: sql<boolean>`${exists(db.select({ x: sql`1` }).from(dossiers).where(inArray(dossiers.propertyId, owned)))}`,
+      })
+      .from(sql`(select 1) as one`);
+
+    return {
+      onboarding: {
+        done: {
+          property: Boolean(first),
+          email: user.emailVerifiedAt !== null,
+          record: row!.record,
+          equipment: row!.equipment,
+          share: row!.shared || row!.invited,
+          dossier: row!.dossier,
+        },
+        propertyId: first?.id ?? null,
+        dismissed: user.onboardingDismissedAt !== null,
+      },
+    };
+  });
+
+  app.post('/dismiss', async (req, reply) => {
+    const { user } = currentAuth(req);
+    await db.update(users).set({ onboardingDismissedAt: new Date() }).where(eq(users.id, user.id));
+    return reply.status(204).send();
+  });
+};

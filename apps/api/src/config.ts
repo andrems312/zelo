@@ -24,6 +24,8 @@ const envSchema = z.object({
     .transform((v) => v === 'true' || v === '1'),
   /** Pasta dos anexos (fotos e documentos). Em contêiner, monte um volume aqui. */
   STORAGE_DIR: z.string().default('./data/uploads'),
+  /** Só desenvolvimento e testes: grava cada e-mail como JSON nesta pasta, em vez de enviar. */
+  MAIL_OUTBOX_DIR: z.string().optional().transform((v) => v || undefined),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
 });
 
@@ -40,6 +42,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Configuração inválida:\n${issues}`);
   }
   const data = parsed.data;
+  if (data.NODE_ENV === 'production' && data.MAIL_OUTBOX_DIR) {
+    throw new Error('Configuração inválida:\n  - MAIL_OUTBOX_DIR não pode ser usado em produção.');
+  }
   return {
     ...data,
     isProduction: data.NODE_ENV === 'production',

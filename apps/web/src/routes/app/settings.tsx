@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Laptop, Smartphone } from 'lucide-react';
 import { z } from 'zod';
@@ -18,6 +18,7 @@ import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { meQuery, useCurrentUser } from '@/features/auth/queries';
+import { propertiesQuery } from '@/features/properties/queries';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatRelative } from '@/lib/format';
@@ -273,6 +274,9 @@ function DangerZone() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const properties = useQuery({ ...propertiesQuery, enabled: open });
+  const owned = properties.data?.filter((p) => p.role === 'owner') ?? [];
+  const sharedOwned = owned.filter((p) => p.memberCount > 1);
   const form = useForm({
     schema: deleteAccountInput,
     initial: { password: '' },
@@ -309,6 +313,34 @@ function DangerZone() {
       >
         <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
           {form.formError && <Alert tone="error">{form.formError}</Alert>}
+          {owned.length > 0 && (
+            <Alert tone="warning" title={owned.length === 1 ? 'Seu imóvel será apagado' : `Seus ${owned.length} imóveis serão apagados`}>
+              Com o plano, o histórico selado, as fotos e os documentos.
+              {sharedOwned.length > 0 && (
+                <>
+                  {' '}
+                  {sharedOwned.length === 1 ? 'Um deles é compartilhado' : `${sharedOwned.length} deles são compartilhados`}, e
+                  as outras pessoas também perderão o acesso. Se alguém vai continuar cuidando do imóvel, transfira-o antes:
+                  <ul className="mt-1.5 list-disc pl-4">
+                    {sharedOwned.map((p) => (
+                      <li key={p.id}>
+                        <Link
+                          to="/app/imoveis/$propertyId"
+                          params={{ propertyId: p.id }}
+                          search={{ aba: 'sobre' }}
+                          className="font-semibold underline"
+                          onClick={() => setOpen(false)}
+                        >
+                          {p.name}
+                        </Link>{' '}
+                        ({p.memberCount} pessoas)
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </Alert>
+          )}
           <Field label="Sua senha" type="password" autoComplete="current-password" autoFocus {...form.field('password')} />
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="secondary" onClick={() => setOpen(false)}>

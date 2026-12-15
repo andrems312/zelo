@@ -29,7 +29,7 @@ function brDate(iso: string) {
 
 export const financeRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   app.get('/properties/:id/finance', { schema: { params, querystring: query } }, async (req): Promise<{ finance: FinanceSummary }> => {
     const { user } = currentAuth(req);

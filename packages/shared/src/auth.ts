@@ -116,3 +116,13 @@ export interface SessionInfo {
   createdAt: string;
   lastSeenAt: string;
 }
+
+export type OnboardingStep = 'property' | 'email' | 'record' | 'equipment' | 'share' | 'dossier';
+export const ONBOARDING_STEPS: OnboardingStep[] = ['property', 'email', 'record', 'equipment', 'share', 'dossier'];
+
+export interface OnboardingStatus {
+  done: Record<OnboardingStep, boolean>;
+  /** Primeiro imóvel da pessoa, para os atalhos de cada passo. */
+  propertyId: string | null;
+  dismissed: boolean;
+}

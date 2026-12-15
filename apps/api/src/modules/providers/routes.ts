@@ -54,7 +54,7 @@ function toProvider(p: ProviderRow): Omit<Provider, 'stats'> {
 /** Prestadores de serviço de confiança do imóvel. */
 export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   async function requireProvider(userId: string, id: string, minRole: 'viewer' | 'editor') {
     const row = await db.query.providers.findFirst({ where: eq(providers.id, id) });

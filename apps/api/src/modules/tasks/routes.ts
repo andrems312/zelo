@@ -14,7 +14,7 @@ const idParams = z.object({ id: z.uuid() });
 
 export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   app.get('/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);

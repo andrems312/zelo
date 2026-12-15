@@ -2,6 +2,7 @@ import { buildApp } from './app';
 import { loadConfig } from './config';
 import { createDb } from './db/client';
 import { startJobs } from './jobs';
+import { requestSerializer } from './lib/log';
 
 const config = loadConfig();
 
@@ -23,6 +24,7 @@ const app = await buildApp({
   logger: {
     level: config.LOG_LEVEL ?? (config.isProduction ? 'info' : 'debug'),
     // Nunca registrar cookies ou cabeçalhos de autenticação nos logs.
+    serializers: { req: requestSerializer },
     redact: ['req.headers.cookie', 'req.headers.authorization', 'res.headers["set-cookie"]'],
     ...(prettyLogsAvailable() && {
       transport: { target: 'pino-pretty', options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' } },

@@ -56,7 +56,7 @@ function checkDates(installedOn?: string | null, warrantyUntil?: string | null) 
 /** Equipamentos do imóvel, com manual, nota fiscal e garantia. */
 export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   async function requireEquipment(userId: string, id: string, minRole: 'viewer' | 'editor') {
     const row = await db.query.equipment.findFirst({ where: eq(equipment.id, id) });

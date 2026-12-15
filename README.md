@@ -10,7 +10,7 @@ O Zelo é a caderneta de revisões que a casa nunca teve. Ele monta o plano de m
 | 2. Núcleo | Imóveis, catálogo e geração do plano de manutenção, calendário, lembretes (fila de jobs) | ✅ Concluída |
 | 3. Provas | Registro de serviços, anexos, selo de integridade, equipamentos e garantias, prestadores | ✅ Concluída |
 | 4. Valor | Finanças, dossiê em PDF, compartilhamento por papéis, transferência do imóvel | ✅ Concluída |
-| 5. Acabamento | Onboarding guiado, testes de ponta a ponta, revisão de segurança, documentação de deploy | ⏳ Próxima |
+| 5. Acabamento | Onboarding guiado, testes de ponta a ponta, revisão de segurança, documentação de deploy | ✅ Concluída |
 
 ## Arquitetura
 
@@ -22,7 +22,8 @@ zelo/
 │   │   ├── src/plugins/   Segurança (headers, CSRF) e sessão
 │   │   ├── src/db/        Esquema e migrações
 │   │   └── test/          Testes de integração contra um banco real
-│   └── web/        Frontend · React + Vite + TanStack Router/Query + Tailwind (PWA)
+│   ├── web/        Frontend · React + Vite + TanStack Router/Query + Tailwind (PWA)
+│   └── e2e/        Testes de ponta a ponta no navegador (Playwright)
 └── packages/
     └── shared/     Esquemas de validação (Zod) e tipos usados pelos dois lados
 ```
@@ -47,6 +48,10 @@ zelo/
 
 **Dossiê em PDF:** é o "laudo" do imóvel para vender, alugar ou mostrar ao seguro. Traz o plano, os serviços selados com o número e o selo de cada um, os equipamentos, as garantias e até 12 fotos. O PDF é gerado no servidor (pdfkit) e guardado como foi emitido. Ele leva um código e um QR que abrem `/verificar/<código>`, uma página pública que refaz a verificação da corrente e confirma se o que está no PDF continua igual. Essa página nunca mostra valores. O proprietário pode revogar um dossiê, e a geração é limitada a 10 por hora por imóvel.
 
+**Primeiros passos:** uma conta nova encontra, no início, um roteiro de seis etapas com barra de progresso: cadastrar o imóvel, confirmar o e-mail, registrar uma manutenção, cadastrar um equipamento, convidar alguém e gerar o dossiê. Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcula, então vale em qualquer aparelho), e cada uma leva direto à tela certa. O roteiro pode ser ocultado.
+
+**Excluir a conta:** antes de confirmar, o Zelo lista os imóveis que serão apagados junto e destaca os compartilhados com outras pessoas, com um atalho para transferi-los primeiro.
+
 **Validação única:** as regras (e-mail válido, força da senha...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
 
 ## Segurança
@@ -62,6 +67,10 @@ zelo/
 - Cookies e cabeçalhos de autenticação nunca aparecem nos logs.
 - Arquivos enviados: o tipo é checado pelo conteúdo, o nome nunca vira caminho no disco, e o download sai com `X-Content-Type-Options: nosniff` e uma CSP própria (imagens em sandbox).
 - Excluir a conta apaga também os imóveis de que a pessoa é dona, com todas as fotos e documentos.
+- **Matriz de autorização automática:** um teste percorre todas as rotas da API e confirma que nenhuma responde sem login (exceto as públicas) e que ninguém alcança recursos de um imóvel de que não participa. Uma rota nova sem checagem de acesso quebra o teste.
+- Tokens em URLs (convite, redefinição de senha, código do dossiê) aparecem como `[oculto]` nos logs. Em produção, os e-mails nunca são gravados em log.
+- Auditoria com prazos: tentativas de login falhas somem em 30 dias, e IP e navegador em 180 dias. Na exclusão da conta, os eventos ficam sem vínculo com a pessoa.
+- Convites limitados a 30 por dia por pessoa.
 - Convites e transferências: o banco guarda só o hash do token, o aceite é atômico e exige login com o e-mail convidado. Quem não é membro recebe 404 em qualquer rota do imóvel. A página pública do dossiê tem limite de requisições, código de 12 caracteres (cerca de 59 bits) e `noindex`.
 
 ## Rodando localmente
@@ -119,8 +128,24 @@ O app abre em http://localhost:3333, e os e-mails de teste podem ser vistos no M
 | `pnpm start` | Sobe a API compilada (serve também o frontend se `WEB_DIST_DIR` estiver definido) |
 | `pnpm db:generate` | Gera uma migração a partir de mudanças em `apps/api/src/db/schema.ts` |
 | `pnpm db:migrate` | Aplica as migrações pendentes |
+| `pnpm e2e` | Testes de ponta a ponta no navegador (veja abaixo) |
+
+### Testes de ponta a ponta
+
+Os testes em `apps/e2e` sobem a aplicação compilada, como em produção, num banco próprio, e usam um Chromium de verdade, no desktop e num celular emulado. Os e-mails não saem: são gravados como arquivos em `apps/e2e/.outbox` (`MAIL_OUTBOX_DIR`), e o teste abre os links de dentro deles.
+
+```bash
+psql -U postgres -c "CREATE DATABASE zelo_e2e OWNER zelo;"
+pnpm build
+pnpm --filter @zelo/e2e exec playwright install chromium
+pnpm e2e
+```
+
+Cobrem o cadastro com os primeiros passos, a conclusão de uma manutenção com valor, o convite, a transferência, o dossiê com a verificação pública e o layout no celular. Rodam também no CI, a cada push.
 
 ## Produção
+
+O guia completo está em [`docs/DEPLOY.md`](docs/DEPLOY.md). Ele cobre variáveis, proxy com HTTPS, backups, escala e um checklist antes de abrir ao público. O modelo de ameaças e como relatar falhas estão em [`SECURITY.md`](SECURITY.md).
 
 Variáveis essenciais (veja `apps/api/.env.example`):
 
@@ -132,4 +157,4 @@ Variáveis essenciais (veja `apps/api/.env.example`):
 - `STORAGE_DIR`: pasta das fotos e documentos, num disco persistente. Na imagem Docker, `/data/uploads` (monte um volume em `/data`)
 - `JOBS_ENABLED` (padrão `true`): com várias réplicas, pode ficar ligado em todas, porque a fila evita execuções duplicadas. Use `false` para desligar os lembretes em uma instância
 
-A imagem Docker aplica as migrações pendentes ao iniciar.
+A imagem Docker aplica as migrações pendentes ao iniciar. Com várias réplicas, um lock no Postgres faz só uma delas aplicar.

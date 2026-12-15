@@ -131,6 +131,8 @@ const propertyRoute = createRoute({
   path: '/imoveis/$propertyId',
   validateSearch: z.object({
     aba: z.enum(['plano', 'historico', 'gastos', 'equipamentos', 'prestadores', 'sobre']).optional().catch(undefined),
+    /** Abre direto a janela de pessoas ou do dossiê (atalhos dos primeiros passos). */
+    abrir: z.enum(['pessoas', 'dossie']).optional().catch(undefined),
   }),
   component: PropertyDetailPage,
 });

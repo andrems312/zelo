@@ -37,6 +37,8 @@ export const users = pgTable(
     /** Fuso usado para decidir o que é "hoje" nos lembretes. */
     timezone: text().notNull().default('America/Sao_Paulo'),
     emailReminders: boolean().notNull().default(true),
+    /** Quando a pessoa fechou a lista de primeiros passos. */
+    onboardingDismissedAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex('users_email_unique').on(t.email)],

@@ -10,6 +10,7 @@ import { useCurrentUser } from '@/features/auth/queries';
 import { VerifyEmailBanner } from '@/features/auth/verify-banner';
 import { overviewQuery } from '@/features/properties/queries';
 import { TaskDialog } from '@/features/properties/task-dialog';
+import { GettingStarted } from '@/features/onboarding/getting-started';
 import { CategoryIcon, DueBadge, EmptyState, formatIsoDate } from '@/features/properties/ui';
 import { WarrantyBadge } from '@/features/records/warranty';
 import { errorMessage } from '@/lib/api';
@@ -56,6 +57,7 @@ export function HomePage() {
         </Card>
       ) : (
         <div className="space-y-6">
+          <GettingStarted />
           <div className="grid grid-cols-3 gap-3 sm:gap-4">
             <Stat
               icon={AlertTriangle}

@@ -119,7 +119,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     return reply.status(204).send();
   });
 
-  app.get('/me', { preHandler: requireAuth }, async (req) => {
+  app.get('/me', { onRequest: requireAuth }, async (req) => {
     return { user: toPublicUser(req.auth!.user) };
   });
 
@@ -142,7 +142,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     return { user: toPublicUser(user!) };
   });
 
-  app.post('/resend-verification', { preHandler: requireAuth, config: emailLimit }, async (req, reply) => {
+  app.post('/resend-verification', { onRequest: requireAuth, config: emailLimit }, async (req, reply) => {
     const { user } = req.auth!;
     if (!user.emailVerifiedAt) await sendVerification(user);
     return reply.status(204).send();

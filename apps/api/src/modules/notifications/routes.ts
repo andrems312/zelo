@@ -7,7 +7,7 @@ import { currentAuth, requireAuth } from '../../plugins/auth';
 
 export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   app.get('/', async (req): Promise<{ notifications: AppNotification[]; unread: number }> => {
     const { user } = currentAuth(req);

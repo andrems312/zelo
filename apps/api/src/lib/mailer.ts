@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Config } from '../config';
@@ -29,8 +32,16 @@ export class MemoryMailer implements Mailer {
  * poder clicar nos links de verificação e redefinição de senha.
  */
 class LogMailer implements Mailer {
-  constructor(private readonly log: FastifyBaseLogger) {}
+  constructor(
+    private readonly log: FastifyBaseLogger,
+    /** Em produção o corpo nunca vai para o log: ele tem links com tokens de acesso. */
+    private readonly includeBody: boolean,
+  ) {}
   async send(message: MailMessage) {
+    if (!this.includeBody) {
+      this.log.warn({ subject: message.subject }, 'E-mail não enviado: SMTP não configurado');
+      return;
+    }
     this.log.info({ to: message.to, subject: message.subject }, `E-mail (modo log)\n\n${message.text}\n`);
   }
 }
@@ -58,6 +69,18 @@ class SmtpMailer implements Mailer {
   }
 }
 
+/** Grava cada e-mail num arquivo JSON. Usado pelos testes de ponta a ponta para abrir os links. */
+class FileMailer implements Mailer {
+  constructor(private readonly dir: string) {}
+  async send(message: MailMessage) {
+    mkdirSync(this.dir, { recursive: true });
+    writeFileSync(path.join(this.dir, `${Date.now()}-${randomUUID()}.json`), JSON.stringify(message));
+  }
+}
+
 export function createMailer(config: Config, log: FastifyBaseLogger): Mailer {
-  return config.SMTP_HOST ? new SmtpMailer(config, log) : new LogMailer(log);
+  if (config.MAIL_OUTBOX_DIR && !config.isProduction) return new FileMailer(config.MAIL_OUTBOX_DIR);
+  if (config.SMTP_HOST) return new SmtpMailer(config, log);
+  if (config.isProduction) log.warn('SMTP_HOST não configurado: nenhum e-mail será enviado.');
+  return new LogMailer(log, !config.isProduction);
 }

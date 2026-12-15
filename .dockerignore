@@ -4,3 +4,7 @@
 .git
 coverage
 storage
+apps/e2e/.outbox
+apps/e2e/.storage
+apps/e2e/test-results
+apps/e2e/playwright-report

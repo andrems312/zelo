@@ -16,7 +16,7 @@ const MAX_RECORDS_PER_PROPERTY = 5000;
 /** Histórico de serviços do imóvel, com selo de integridade. */
 export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   async function requireRecord(userId: string, id: string, minRole: 'viewer' | 'editor') {
     const row = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, id) });

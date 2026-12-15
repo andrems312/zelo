@@ -77,7 +77,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
 
   await app.register(async (instance) => {
     const scoped = instance.withTypeProvider<ZodTypeProvider>();
-    scoped.addHook('preHandler', requireAuth);
+    scoped.addHook('onRequest', requireAuth);
 
     scoped.get('/properties/:id/dossiers', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);

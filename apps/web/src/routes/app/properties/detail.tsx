@@ -42,9 +42,17 @@ import { cn } from '@/lib/cn';
 
 export function PropertyDetailPage() {
   const { propertyId } = useParams({ from: '/app/imoveis/$propertyId' });
-  const { aba } = useSearch({ from: '/app/imoveis/$propertyId' });
+  const { aba, abrir } = useSearch({ from: '/app/imoveis/$propertyId' });
+  const navigate = useNavigate();
   const property = useQuery(propertyQuery(propertyId));
-  const [dialog, setDialog] = useState<'people' | 'dossier' | null>(null);
+  const [dialog, setDialogState] = useState<'people' | 'dossier' | null>(
+    abrir === 'pessoas' ? 'people' : abrir === 'dossie' ? 'dossier' : null,
+  );
+  function setDialog(next: 'people' | 'dossier' | null) {
+    setDialogState(next);
+    // Ao fechar, tira o atalho da URL para não reabrir ao voltar.
+    if (next === null && abrir) void navigate({ to: '.', search: (s) => ({ ...s, abrir: undefined }), replace: true });
+  }
 
   if (property.isPending) {
     return (
@@ -135,7 +143,7 @@ export function PropertyDetailPage() {
             key={key}
             to="/app/imoveis/$propertyId"
             params={{ propertyId }}
-            search={{ aba: key }}
+            search={(s) => ({ ...s, aba: key, abrir: undefined })}
             replace
             aria-current={tab === key ? 'page' : undefined}
             className={cn(

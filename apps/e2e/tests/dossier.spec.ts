@@ -1,0 +1,42 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from '@playwright/test';
+import { api, createProperty, register, uniqueEmail } from './helpers';
+
+test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código', async ({ page, browser }) => {
+  await register(page, 'Ana', uniqueEmail('dossie'));
+  const propertyId = await createProperty(page, 'Casa do Dossiê');
+  for (const title of ['Troca do chuveiro', 'Revisão do telhado']) {
+    const { record } = await api(page.request, 'POST', `/properties/${propertyId}/records`, {
+      title,
+      category: 'other',
+      performedOn: '2026-01-15',
+    });
+    await api(page.request, 'POST', `/records/${record.id}/seal`);
+  }
+
+  await page.goto(`/app/imoveis/${propertyId}`);
+  await page.getByRole('button', { name: 'Dossiê PDF' }).click();
+  await expect(page.getByText('2 serviços selados entram no dossiê.')).toBeVisible();
+  await page.getByRole('button', { name: 'Gerar dossiê' }).click();
+  await expect(page.getByText('Dossiê pronto')).toBeVisible();
+  const code = (await page.getByRole('dialog').locator('.font-mono').first().textContent())!.trim();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Baixar PDF' }).click()]);
+  expect(readFileSync((await download.path())!).subarray(0, 5).toString()).toBe('%PDF-');
+
+  // Página pública, sem login.
+  const visitor = await (await browser.newContext()).newPage();
+  await visitor.goto('/verificar');
+  await visitor.getByLabel('Código de verificação').fill(code.toLowerCase());
+  await visitor.getByRole('button', { name: 'Verificar' }).click();
+  await expect(visitor.getByRole('heading', { name: 'Histórico autêntico e sem alterações' })).toBeVisible();
+  await expect(visitor.getByText('Troca do chuveiro')).toBeVisible();
+
+  // Revogado, a página avisa.
+  await page.getByRole('button', { name: 'Voltar' }).click();
+  await page.getByRole('button', { name: 'Revogar' }).click();
+  await page.getByRole('dialog', { name: 'Revogar este dossiê?' }).getByRole('button', { name: 'Revogar' }).click();
+  await expect(page.getByText('Dossiê revogado.')).toBeVisible();
+  await visitor.reload();
+  await expect(visitor.getByRole('heading', { name: 'Este dossiê foi revogado' })).toBeVisible();
+});

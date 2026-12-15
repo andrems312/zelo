@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { auditEvents, users } from '../src/db/schema';
+import { pruneAuditEvents } from '../src/lib/audit';
 import { setupTestApp, validUser } from './helpers';
 
 const t = setupTestApp();
@@ -73,6 +74,9 @@ describe('conta', () => {
 
   it('exclui a conta e todos os dados, mantendo a auditoria anonimizada', async () => {
     const c = await registered();
+    // Um login falho deixa o e-mail tentado na trilha (para o limite de tentativas).
+    const other = await t.client();
+    await other.post('/api/auth/login', { email: validUser.email, password: 'senha-errada-123' });
     expect((await c.post('/api/account/delete', { password: 'errada' })).statusCode).toBe(400);
 
     const res = await c.post('/api/account/delete', { password: validUser.password });
@@ -83,5 +87,24 @@ describe('conta', () => {
     const events = await t.db.select().from(auditEvents);
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((e) => e.userId === null)).toBe(true);
+    // Nada que leve à pessoa: sem IP, navegador ou e-mail.
+    expect(events.every((e) => e.ip === null && e.userAgent === null)).toBe(true);
+    expect(events.some((e) => e.subject === validUser.email)).toBe(false);
+  });
+
+  it('a trilha de auditoria respeita os prazos de retenção', async () => {
+    await registered();
+    const old = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000);
+    await t.db.insert(auditEvents).values([
+      { action: 'login_failed', subject: 'x@exemplo.com', ip: '10.0.0.1', createdAt: old },
+      { action: 'login', ip: '10.0.0.2', userAgent: 'Firefox', createdAt: old },
+    ]);
+    await pruneAuditEvents(t.db);
+    const events = await t.db.select().from(auditEvents);
+    expect(events.some((e) => e.action === 'login_failed' && e.subject === 'x@exemplo.com')).toBe(false);
+    const oldLogin = events.find((e) => e.action === 'login' && e.createdAt.getTime() === old.getTime());
+    expect(oldLogin).toMatchObject({ ip: null, userAgent: null });
+    // Eventos recentes mantêm o IP.
+    expect(events.some((e) => e.action === 'register' && e.ip !== null)).toBe(true);
   });
 });

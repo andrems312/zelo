@@ -39,6 +39,7 @@ import { currentAuth, requireAuth } from '../../plugins/auth';
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 const idParams = z.object({ id: z.uuid() });
+const MAX_INVITES_PER_DAY = 30;
 const memberParams = z.object({ id: z.uuid(), userId: z.uuid() });
 
 /** Convites ainda utilizáveis. */
@@ -125,6 +126,14 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         .set({ revokedAt: new Date() })
         .where(and(revokeSame, isNull(propertyInvites.acceptedAt), isNull(propertyInvites.revokedAt)));
 
+      // Evita que alguém use os convites para disparar e-mails em massa.
+      const sentToday = await tx.$count(
+        propertyInvites,
+        and(eq(propertyInvites.invitedById, inviter.id), gt(propertyInvites.createdAt, sql`now() - interval '1 day'`)),
+      );
+      if (sentToday >= MAX_INVITES_PER_DAY) {
+        throw errors.rateLimited('Você atingiu o limite de convites por hoje. Tente de novo amanhã.');
+      }
       const pending = await tx.$count(propertyInvites, and(eq(propertyInvites.propertyId, propertyId), pendingInvite()));
       if (pending >= MAX_PENDING_INVITES) {
         throw errors.forbidden(`Limite de ${MAX_PENDING_INVITES} convites pendentes. Cancele alguns antes de convidar.`);
@@ -160,7 +169,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
 
   await app.register(async (instance) => {
     const scoped = instance.withTypeProvider<ZodTypeProvider>();
-    scoped.addHook('preHandler', requireAuth);
+    scoped.addHook('onRequest', requireAuth);
 
     scoped.get('/properties/:id/members', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
@@ -355,7 +364,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post(
     '/invites/accept',
     {
-      preHandler: requireAuth,
+      onRequest: requireAuth,
       schema: { body: acceptInviteInput },
       config: { rateLimit: { max: 20, timeWindow: '15 minutes' } },
     },

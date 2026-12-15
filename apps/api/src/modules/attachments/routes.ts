@@ -22,7 +22,7 @@ const MB = 1024 * 1024;
 /** Fotos e documentos de registros de serviço e de equipamentos. */
 export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
   await app.register(multipart, {
     limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 0, parts: 1, headerPairs: 100 },
   });

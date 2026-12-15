@@ -1,4 +1,5 @@
 import type { FastifyRequest } from 'fastify';
+import { and, eq, isNotNull, lt, or } from 'drizzle-orm';
 import { auditEvents } from '../db/schema';
 import type { Db } from '../db/client';
 
@@ -37,4 +38,42 @@ export async function audit(
     ip: req.ip,
     userAgent: req.headers['user-agent']?.slice(0, 500),
   });
+}
+
+/** Tentativas de login falhas só servem para o limite de tentativas: somem em 30 dias. */
+export const FAILED_LOGIN_RETENTION_DAYS = 30;
+/** IP e navegador ajudam a investigar incidentes recentes; depois disso, são apagados. */
+export const AUDIT_NETWORK_RETENTION_DAYS = 180;
+
+type Executor = Pick<Db, 'update' | 'delete'>;
+
+/**
+ * Na exclusão da conta (LGPD): a trilha continua existindo, mas sem nada que leve à
+ * pessoa — sem IP, navegador ou e-mail. Chame antes de apagar o usuário.
+ */
+export async function anonymizeUserAudit(db: Executor, userId: string, email: string) {
+  await db.delete(auditEvents).where(and(eq(auditEvents.action, 'login_failed'), eq(auditEvents.subject, email)));
+  await db.update(auditEvents).set({ ip: null, userAgent: null }).where(eq(auditEvents.userId, userId));
+}
+
+/** Job diário: aplica os prazos de retenção da trilha de auditoria. */
+export async function pruneAuditEvents(db: Db, now = new Date()) {
+  const day = 24 * 60 * 60 * 1000;
+  await db
+    .delete(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.action, 'login_failed'),
+        lt(auditEvents.createdAt, new Date(now.getTime() - FAILED_LOGIN_RETENTION_DAYS * day)),
+      ),
+    );
+  await db
+    .update(auditEvents)
+    .set({ ip: null, userAgent: null })
+    .where(
+      and(
+        lt(auditEvents.createdAt, new Date(now.getTime() - AUDIT_NETWORK_RETENTION_DAYS * day)),
+        or(isNotNull(auditEvents.ip), isNotNull(auditEvents.userAgent)),
+      ),
+    );
 }

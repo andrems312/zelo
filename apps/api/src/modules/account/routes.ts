@@ -9,7 +9,7 @@ import {
   type SessionInfo,
 } from '@zelo/shared';
 import { properties, propertyMembers, sessions, users } from '../../db/schema';
-import { audit } from '../../lib/audit';
+import { anonymizeUserAudit, audit } from '../../lib/audit';
 import { hashPassword, verifyPassword } from '../../lib/crypto';
 import { passwordChangedMessage } from '../../lib/email-templates';
 import { AppError, errors } from '../../lib/errors';
@@ -20,7 +20,7 @@ import { clearSessionCookie, describeDevice, revokeAllSessions, revokeOtherSessi
 /** Rotas da conta do usuário logado: perfil, segurança e privacidade (LGPD). */
 export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, config, mailer, storage } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   app.patch('/profile', { schema: { body: updateProfileInput } }, async (req) => {
     const { user } = currentAuth(req);
@@ -126,6 +126,8 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(and(eq(propertyMembers.userId, user.id), eq(propertyMembers.role, 'owner')));
       await db.transaction(async (tx) => {
         if (owned.length) await tx.delete(properties).where(inArray(properties.id, owned.map((o) => o.id)));
+        // A trilha de auditoria fica, mas sem IP, navegador ou e-mail.
+        await anonymizeUserAudit(tx, user.id, user.email);
         // As demais tabelas usam ON DELETE CASCADE; a auditoria fica sem vínculo (SET NULL).
         await tx.delete(users).where(eq(users.id, user.id));
       });

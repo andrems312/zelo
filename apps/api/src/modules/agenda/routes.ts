@@ -76,7 +76,7 @@ export function expandAgenda(tasks: ActiveTask[], today: IsoDate, until: IsoDate
 
 export const agendaRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   app.get(
     '/agenda',

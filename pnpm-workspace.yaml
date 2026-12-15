@@ -4,3 +4,7 @@ packages:
 
 onlyBuiltDependencies:
   - esbuild
+
+# drizzle-kit (só desenvolvimento) arrasta um esbuild antigo com alerta de segurança.
+overrides:
+  "@esbuild-kit/core-utils>esbuild": ^0.25.0

@@ -12,7 +12,7 @@ const idParams = z.object({ id: z.uuid() });
 
 export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
-  app.addHook('preHandler', requireAuth);
+  app.addHook('onRequest', requireAuth);
 
   app.get('/', async (req) => {
     const { user } = currentAuth(req);

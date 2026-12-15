@@ -21,6 +21,7 @@ import { dossierRoutes } from './modules/dossiers/routes';
 import { equipmentRoutes } from './modules/equipment/routes';
 import { financeRoutes } from './modules/finance/routes';
 import { notificationRoutes } from './modules/notifications/routes';
+import { onboardingRoutes } from './modules/onboarding/routes';
 import { propertyRoutes } from './modules/properties/routes';
 import { providerRoutes } from './modules/providers/routes';
 import { recordRoutes } from './modules/records/routes';
@@ -44,6 +45,8 @@ export interface BuildAppOptions {
   /** Desligue nos testes automatizados, que fazem muitas requisições do mesmo IP. */
   rateLimit?: boolean;
   logger?: FastifyServerOptions['logger'];
+  /** Recebe cada rota registrada (usado pelo teste que confere a autorização de todas as rotas). */
+  onRoute?: (route: { method: string | string[]; url: string }) => void;
 }
 
 export async function buildApp(opts: BuildAppOptions) {
@@ -54,6 +57,7 @@ export async function buildApp(opts: BuildAppOptions) {
     bodyLimit: 1024 * 1024, // 1 MiB para JSON; arquivos têm limite próprio na rota de anexos
   }).withTypeProvider<ZodTypeProvider>();
 
+  if (opts.onRoute) app.addHook('onRoute', opts.onRoute);
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
@@ -109,6 +113,7 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(propertyRoutes, { prefix: '/properties' });
       await api.register(taskRoutes, { prefix: '/tasks' });
       await api.register(notificationRoutes, { prefix: '/notifications' });
+      await api.register(onboardingRoutes, { prefix: '/onboarding' });
       await api.register(agendaRoutes);
       await api.register(recordRoutes);
       await api.register(attachmentRoutes);
