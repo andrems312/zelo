@@ -12,6 +12,7 @@ import type {
   TaskInput,
   UpdatePropertyInput,
   UpdateTaskInput,
+  WarrantyItem,
 } from '@zelo/shared';
 import { api } from '@/lib/api';
 
@@ -50,6 +51,7 @@ export const overviewQuery = queryOptions({
       totals: { tasks: number; overdue: number; next7: number; next30: number };
       overdue: AgendaItem[];
       upcoming: AgendaItem[];
+      warranties: WarrantyItem[];
     }>('GET', '/overview'),
 });
 
@@ -77,7 +79,9 @@ function useInvalidatePlan() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
-      ['properties', 'tasks', 'overview', 'agenda', 'notifications'].map((key) => qc.invalidateQueries({ queryKey: [key] })),
+      ['properties', 'tasks', 'overview', 'agenda', 'notifications', 'records', 'providers'].map((key) =>
+        qc.invalidateQueries({ queryKey: [key] }),
+      ),
     );
 }
 
@@ -138,7 +142,7 @@ export function useCompleteTask() {
   const invalidate = useInvalidatePlan();
   return useMutation({
     mutationFn: ({ taskId, ...input }: CompleteTaskInput & { taskId: string }) =>
-      api<{ task: MaintenanceTask; completionId: string }>('POST', `/tasks/${taskId}/complete`, input),
+      api<{ task: MaintenanceTask; completionId: string; recordId: string }>('POST', `/tasks/${taskId}/complete`, input),
     onSuccess: invalidate,
   });
 }

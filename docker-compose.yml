@@ -33,8 +33,11 @@ services:
       SMTP_PORT: 1025
       # Só para testes locais em HTTP. Em produção real, use HTTPS e remova esta linha.
       NODE_ENV: development
+    volumes:
+      - uploads:/data
     ports:
       - '3333:3333'
 
 volumes:
   db-data:
+  uploads:

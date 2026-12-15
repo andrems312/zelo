@@ -8,8 +8,8 @@ O Zelo é a caderneta de revisões que a casa nunca teve. Ele monta o plano de m
 |---|---|---|
 | 1. Fundação | Monorepo, banco, autenticação completa, design system, layout responsivo, CI, Docker | ✅ Concluída |
 | 2. Núcleo | Imóveis, catálogo e geração do plano de manutenção, calendário, lembretes (fila de jobs) | ✅ Concluída |
-| 3. Provas | Registro de serviços, anexos, selo de integridade, equipamentos e garantias, prestadores | ⏳ Próxima |
-| 4. Valor | Finanças, dossiê em PDF, compartilhamento por papéis, transferência do imóvel | |
+| 3. Provas | Registro de serviços, anexos, selo de integridade, equipamentos e garantias, prestadores | ✅ Concluída |
+| 4. Valor | Finanças, dossiê em PDF, compartilhamento por papéis, transferência do imóvel | ⏳ Próxima |
 | 5. Acabamento | Onboarding guiado, testes de ponta a ponta, revisão de segurança, documentação de deploy | |
 
 ## Arquitetura
@@ -18,7 +18,7 @@ O Zelo é a caderneta de revisões que a casa nunca teve. Ele monta o plano de m
 zelo/
 ├── apps/
 │   ├── api/        API REST · Node.js + Fastify + Drizzle ORM (PostgreSQL)
-│   │   ├── src/modules/   Um módulo por domínio (auth, account, ...): cada um tem suas rotas
+│   │   ├── src/modules/   Um módulo por domínio (auth, properties, records, equipment...): cada um tem suas rotas
 │   │   ├── src/plugins/   Segurança (headers, CSRF) e sessão
 │   │   ├── src/db/        Esquema e migrações
 │   │   └── test/          Testes de integração contra um banco real
@@ -33,6 +33,12 @@ zelo/
 
 **Lembretes:** uma fila de jobs no próprio PostgreSQL ([pg-boss](https://github.com/timgit/pg-boss)) roda todo dia às 7h55 (horário de Brasília). Ela gera avisos no app 7 dias antes do vencimento e quando a tarefa atrasa, e manda um único e-mail-resumo por pessoa. Cada aviso é criado uma vez só, mesmo que o job rode duas vezes. O e-mail só vai para contas confirmadas e pode ser desligado nas configurações.
 
+**Histórico com provas:** cada manutenção concluída vira um registro de serviço, e também dá para registrar consertos avulsos. Cada registro guarda prestador, valor, garantia, fotos e documentos (nota fiscal, laudo). Os equipamentos do imóvel guardam marca, modelo, nota, manual e o prazo de garantia. O job diário avisa 30 dias antes de uma garantia acabar.
+
+**Selo de integridade:** funciona como o livro de um cartório, com páginas numeradas em que cada página carrega a impressão digital da anterior. Durante 48 horas o registro fica aberto para correções. Depois disso (ou antes, se a pessoa pedir), ele é selado com o SHA-256 de uma versão canônica do conteúdo, dos hashes dos arquivos e do selo do registro anterior do mesmo imóvel. Alterar, trocar um arquivo ou apagar um registro antigo quebra a corrente, e o botão "Verificar integridade" refaz todas as contas e aponta onde. Um registro selado não pode ser editado nem apagado, só anulado, com o motivo, sem sair da corrente. Limite conhecido: quem controla o servidor e o banco poderia recalcular a corrente inteira. Para fechar essa porta, um próximo passo é ancorar a impressão digital do histórico num serviço externo de carimbo de tempo.
+
+**Arquivos:** as fotos são reduzidas no próprio aparelho (lado maior de 2048 px, JPEG), o que deixa o envio de 10 a 20 vezes menor e remove os metadados EXIF, inclusive a localização GPS. O servidor identifica o tipo pelo conteúdo do arquivo (só aceita JPEG, PNG, WebP e PDF), limita a 15 MB por arquivo, 20 por item e 1 GB por imóvel, e serve cada arquivo apenas para quem tem acesso ao imóvel, com `nosniff` e CSP restritiva. O armazenamento fica atrás de uma interface pequena (`apps/api/src/lib/storage.ts`): hoje grava em disco (`STORAGE_DIR`) e pode passar a usar um armazenamento de objetos (S3, R2) sem mudar o resto.
+
 **Validação única:** as regras (e-mail válido, força da senha...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
 
 ## Segurança
@@ -46,6 +52,8 @@ zelo/
 - Cabeçalhos de segurança (CSP restritiva, HSTS em produção, `frame-ancestors 'none'`).
 - **LGPD:** a pessoa pode excluir a conta com todos os dados. A trilha de auditoria fica anonimizada.
 - Cookies e cabeçalhos de autenticação nunca aparecem nos logs.
+- Arquivos enviados: o tipo é checado pelo conteúdo, o nome nunca vira caminho no disco, e o download sai com `X-Content-Type-Options: nosniff` e uma CSP própria (imagens em sandbox).
+- Excluir a conta apaga também os imóveis de que a pessoa é dona, com todas as fotos e documentos.
 
 ## Rodando localmente
 
@@ -112,6 +120,7 @@ Variáveis essenciais (veja `apps/api/.env.example`):
 - `DATABASE_URL`
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` e `MAIL_FROM`
 - `TRUST_PROXY=true` quando houver um proxy reverso ou balanceador na frente
+- `STORAGE_DIR`: pasta das fotos e documentos, num disco persistente. Na imagem Docker, `/data/uploads` (monte um volume em `/data`)
 - `JOBS_ENABLED` (padrão `true`): com várias réplicas, pode ficar ligado em todas, porque a fila evita execuções duplicadas. Use `false` para desligar os lembretes em uma instância
 
 A imagem Docker aplica as migrações pendentes ao iniciar.

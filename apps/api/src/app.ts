@@ -10,13 +10,18 @@ import type { Config } from './config';
 import type { Db } from './db/client';
 import { AppError } from './lib/errors';
 import { createMailer, type Mailer } from './lib/mailer';
+import { LocalStorage, type Storage } from './lib/storage';
 import { authPlugin } from './plugins/auth';
 import { securityPlugin } from './plugins/security';
 import { authRoutes } from './modules/auth/routes';
 import { accountRoutes } from './modules/account/routes';
 import { agendaRoutes } from './modules/agenda/routes';
+import { attachmentRoutes } from './modules/attachments/routes';
+import { equipmentRoutes } from './modules/equipment/routes';
 import { notificationRoutes } from './modules/notifications/routes';
 import { propertyRoutes } from './modules/properties/routes';
+import { providerRoutes } from './modules/providers/routes';
+import { recordRoutes } from './modules/records/routes';
 import { taskRoutes } from './modules/tasks/routes';
 
 declare module 'fastify' {
@@ -24,6 +29,7 @@ declare module 'fastify' {
     config: Config;
     db: Db;
     mailer: Mailer;
+    storage: Storage;
   }
 }
 
@@ -31,6 +37,7 @@ export interface BuildAppOptions {
   config: Config;
   db: Db;
   mailer?: Mailer;
+  storage?: Storage;
   /** Desligue nos testes automatizados, que fazem muitas requisições do mesmo IP. */
   rateLimit?: boolean;
   logger?: FastifyServerOptions['logger'];
@@ -41,7 +48,7 @@ export async function buildApp(opts: BuildAppOptions) {
   const app = Fastify({
     logger: opts.logger ?? false,
     trustProxy: config.TRUST_PROXY,
-    bodyLimit: 1024 * 1024, // 1 MiB para JSON; uploads de arquivos terão rota própria
+    bodyLimit: 1024 * 1024, // 1 MiB para JSON; arquivos têm limite próprio na rota de anexos
   }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);
@@ -50,6 +57,7 @@ export async function buildApp(opts: BuildAppOptions) {
   app.decorate('config', config);
   app.decorate('db', opts.db);
   app.decorate('mailer', opts.mailer ?? createMailer(config, app.log));
+  app.decorate('storage', opts.storage ?? new LocalStorage(config.STORAGE_DIR));
 
   app.setErrorHandler<FastifyError>((err, req, reply) => {
     let body: ApiErrorBody;
@@ -99,6 +107,10 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(taskRoutes, { prefix: '/tasks' });
       await api.register(notificationRoutes, { prefix: '/notifications' });
       await api.register(agendaRoutes);
+      await api.register(recordRoutes);
+      await api.register(attachmentRoutes);
+      await api.register(providerRoutes);
+      await api.register(equipmentRoutes);
       api.setNotFoundHandler((_req, reply) => {
         const body: ApiErrorBody = { error: { code: 'NOT_FOUND', message: 'Rota não encontrada.' } };
         return reply.status(404).send(body);

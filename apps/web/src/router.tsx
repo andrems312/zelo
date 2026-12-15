@@ -3,6 +3,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
   type ErrorComponentProps,
 } from '@tanstack/react-router';
@@ -11,13 +12,6 @@ import { z } from 'zod';
 import { buttonClass } from '@/components/ui/button';
 import { FullPageSpinner } from '@/components/ui/spinner';
 import { meQuery } from '@/features/auth/queries';
-import { AppLayout } from '@/routes/app/app-layout';
-import { AgendaPage } from '@/routes/app/agenda';
-import { HomePage } from '@/routes/app/home';
-import { PropertyDetailPage } from '@/routes/app/properties/detail';
-import { PropertiesPage } from '@/routes/app/properties/list';
-import { NewPropertyPage } from '@/routes/app/properties/new';
-import { SettingsPage } from '@/routes/app/settings';
 import { ForgotPasswordPage } from '@/routes/auth/forgot-password';
 import { LoginPage, safeRedirect } from '@/routes/auth/login';
 import { RegisterPage } from '@/routes/auth/register';
@@ -25,6 +19,16 @@ import { ResetPasswordPage } from '@/routes/auth/reset-password';
 import { VerifyEmailPage } from '@/routes/auth/verify-email';
 import { LandingPage } from '@/routes/landing';
 import { NotFoundPage, PrivacyPage, TermsPage } from '@/routes/legal';
+
+// A área logada é baixada só quando o usuário entra nela: a página inicial e o login
+// carregam rápido mesmo em celulares com rede fraca.
+const AppLayout = lazyRouteComponent(() => import('@/routes/app/app-layout'), 'AppLayout');
+const HomePage = lazyRouteComponent(() => import('@/routes/app/home'), 'HomePage');
+const SettingsPage = lazyRouteComponent(() => import('@/routes/app/settings'), 'SettingsPage');
+const PropertiesPage = lazyRouteComponent(() => import('@/routes/app/properties/list'), 'PropertiesPage');
+const NewPropertyPage = lazyRouteComponent(() => import('@/routes/app/properties/new'), 'NewPropertyPage');
+const PropertyDetailPage = lazyRouteComponent(() => import('@/routes/app/properties/detail'), 'PropertyDetailPage');
+const AgendaPage = lazyRouteComponent(() => import('@/routes/app/agenda'), 'AgendaPage');
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -101,7 +105,9 @@ const newPropertyRoute = createRoute({ getParentRoute: () => appRoute, path: '/i
 const propertyRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/imoveis/$propertyId',
-  validateSearch: z.object({ aba: z.enum(['plano', 'sobre']).optional() }),
+  validateSearch: z.object({
+    aba: z.enum(['plano', 'historico', 'equipamentos', 'prestadores', 'sobre']).optional().catch(undefined),
+  }),
   component: PropertyDetailPage,
 });
 const agendaRoute = createRoute({ getParentRoute: () => appRoute, path: '/agenda', component: AgendaPage });

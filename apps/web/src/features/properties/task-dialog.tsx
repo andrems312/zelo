@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { History, Pause, Pencil, Play, Trash2, Undo2, User, Wrench } from 'lucide-react';
+import { ArrowLeft, Camera, ChevronRight, History, Lock, Pause, Pencil, Play, Trash2, Undo2, User, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
   CATEGORIES,
   completeTaskInput,
   formatInterval,
+  formatMoney,
   taskInput,
   todayIn,
   type Category,
@@ -20,7 +21,12 @@ import { Alert } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
+import { FilePicker, usePendingFiles } from '@/features/records/attachments';
+import { ProviderSelect, WarrantyFields, moneyText, warrantyUntil, type WarrantyMode } from '@/features/records/fields';
+import { recordQuery } from '@/features/records/queries';
+import { RecordDetails, RecordForm, VoidForm } from '@/features/records/record-dialog';
 import {
   taskQuery,
   useCompleteTask,
@@ -30,7 +36,7 @@ import {
 } from './queries';
 import { CategoryIcon, DueBadge, formatIsoDate } from './ui';
 
-type Mode = 'view' | 'complete' | 'edit';
+type Mode = 'view' | 'complete' | 'edit' | 'record';
 interface TaskDetail {
   task: MaintenanceTask;
   role: MemberRole;
@@ -48,6 +54,7 @@ export function TaskDialog({
   initialMode?: Mode;
 }) {
   const [mode, setMode] = useState<Mode>(initialMode);
+  const [recordId, setRecordId] = useState<string | null>(null);
   useEffect(() => {
     setMode(initialMode);
   }, [taskId, initialMode]);
@@ -55,10 +62,21 @@ export function TaskDialog({
   const data = query.data;
 
   const title =
-    mode === 'complete' ? 'Registrar manutenção feita' : mode === 'edit' ? 'Editar tarefa' : (data?.task.title ?? 'Tarefa');
+    mode === 'complete'
+      ? 'Registrar manutenção feita'
+      : mode === 'edit'
+        ? 'Editar tarefa'
+        : mode === 'record'
+          ? 'Registro do serviço'
+          : (data?.task.title ?? 'Tarefa');
 
   return (
-    <Dialog open={Boolean(taskId)} onOpenChange={(open) => !open && onClose()} title={title}>
+    <Dialog
+      open={Boolean(taskId)}
+      onOpenChange={(open) => !open && onClose()}
+      title={title}
+      size={mode === 'complete' || mode === 'record' ? 'lg' : 'md'}
+    >
       {query.isPending ? (
         <div className="flex justify-center py-10 text-brand-700">
           <Spinner className="size-6" label="Carregando tarefa" />
@@ -69,10 +87,58 @@ export function TaskDialog({
         <CompleteForm task={data!.task} onDone={onClose} onCancel={() => setMode('view')} />
       ) : mode === 'edit' ? (
         <EditForm task={data!.task} onDone={() => setMode('view')} />
+      ) : mode === 'record' && recordId ? (
+        <InlineRecord recordId={recordId} onBack={() => setMode('view')} />
       ) : (
-        <TaskDetails data={data!} onComplete={() => setMode('complete')} onEdit={() => setMode('edit')} onClose={onClose} />
+        <TaskDetails
+          data={data!}
+          onComplete={() => setMode('complete')}
+          onEdit={() => setMode('edit')}
+          onOpenRecord={(id) => {
+            setRecordId(id);
+            setMode('record');
+          }}
+          onClose={onClose}
+        />
       )}
     </Dialog>
+  );
+}
+
+/** Registro de serviço aberto de dentro da tarefa, com botão para voltar. */
+function InlineRecord({ recordId, onBack }: { recordId: string; onBack: () => void }) {
+  const query = useQuery(recordQuery(recordId));
+  const [sub, setSub] = useState<'view' | 'edit' | 'void'>('view');
+  return (
+    <div className="space-y-4">
+      <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900">
+        <ArrowLeft className="size-4" aria-hidden /> Voltar para a tarefa
+      </button>
+      {query.isPending ? (
+        <div className="flex justify-center py-10 text-brand-700">
+          <Spinner className="size-6" label="Carregando registro" />
+        </div>
+      ) : query.isError ? (
+        <Alert tone="error">{errorMessage(query.error)}</Alert>
+      ) : sub === 'edit' ? (
+        <RecordForm
+          record={query.data.record}
+          propertyId={query.data.record.propertyId}
+          onDone={() => setSub('view')}
+          onCancel={() => setSub('view')}
+        />
+      ) : sub === 'void' ? (
+        <VoidForm record={query.data.record} onDone={() => setSub('view')} />
+      ) : (
+        <RecordDetails
+          record={query.data.record}
+          canEdit={query.data.role !== 'viewer'}
+          onEdit={() => setSub('edit')}
+          onVoid={() => setSub('void')}
+          onDeleted={onBack}
+        />
+      )}
+    </div>
   );
 }
 
@@ -80,11 +146,13 @@ function TaskDetails({
   data,
   onComplete,
   onEdit,
+  onOpenRecord,
   onClose,
 }: {
   data: TaskDetail;
   onComplete: () => void;
   onEdit: () => void;
+  onOpenRecord: (recordId: string) => void;
   onClose: () => void;
 }) {
   const { task, history, role } = data;
@@ -160,28 +228,59 @@ function TaskDetails({
             {history.map((h) => (
               <li key={h.id} className="flex items-start gap-3 px-3.5 py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-stone-900">Feita em {formatIsoDate(h.doneOn)}</p>
+                  <p className={cn('text-sm font-semibold', h.record?.voided ? 'text-stone-400 line-through' : 'text-stone-900')}>
+                    Feita em {formatIsoDate(h.doneOn)}
+                  </p>
                   {h.notes && <p className="mt-0.5 text-sm text-stone-600">{h.notes}</p>}
+                  {h.record && (h.record.providerName || h.record.costCents !== null || h.record.attachmentCount > 0) && (
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-sm text-stone-600">
+                      {[h.record.providerName, h.record.costCents !== null ? formatMoney(h.record.costCents) : null]
+                        .filter(Boolean)
+                        .join(' · ')}
+                      {h.record.attachmentCount > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-stone-500">
+                          <Camera className="size-3.5" aria-hidden /> {h.record.attachmentCount}
+                        </span>
+                      )}
+                    </p>
+                  )}
                   {h.createdByName && <p className="mt-0.5 text-xs text-stone-500">Registrado por {h.createdByName}</p>}
+                  {h.record && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenRecord(h.record!.id)}
+                      className="mt-1 inline-flex items-center gap-0.5 text-sm font-semibold text-brand-700 hover:underline"
+                    >
+                      {h.record.sealed ? 'Ver registro' : 'Ver registro e fotos'} <ChevronRight className="size-3.5" aria-hidden />
+                    </button>
+                  )}
                 </div>
-                {canEdit && (
-                  <button
-                    type="button"
-                    className="-m-1 rounded-md p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-                    aria-label={`Desfazer registro de ${formatIsoDate(h.doneOn)}`}
-                    title="Desfazer registro"
-                    disabled={undo.isPending}
-                    onClick={async () => {
-                      try {
-                        await undo.mutateAsync(h.id);
-                        toast.success('Registro desfeito.');
-                      } catch (err) {
-                        toast.error(errorMessage(err));
-                      }
-                    }}
-                  >
-                    <Undo2 className="size-4" />
-                  </button>
+                {h.record?.sealed ? (
+                  <span className="mt-0.5 text-brand-700" title="Registro selado: não pode ser desfeito">
+                    <Lock className="size-4" aria-label="Selado" />
+                  </span>
+                ) : (
+                  canEdit && (
+                    <button
+                      type="button"
+                      className="-m-1 rounded-md p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                      aria-label={`Desfazer registro de ${formatIsoDate(h.doneOn)}`}
+                      title="Desfazer registro"
+                      disabled={undo.isPending}
+                      onClick={async () => {
+                        if (h.record && (h.record.attachmentCount > 0 || h.record.costCents !== null) &&
+                          !window.confirm('Desfazer também apaga as fotos e os dados do serviço. Continuar?')) return;
+                        try {
+                          await undo.mutateAsync(h.id);
+                          toast.success('Registro desfeito.');
+                        } catch (err) {
+                          toast.error(errorMessage(err));
+                        }
+                      }}
+                    >
+                      <Undo2 className="size-4" />
+                    </button>
+                  )
                 )}
               </li>
             ))}
@@ -204,7 +303,7 @@ function TaskDetails({
               size="sm"
               loading={remove.isPending}
               onClick={async () => {
-                if (!window.confirm('Excluir esta tarefa e todo o histórico dela?')) return;
+                if (!window.confirm('Excluir esta tarefa? Os serviços já registrados continuam no histórico do imóvel.')) return;
                 try {
                   await remove.mutateAsync();
                   toast.success('Tarefa excluída.');
@@ -223,16 +322,34 @@ function TaskDetails({
   );
 }
 
+const completeSchema = completeTaskInput.extend({
+  notes: z.string().max(1000, 'Observação longa demais.').optional(),
+  providerId: z.string().optional(),
+  costCents: moneyText,
+  warrantyMode: z.string(),
+  warrantyDate: z.string().optional(),
+});
+
 function CompleteForm({ task, onDone, onCancel }: { task: MaintenanceTask; onDone: () => void; onCancel: () => void }) {
   const today = todayIn();
   const toast = useToast();
   const complete = useCompleteTask();
+  const pending = usePendingFiles();
+  const [details, setDetails] = useState(task.responsible === 'professional');
   const form = useForm({
-    schema: completeTaskInput.extend({ notes: z.string().max(1000, 'Observação longa demais.').optional() }),
-    initial: { doneOn: today, notes: '' },
-    onSubmit: async (data) => {
-      const res = await complete.mutateAsync({ taskId: task.id, ...data });
-      toast.success(`Registrado! Próxima vez: ${formatIsoDate(res.task.nextDueDate)}.`);
+    schema: completeSchema,
+    initial: { doneOn: today, notes: '', providerId: '', costCents: '', warrantyMode: 'none', warrantyDate: '' },
+    onSubmit: async ({ warrantyMode, warrantyDate, providerId, ...data }) => {
+      const res = await complete.mutateAsync({
+        taskId: task.id,
+        ...data,
+        providerId: providerId || null,
+        warrantyUntil: warrantyUntil(warrantyMode as WarrantyMode, warrantyDate, data.doneOn),
+      });
+      const failed = pending.files.length ? await pending.uploadAll(task.propertyId, { recordId: res.recordId }) : 0;
+      const next = `Próxima vez: ${formatIsoDate(res.task.nextDueDate)}.`;
+      if (failed) toast.error(`Registrado, mas ${failed === 1 ? 'um arquivo não foi enviado' : `${failed} arquivos não foram enviados`}. ${next}`);
+      else toast.success(`Registrado! ${next}`);
       onDone();
     },
   });
@@ -250,9 +367,44 @@ function CompleteForm({ task, onDone, onCancel }: { task: MaintenanceTask; onDon
       />
       <TextareaField
         label="Observações (opcional)"
-        placeholder="Ex.: Feito pela empresa X, trocada a boia da caixa"
+        placeholder="Ex.: trocada a boia da caixa"
+        rows={2}
         {...form.field('notes')}
       />
+      {details ? (
+        <div className="space-y-5 rounded-xl bg-stone-50 p-4 ring-1 ring-stone-200">
+          <div className="grid gap-5 sm:grid-cols-2">
+            <ProviderSelect
+              propertyId={task.propertyId}
+              value={form.values.providerId ?? ''}
+              onChange={(id) => form.setValue('providerId', id)}
+              error={form.errors.providerId}
+            />
+            <Field label="Valor pago (R$)" inputMode="decimal" placeholder="0,00" {...form.field('costCents')} />
+          </div>
+          <WarrantyFields
+            label="Garantia do serviço"
+            mode={form.values.warrantyMode as WarrantyMode}
+            date={form.values.warrantyDate ?? ''}
+            onMode={(m) => form.setValue('warrantyMode', m)}
+            onDate={(d) => form.setValue('warrantyDate', d)}
+            error={form.errors.warrantyUntil}
+          />
+          <FilePicker pending={pending} disabled={form.submitting} />
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setDetails(true)}
+          className="flex w-full items-center justify-between rounded-xl px-4 py-3 text-left ring-1 ring-stone-200 hover:bg-stone-50"
+        >
+          <span>
+            <span className="block text-sm font-semibold text-stone-900">Adicionar fotos, valor e prestador</span>
+            <span className="block text-sm text-stone-500">Opcional, mas vira prova de que a manutenção foi feita.</span>
+          </span>
+          <ChevronRight className="size-4 text-stone-400" aria-hidden />
+        </button>
+      )}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button variant="secondary" onClick={onCancel}>
           Voltar

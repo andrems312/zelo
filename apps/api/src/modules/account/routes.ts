@@ -1,4 +1,4 @@
-import { and, desc, eq, gt } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
@@ -8,7 +8,7 @@ import {
   updateProfileInput,
   type SessionInfo,
 } from '@zelo/shared';
-import { sessions, users } from '../../db/schema';
+import { properties, propertyMembers, sessions, users } from '../../db/schema';
 import { audit } from '../../lib/audit';
 import { hashPassword, verifyPassword } from '../../lib/crypto';
 import { passwordChangedMessage } from '../../lib/email-templates';
@@ -19,7 +19,7 @@ import { clearSessionCookie, describeDevice, revokeAllSessions, revokeOtherSessi
 
 /** Rotas da conta do usuário logado: perfil, segurança e privacidade (LGPD). */
 export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { db, config, mailer } = app;
+  const { db, config, mailer, storage } = app;
   app.addHook('preHandler', requireAuth);
 
   app.patch('/profile', { schema: { body: updateProfileInput } }, async (req) => {
@@ -118,8 +118,18 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       await audit(db, req, 'account_deleted', { userId: user.id });
       await revokeAllSessions(db, user.id);
-      // As tabelas dependentes usam ON DELETE CASCADE; a auditoria fica sem vínculo (SET NULL).
-      await db.delete(users).where(eq(users.id, user.id));
+      // Os imóveis de que a pessoa é dona vão junto, com todos os arquivos (LGPD).
+      // Nos imóveis em que ela só participa, sai apenas o vínculo.
+      const owned = await db
+        .select({ id: propertyMembers.propertyId })
+        .from(propertyMembers)
+        .where(and(eq(propertyMembers.userId, user.id), eq(propertyMembers.role, 'owner')));
+      await db.transaction(async (tx) => {
+        if (owned.length) await tx.delete(properties).where(inArray(properties.id, owned.map((o) => o.id)));
+        // As demais tabelas usam ON DELETE CASCADE; a auditoria fica sem vínculo (SET NULL).
+        await tx.delete(users).where(eq(users.id, user.id));
+      });
+      await Promise.all(owned.map((o) => storage.deletePrefix(`properties/${o.id}`)));
       clearSessionCookie(config, reply);
       return reply.status(204).send();
     },

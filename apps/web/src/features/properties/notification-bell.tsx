@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import { useQuery } from '@tanstack/react-query';
 import { Bell } from 'lucide-react';
@@ -12,6 +13,7 @@ export function NotificationBell({ className }: { className?: string }) {
   const { data } = useQuery(notificationsQuery);
   const markRead = useMarkNotificationsRead();
   const [openTask, setOpenTask] = useState<string | null>(null);
+  const navigate = useNavigate();
   const unread = data?.unread ?? 0;
 
   return (
@@ -46,26 +48,42 @@ export function NotificationBell({ className }: { className?: string }) {
             <p className="px-2.5 pt-1.5 pb-2 text-sm font-semibold text-stone-900">Avisos</p>
             {!data || data.notifications.length === 0 ? (
               <p className="px-2.5 pb-3 text-sm text-stone-500">
-                Nenhum aviso ainda. Você será avisado 7 dias antes de cada manutenção.
+                Nenhum aviso ainda. Você será avisado 7 dias antes de cada manutenção e 30 dias antes do fim de cada garantia.
               </p>
             ) : (
               data.notifications.map((n) => (
                 <Dropdown.Item
                   key={n.id}
-                  onSelect={() => setOpenTask(n.taskId)}
+                  onSelect={() => {
+                    if (n.taskId) setOpenTask(n.taskId);
+                    else
+                      void navigate({
+                        to: '/app/imoveis/$propertyId',
+                        params: { propertyId: n.propertyId },
+                        search: { aba: n.equipmentId ? 'equipamentos' : 'historico' },
+                      });
+                  }}
                   className="flex cursor-pointer gap-3 rounded-lg px-2.5 py-2.5 outline-none data-highlighted:bg-stone-100"
                 >
                   <span
                     className={cn(
                       'mt-1.5 size-2 shrink-0 rounded-full',
-                      n.readAt ? 'bg-transparent' : n.kind === 'overdue' ? 'bg-red-500' : 'bg-amber-500',
+                      n.readAt
+                        ? 'bg-transparent'
+                        : n.kind === 'overdue'
+                          ? 'bg-red-500'
+                          : n.kind === 'warranty_expiring'
+                            ? 'bg-brand-600'
+                            : 'bg-amber-500',
                     )}
                     aria-hidden
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-stone-900">{n.title}</span>
                     <span className="block text-xs text-stone-500">
-                      {n.propertyName} · {n.kind === 'overdue' ? 'venceu em' : 'vence em'} {formatIsoDate(n.dueDate)}
+                      {n.propertyName} ·{' '}
+                      {n.kind === 'overdue' ? 'venceu em' : n.kind === 'warranty_expiring' ? 'garantia acaba em' : 'vence em'}{' '}
+                      {formatIsoDate(n.dueDate)}
                     </span>
                   </span>
                 </Dropdown.Item>

@@ -1,6 +1,7 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { cn } from '@/lib/cn';
 
 interface DialogProps {
   open: boolean;
@@ -9,16 +10,21 @@ interface DialogProps {
   description?: ReactNode;
   children?: ReactNode;
   footer?: ReactNode;
+  /** Largura no computador. No celular o diálogo ocupa a tela toda de largura. */
+  size?: 'md' | 'lg';
 }
 
 /** Diálogo modal acessível (foco preso, Esc fecha, leitor de tela anuncia o título). */
-export function Dialog({ open, onOpenChange, title, description, children, footer }: DialogProps) {
+export function Dialog({ open, onOpenChange, title, description, children, footer, size = 'md' }: DialogProps) {
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="fixed inset-0 z-40 animate-fade-in bg-stone-950/40 backdrop-blur-[2px]" />
         <RadixDialog.Content
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[90dvh] animate-slide-up overflow-y-auto rounded-t-2xl bg-white p-5 shadow-pop focus:outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:w-full sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:p-6"
+          className={cn(
+            'fixed inset-x-0 bottom-0 z-50 max-h-[90dvh] animate-slide-up overflow-y-auto rounded-t-2xl bg-white p-5 shadow-pop focus:outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:w-full sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:p-6',
+            size === 'lg' ? 'sm:max-w-xl' : 'sm:max-w-md',
+          )}
           {...(!description && { 'aria-describedby': undefined })}
         >
           <div className="mb-4 flex items-start justify-between gap-4">

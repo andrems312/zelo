@@ -12,7 +12,7 @@ export const isoDateSchema = z
   .string({ error: 'Informe uma data.' })
   .refine(isIsoDate, { error: 'Informe uma data válida.' });
 
-const optionalText = (max: number, message: string) =>
+export const optionalText = (max: number, message: string) =>
   z
     .string()
     .trim()
@@ -71,10 +71,26 @@ export type TaskInput = z.input<typeof taskInput>;
 export const updateTaskInput = taskInput.partial().extend({ active: z.boolean().optional() });
 export type UpdateTaskInput = z.input<typeof updateTaskInput>;
 
-export const completeTaskInput = z.object({
-  doneOn: isoDateSchema,
-  notes: optionalText(1000, 'Observação longa demais.'),
+/** Valor em centavos (inteiro), para nunca somar dinheiro com ponto flutuante. */
+export const costCentsSchema = z
+  .number({ error: 'Informe um valor válido.' })
+  .int('Informe um valor válido.')
+  .min(0, 'O valor não pode ser negativo.')
+  .max(1_000_000_000, 'Valor alto demais.');
+
+/** Detalhes do serviço que acompanham a conclusão de uma tarefa (todos opcionais). */
+export const serviceDetailsInput = z.object({
+  providerId: z.uuid().nullable().optional(),
+  costCents: costCentsSchema.nullable().optional(),
+  warrantyUntil: isoDateSchema.nullable().optional(),
 });
+
+export const completeTaskInput = z
+  .object({
+    doneOn: isoDateSchema,
+    notes: optionalText(1000, 'Observação longa demais.'),
+  })
+  .extend(serviceDetailsInput.shape);
 export type CompleteTaskInput = z.input<typeof completeTaskInput>;
 
 export type MemberRole = 'owner' | 'editor' | 'viewer';
@@ -115,6 +131,15 @@ export interface TaskCompletion {
   notes: string | null;
   createdAt: string;
   createdByName: string | null;
+  /** Registro de serviço criado junto com a conclusão (fotos, custo, selo). */
+  record: {
+    id: string;
+    providerName: string | null;
+    costCents: number | null;
+    attachmentCount: number;
+    sealed: boolean;
+    voided: boolean;
+  } | null;
 }
 
 export interface AgendaItem {
@@ -129,10 +154,15 @@ export interface AgendaItem {
   projected: boolean;
 }
 
+export type NotificationKind = 'due_soon' | 'overdue' | 'warranty_expiring';
+
 export interface AppNotification {
   id: string;
-  kind: 'due_soon' | 'overdue';
-  taskId: string;
+  kind: NotificationKind;
+  /** O assunto do aviso: uma tarefa, um equipamento ou um serviço com garantia. */
+  taskId: string | null;
+  equipmentId: string | null;
+  recordId: string | null;
   propertyId: string;
   title: string;
   propertyName: string;

@@ -1,0 +1,248 @@
+import { z } from 'zod';
+import { CATEGORIES, type Category } from './catalog';
+import { diffDays, type IsoDate } from './dates';
+import { costCentsSchema, isoDateSchema, optionalText } from './properties';
+
+const categoryEnum = z.enum(Object.keys(CATEGORIES) as [Category, ...Category[]]);
+
+// ---------------------------------------------------------------------------
+// Anexos
+// ---------------------------------------------------------------------------
+
+/** Tipos aceitos. O servidor confere o conteúdo do arquivo, não só a extensão. */
+export const ATTACHMENT_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const;
+export type AttachmentMimeType = (typeof ATTACHMENT_MIME_TYPES)[number];
+export const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+export const MAX_ATTACHMENTS_PER_ITEM = 20;
+/** Espaço total por imóvel. */
+export const PROPERTY_STORAGE_QUOTA_BYTES = 1024 * 1024 * 1024;
+
+export interface Attachment {
+  id: string;
+  filename: string;
+  mimeType: AttachmentMimeType;
+  sizeBytes: number;
+  sha256: string;
+  createdAt: string;
+}
+
+export function isImage(a: Pick<Attachment, 'mimeType'>) {
+  return a.mimeType.startsWith('image/');
+}
+
+// ---------------------------------------------------------------------------
+// Prestadores
+// ---------------------------------------------------------------------------
+
+export const providerInput = z.object({
+  name: z
+    .string({ error: 'Informe o nome.' })
+    .trim()
+    .min(2, 'Use pelo menos 2 caracteres.')
+    .max(80, 'Use no máximo 80 caracteres.'),
+  phone: optionalText(30, 'Telefone longo demais.').refine((v) => !v || /^[0-9+()\-.\s]{8,30}$/.test(v), {
+    error: 'Informe um telefone válido.',
+  }),
+  email: z
+    .union([z.literal(''), z.email({ error: 'Informe um e-mail válido.' }).max(254)])
+    .transform((v) => (v ? v.toLowerCase() : null))
+    .nullable()
+    .optional(),
+  specialty: categoryEnum.nullable().optional(),
+  notes: optionalText(1000, 'Observação longa demais.'),
+  rating: z.number().int().min(1).max(5).nullable().optional(),
+});
+export type ProviderInput = z.input<typeof providerInput>;
+export const updateProviderInput = providerInput.partial();
+
+export interface Provider {
+  id: string;
+  propertyId: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  specialty: Category | null;
+  notes: string | null;
+  rating: number | null;
+  stats: { services: number; totalCents: number; lastServiceOn: IsoDate | null };
+}
+
+/** Link do WhatsApp a partir de um telefone brasileiro (assume DDI 55 quando falta). */
+export function whatsappLink(phone: string): string | null {
+  let digits = phone.replace(/\D/g, '');
+  if (digits.length < 10) return null;
+  if (digits.length <= 11) digits = `55${digits}`;
+  return `https://wa.me/${digits}`;
+}
+
+// ---------------------------------------------------------------------------
+// Garantias
+// ---------------------------------------------------------------------------
+
+export type WarrantyStatus = 'none' | 'active' | 'expiring' | 'expired';
+/** A partir de quantos dias antes do fim a garantia aparece como "vencendo". */
+export const WARRANTY_SOON_DAYS = 60;
+/** Antecedência do aviso de fim de garantia. */
+export const WARRANTY_REMIND_DAYS = 30;
+
+export function warrantyStatus(until: IsoDate | null, today: IsoDate): WarrantyStatus {
+  if (!until) return 'none';
+  const days = diffDays(today, until);
+  if (days < 0) return 'expired';
+  if (days <= WARRANTY_SOON_DAYS) return 'expiring';
+  return 'active';
+}
+
+// ---------------------------------------------------------------------------
+// Equipamentos
+// ---------------------------------------------------------------------------
+
+export const equipmentInput = z.object({
+  name: z
+    .string({ error: 'Dê um nome ao equipamento.' })
+    .trim()
+    .min(2, 'Use pelo menos 2 caracteres.')
+    .max(80, 'Use no máximo 80 caracteres.'),
+  category: categoryEnum.default('other'),
+  brand: optionalText(60, 'Marca longa demais.'),
+  model: optionalText(80, 'Modelo longo demais.'),
+  serialNumber: optionalText(80, 'Número de série longo demais.'),
+  location: optionalText(60, 'Local longo demais.'),
+  installedOn: isoDateSchema.nullable().optional(),
+  warrantyUntil: isoDateSchema.nullable().optional(),
+  providerId: z.uuid().nullable().optional(),
+  notes: optionalText(2000, 'Observação longa demais.'),
+});
+export type EquipmentInput = z.input<typeof equipmentInput>;
+export const updateEquipmentInput = equipmentInput.partial();
+
+export interface Equipment {
+  id: string;
+  propertyId: string;
+  name: string;
+  category: Category;
+  brand: string | null;
+  model: string | null;
+  serialNumber: string | null;
+  location: string | null;
+  installedOn: IsoDate | null;
+  warrantyUntil: IsoDate | null;
+  warranty: WarrantyStatus;
+  providerId: string | null;
+  providerName: string | null;
+  notes: string | null;
+  attachments: Attachment[];
+}
+
+// ---------------------------------------------------------------------------
+// Registros de serviço
+// ---------------------------------------------------------------------------
+
+export const recordInput = z.object({
+  title: z
+    .string({ error: 'Descreva o serviço.' })
+    .trim()
+    .min(3, 'Use pelo menos 3 caracteres.')
+    .max(120, 'Use no máximo 120 caracteres.'),
+  description: optionalText(4000, 'Descrição longa demais.'),
+  category: categoryEnum.default('other'),
+  performedOn: isoDateSchema,
+  providerId: z.uuid().nullable().optional(),
+  costCents: costCentsSchema.nullable().optional(),
+  warrantyUntil: isoDateSchema.nullable().optional(),
+});
+export type RecordInput = z.input<typeof recordInput>;
+export const updateRecordInput = recordInput.partial();
+
+export const voidRecordInput = z.object({
+  reason: z
+    .string({ error: 'Explique o motivo.' })
+    .trim()
+    .min(5, 'Explique o motivo em pelo menos 5 caracteres.')
+    .max(500, 'Use no máximo 500 caracteres.'),
+});
+
+/** Um registro é selado automaticamente depois deste prazo (enquanto isso, pode ser corrigido). */
+export const SEAL_AFTER_HOURS = 48;
+
+export interface RecordSeal {
+  seq: number;
+  hash: string;
+  prevHash: string | null;
+  sealedAt: string;
+}
+
+export interface ServiceRecord {
+  id: string;
+  propertyId: string;
+  taskId: string | null;
+  completionId: string | null;
+  title: string;
+  description: string | null;
+  category: Category;
+  performedOn: IsoDate;
+  providerId: string | null;
+  providerName: string | null;
+  costCents: number | null;
+  warrantyUntil: IsoDate | null;
+  createdAt: string;
+  createdByName: string | null;
+  seal: RecordSeal | null;
+  voided: { at: string; reason: string; byName: string | null } | null;
+  attachments: Attachment[];
+}
+
+export type IntegrityIssue = 'content_changed' | 'chain_broken' | 'file_changed' | 'file_missing';
+
+export interface IntegrityReport {
+  checkedAt: string;
+  records: number;
+  files: number;
+  /** Hash do último registro selado: resume toda a cadeia. */
+  headHash: string | null;
+  ok: boolean;
+  problems: { recordId: string; seq: number; issue: IntegrityIssue; detail?: string }[];
+}
+
+// ---------------------------------------------------------------------------
+// Dinheiro
+// ---------------------------------------------------------------------------
+
+/** Converte "1.234,56", "1234.56" ou "R$ 80" em centavos. Devolve null se vazio, NaN se inválido. */
+export function parseMoney(input: string): number | null {
+  const raw = input.replace(/R\$|\s/g, '');
+  if (!raw) return null;
+  if (!/^\d[\d.,]*$/.test(raw)) return Number.NaN;
+  let normalized = raw;
+  const lastComma = raw.lastIndexOf(',');
+  const lastDot = raw.lastIndexOf('.');
+  if (lastComma > lastDot) {
+    // Formato brasileiro: ponto separa milhares, vírgula separa centavos.
+    normalized = raw.replace(/\./g, '').replace(',', '.');
+  } else if (lastDot > -1 && raw.length - lastDot - 1 === 3 && lastComma === -1) {
+    // "1.500" é mil e quinhentos, não 1,5.
+    normalized = raw.replace(/\./g, '');
+  } else {
+    normalized = raw.replace(/,/g, '');
+  }
+  if ((normalized.match(/\./g) ?? []).length > 1) return Number.NaN;
+  const value = Number(normalized);
+  if (!Number.isFinite(value)) return Number.NaN;
+  return Math.round(value * 100);
+}
+
+const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+export function formatMoney(cents: number): string {
+  return brl.format(cents / 100);
+}
+
+/** Garantia que está acabando, para o painel inicial. */
+export interface WarrantyItem {
+  kind: 'equipment' | 'service';
+  /** Id do equipamento ou do registro de serviço. */
+  id: string;
+  title: string;
+  propertyId: string;
+  propertyName: string;
+  warrantyUntil: IsoDate;
+}

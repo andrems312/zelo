@@ -2,7 +2,7 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { AppNotification } from '@zelo/shared';
-import { maintenanceTasks, notifications, properties } from '../../db/schema';
+import { equipment, maintenanceTasks, notifications, properties, serviceRecords } from '../../db/schema';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
 export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -16,16 +16,23 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
         id: notifications.id,
         kind: notifications.kind,
         taskId: notifications.taskId,
-        propertyId: maintenanceTasks.propertyId,
-        title: maintenanceTasks.title,
+        equipmentId: notifications.equipmentId,
+        recordId: notifications.recordId,
+        propertyId: properties.id,
+        title: sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title})`,
         propertyName: properties.name,
         dueDate: notifications.dueDate,
         readAt: notifications.readAt,
         createdAt: notifications.createdAt,
       })
       .from(notifications)
-      .innerJoin(maintenanceTasks, eq(maintenanceTasks.id, notifications.taskId))
-      .innerJoin(properties, eq(properties.id, maintenanceTasks.propertyId))
+      .leftJoin(maintenanceTasks, eq(maintenanceTasks.id, notifications.taskId))
+      .leftJoin(equipment, eq(equipment.id, notifications.equipmentId))
+      .leftJoin(serviceRecords, eq(serviceRecords.id, notifications.recordId))
+      .innerJoin(
+        properties,
+        eq(properties.id, sql`coalesce(${maintenanceTasks.propertyId}, ${equipment.propertyId}, ${serviceRecords.propertyId})`),
+      )
       .where(eq(notifications.userId, user.id))
       .orderBy(desc(notifications.createdAt))
       .limit(30);

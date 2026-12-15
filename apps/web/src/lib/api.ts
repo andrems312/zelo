@@ -51,3 +51,43 @@ export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message;
   return 'Algo deu errado. Tente de novo em instantes.';
 }
+
+/**
+ * Envia um arquivo (multipart) com progresso. Usa XMLHttpRequest porque o fetch
+ * ainda não informa o progresso do envio.
+ */
+export function uploadFile<T>(path: string, file: Blob, filename: string, onProgress?: (fraction: number) => void) {
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api${path}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader(CSRF_HEADER, CSRF_HEADER_VALUE);
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
+    };
+    xhr.onerror = () =>
+      reject(new ApiError(0, 'INTERNAL_ERROR', 'Sem conexão com o servidor. Verifique sua internet e tente de novo.'));
+    xhr.onload = () => {
+      let data: unknown = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        /* resposta sem corpo */
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data as T);
+      const err = (data as ApiErrorBody | null)?.error;
+      reject(
+        new ApiError(
+          xhr.status,
+          err?.code ?? 'INTERNAL_ERROR',
+          err?.message ?? (xhr.status === 413 ? 'Arquivo grande demais.' : 'Não foi possível enviar o arquivo.'),
+          err?.fields,
+        ),
+      );
+    };
+    const form = new FormData();
+    form.append('file', file, filename);
+    xhr.send(form);
+  });
+}

@@ -11,7 +11,7 @@ import { addCatalogTasks, getPropertySummary, listPropertiesForUser, syncFeature
 const idParams = z.object({ id: z.uuid() });
 
 export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { db } = app;
+  const { db, storage } = app;
   app.addHook('preHandler', requireAuth);
 
   app.get('/', async (req) => {
@@ -87,6 +87,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     await requirePropertyRole(db, user.id, req.params.id, 'owner');
     await db.delete(properties).where(eq(properties.id, req.params.id));
+    await storage.deletePrefix(`properties/${req.params.id}`);
     return reply.status(204).send();
   });
 

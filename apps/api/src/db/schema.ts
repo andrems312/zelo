@@ -1,6 +1,8 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
+  check,
   date,
   index,
   integer,
@@ -188,11 +190,130 @@ export const taskCompletions = pgTable(
   (t) => [index('task_completions_task_id_idx').on(t.taskId, t.doneOn)],
 );
 
-export const notificationKind = pgEnum('notification_kind', ['due_soon', 'overdue']);
+// ---------------------------------------------------------------------------
+// Provas: prestadores, equipamentos, registros de serviço e anexos
+// ---------------------------------------------------------------------------
+
+export const providers = pgTable(
+  'providers',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    phone: text(),
+    email: text(),
+    specialty: text(),
+    notes: text(),
+    rating: integer(),
+    ...timestamps,
+  },
+  (t) => [index('providers_property_id_idx').on(t.propertyId)],
+);
+
+export const equipment = pgTable(
+  'equipment',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    category: text().notNull(),
+    brand: text(),
+    model: text(),
+    serialNumber: text(),
+    location: text(),
+    installedOn: date({ mode: 'string' }),
+    warrantyUntil: date({ mode: 'string' }),
+    providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
+    notes: text(),
+    ...timestamps,
+  },
+  (t) => [index('equipment_property_id_idx').on(t.propertyId), index('equipment_warranty_idx').on(t.warrantyUntil)],
+);
 
 /**
- * Avisos gerados pelo job diário. A chave única (usuário, tarefa, tipo, vencimento)
+ * O histórico do imóvel: cada serviço feito, com provas.
+ *
+ * Depois de selado, o conteúdo não muda mais. O selo (`sealHash`) é o SHA-256 do conteúdo,
+ * dos hashes dos anexos e do selo do registro anterior do mesmo imóvel (`prevHash`),
+ * formando uma corrente: alterar qualquer registro antigo quebra todos os seguintes.
+ * Por isso o nome do prestador é copiado (`providerName`): apagar o prestador não altera a prova.
+ */
+export const serviceRecords = pgTable(
+  'service_records',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    taskId: uuid().references(() => maintenanceTasks.id, { onDelete: 'set null' }),
+    /**
+     * Conclusão de tarefa que originou o registro. "Desfazer" apaga os dois (se não selado);
+     * já excluir a tarefa mantém o registro no histórico, só desfaz o vínculo.
+     */
+    completionId: uuid().references(() => taskCompletions.id, { onDelete: 'set null' }),
+    title: text().notNull(),
+    description: text(),
+    category: text().notNull(),
+    performedOn: date({ mode: 'string' }).notNull(),
+    providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
+    providerName: text(),
+    costCents: bigint({ mode: 'number' }),
+    warrantyUntil: date({ mode: 'string' }),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    sealSeq: integer(),
+    sealPrevHash: text(),
+    sealHash: text(),
+    sealedAt: timestamp({ withTimezone: true }),
+    voidedAt: timestamp({ withTimezone: true }),
+    voidReason: text(),
+    voidedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('service_records_property_idx').on(t.propertyId, t.performedOn),
+    uniqueIndex('service_records_completion_unique').on(t.completionId),
+    uniqueIndex('service_records_seal_seq_unique').on(t.propertyId, t.sealSeq),
+    index('service_records_unsealed_idx').on(t.createdAt).where(sql`${t.sealedAt} is null`),
+    index('service_records_warranty_idx').on(t.warrantyUntil),
+  ],
+);
+
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    recordId: uuid().references(() => serviceRecords.id, { onDelete: 'cascade' }),
+    equipmentId: uuid().references(() => equipment.id, { onDelete: 'cascade' }),
+    filename: text().notNull(),
+    mimeType: text().notNull(),
+    sizeBytes: integer().notNull(),
+    sha256: text().notNull(),
+    /** Caminho no armazenamento, gerado pelo servidor (nunca vem do usuário). */
+    storageKey: text().notNull(),
+    uploadedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('attachments_record_idx').on(t.recordId),
+    index('attachments_equipment_idx').on(t.equipmentId),
+    index('attachments_property_idx').on(t.propertyId),
+    check('attachments_single_owner', sql`num_nonnulls(${t.recordId}, ${t.equipmentId}) = 1`),
+  ],
+);
+
+export const notificationKind = pgEnum('notification_kind', ['due_soon', 'overdue', 'warranty_expiring']);
+
+/**
+ * Avisos gerados pelo job diário. A chave única (usuário, assunto, tipo, data)
  * garante que ninguém recebe o mesmo aviso duas vezes, mesmo se o job rodar de novo.
+ * O assunto é uma tarefa, um equipamento ou um registro de serviço (garantia).
  */
 export const notifications = pgTable(
   'notifications',
@@ -201,9 +322,10 @@ export const notifications = pgTable(
     userId: uuid()
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    taskId: uuid()
-      .notNull()
-      .references(() => maintenanceTasks.id, { onDelete: 'cascade' }),
+    subjectId: uuid().notNull(),
+    taskId: uuid().references(() => maintenanceTasks.id, { onDelete: 'cascade' }),
+    equipmentId: uuid().references(() => equipment.id, { onDelete: 'cascade' }),
+    recordId: uuid().references(() => serviceRecords.id, { onDelete: 'cascade' }),
     kind: notificationKind().notNull(),
     dueDate: date({ mode: 'string' }).notNull(),
     readAt: timestamp({ withTimezone: true }),
@@ -211,7 +333,7 @@ export const notifications = pgTable(
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex('notifications_dedupe_unique').on(t.userId, t.taskId, t.kind, t.dueDate),
+    uniqueIndex('notifications_dedupe_unique').on(t.userId, t.subjectId, t.kind, t.dueDate),
     index('notifications_user_idx').on(t.userId, t.createdAt),
   ],
 );
@@ -220,3 +342,7 @@ export type User = typeof users.$inferSelect;
 export type Property = typeof properties.$inferSelect;
 export type MaintenanceTaskRow = typeof maintenanceTasks.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
+export type ProviderRow = typeof providers.$inferSelect;
+export type EquipmentRow = typeof equipment.$inferSelect;
+export type ServiceRecordRow = typeof serviceRecords.$inferSelect;
+export type AttachmentRow = typeof attachments.$inferSelect;

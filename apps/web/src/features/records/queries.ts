@@ -1,0 +1,157 @@
+import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
+import type {
+  Attachment,
+  Equipment,
+  EquipmentInput,
+  IntegrityReport,
+  MemberRole,
+  Provider,
+  ProviderInput,
+  RecordInput,
+  ServiceRecord,
+} from '@zelo/shared';
+import { api, uploadFile } from '@/lib/api';
+
+export const recordsQuery = (propertyId: string) =>
+  queryOptions({
+    queryKey: ['records', { propertyId }],
+    queryFn: () => api<{ records: ServiceRecord[] }>('GET', `/properties/${propertyId}/records`).then((r) => r.records),
+  });
+
+export const recordQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['records', id],
+    queryFn: () => api<{ record: ServiceRecord; role: MemberRole }>('GET', `/records/${id}`),
+  });
+
+export const providersQuery = (propertyId: string) =>
+  queryOptions({
+    queryKey: ['providers', { propertyId }],
+    queryFn: () => api<{ providers: Provider[] }>('GET', `/properties/${propertyId}/providers`).then((r) => r.providers),
+  });
+
+export const equipmentQuery = (propertyId: string) =>
+  queryOptions({
+    queryKey: ['equipment', { propertyId }],
+    queryFn: () => api<{ equipment: Equipment[] }>('GET', `/properties/${propertyId}/equipment`).then((r) => r.equipment),
+  });
+
+export function attachmentUrl(a: Pick<Attachment, 'id'>, download = false) {
+  return `/api/attachments/${a.id}${download ? '?download=1' : ''}`;
+}
+
+/** Registros, prestadores e equipamentos aparecem em várias telas: atualiza tudo junto. */
+function useInvalidateProof() {
+  const qc = useQueryClient();
+  return () =>
+    Promise.all(
+      ['records', 'providers', 'equipment', 'tasks', 'overview', 'notifications', 'properties'].map((key) =>
+        qc.invalidateQueries({ queryKey: [key] }),
+      ),
+    );
+}
+
+export function useCreateRecord(propertyId: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: (input: RecordInput) =>
+      api<{ record: ServiceRecord }>('POST', `/properties/${propertyId}/records`, input).then((r) => r.record),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateRecord(id: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: (input: Partial<RecordInput>) =>
+      api<{ record: ServiceRecord }>('PATCH', `/records/${id}`, input).then((r) => r.record),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteRecord(id: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({ mutationFn: () => api('DELETE', `/records/${id}`), onSuccess: invalidate });
+}
+
+export function useSealRecord(id: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: () => api<{ record: ServiceRecord }>('POST', `/records/${id}/seal`).then((r) => r.record),
+    onSuccess: invalidate,
+  });
+}
+
+export function useVoidRecord(id: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: (reason: string) =>
+      api<{ record: ServiceRecord }>('POST', `/records/${id}/void`, { reason }).then((r) => r.record),
+    onSuccess: invalidate,
+  });
+}
+
+export function useVerifyIntegrity(propertyId: string) {
+  return useMutation({
+    mutationFn: () =>
+      api<{ report: IntegrityReport }>('GET', `/properties/${propertyId}/records/verify`).then((r) => r.report),
+  });
+}
+
+export function useDeleteAttachment() {
+  const invalidate = useInvalidateProof();
+  return useMutation({ mutationFn: (id: string) => api('DELETE', `/attachments/${id}`), onSuccess: invalidate });
+}
+
+export type UploadTarget = { recordId: string } | { equipmentId: string };
+
+export function uploadAttachment(
+  propertyId: string,
+  target: UploadTarget,
+  blob: Blob,
+  name: string,
+  onProgress?: (fraction: number) => void,
+) {
+  const query = 'recordId' in target ? `recordId=${target.recordId}` : `equipmentId=${target.equipmentId}`;
+  return uploadFile<{ attachment: Attachment }>(`/properties/${propertyId}/attachments?${query}`, blob, name, onProgress).then(
+    (r) => r.attachment,
+  );
+}
+
+export function useInvalidateAfterUpload() {
+  return useInvalidateProof();
+}
+
+export function useSaveProvider(propertyId: string, id?: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: (input: ProviderInput) =>
+      (id
+        ? api<{ provider: Provider }>('PATCH', `/providers/${id}`, input)
+        : api<{ provider: Provider }>('POST', `/properties/${propertyId}/providers`, input)
+      ).then((r) => r.provider),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteProvider() {
+  const invalidate = useInvalidateProof();
+  return useMutation({ mutationFn: (id: string) => api('DELETE', `/providers/${id}`), onSuccess: invalidate });
+}
+
+export function useSaveEquipment(propertyId: string, id?: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: (input: EquipmentInput) =>
+      (id
+        ? api<{ equipment: Equipment }>('PATCH', `/equipment/${id}`, input)
+        : api<{ equipment: Equipment }>('POST', `/properties/${propertyId}/equipment`, input)
+      ).then((r) => r.equipment),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteEquipment() {
+  const invalidate = useInvalidateProof();
+  return useMutation({ mutationFn: (id: string) => api('DELETE', `/equipment/${id}`), onSuccess: invalidate });
+}

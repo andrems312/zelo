@@ -30,6 +30,9 @@ import {
 } from '@/features/properties/queries';
 import { TaskDialog, TaskFormFields, useTaskForm } from '@/features/properties/task-dialog';
 import { CategoryIcon, DueBadge, EmptyState, HealthRing, healthPercent } from '@/features/properties/ui';
+import { EquipmentTab } from '@/features/records/equipment-tab';
+import { HistoryTab } from '@/features/records/history-tab';
+import { ProvidersTab } from '@/features/records/providers-tab';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -91,10 +94,16 @@ export function PropertyDetailPage() {
         </div>
       </div>
 
-      <nav className="mb-6 flex gap-1 border-b border-stone-200" aria-label="Seções do imóvel">
+      <nav
+        className="-mx-4 mb-6 flex gap-1 overflow-x-auto border-b border-stone-200 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0"
+        aria-label="Seções do imóvel"
+      >
         {(
           [
-            ['plano', 'Plano de manutenção'],
+            ['plano', 'Plano'],
+            ['historico', 'Histórico'],
+            ['equipamentos', 'Equipamentos'],
+            ['prestadores', 'Prestadores'],
             ['sobre', 'Sobre o imóvel'],
           ] as const
         ).map(([key, label]) => (
@@ -106,7 +115,7 @@ export function PropertyDetailPage() {
             replace
             aria-current={tab === key ? 'page' : undefined}
             className={cn(
-              '-mb-px border-b-2 px-3 py-2.5 text-sm font-semibold transition-colors',
+              '-mb-px shrink-0 border-b-2 px-3 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors',
               tab === key ? 'border-brand-600 text-brand-800' : 'border-transparent text-stone-500 hover:text-stone-800',
             )}
           >
@@ -115,7 +124,11 @@ export function PropertyDetailPage() {
         ))}
       </nav>
 
-      {tab === 'plano' ? <PlanTab property={p} canEdit={canEdit} /> : <AboutTab property={p} canEdit={canEdit} />}
+      {tab === 'plano' && <PlanTab property={p} canEdit={canEdit} />}
+      {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={canEdit} />}
+      {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={canEdit} />}
+      {tab === 'prestadores' && <ProvidersTab propertyId={p.id} canEdit={canEdit} />}
+      {tab === 'sobre' && <AboutTab property={p} canEdit={canEdit} />}
     </>
   );
 }
@@ -374,7 +387,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
         <Card className="ring-red-200">
           <CardHeader
             title="Excluir imóvel"
-            description="Apaga o imóvel, o plano e todo o histórico de manutenções."
+            description="Apaga o imóvel, o plano, o histórico, os equipamentos e todos os arquivos."
             action={
               <Button variant="danger-outline" onClick={() => setConfirmDelete(true)}>
                 Excluir imóvel
@@ -387,7 +400,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title={`Excluir “${property.name}”?`}
-        description="O plano e todo o histórico de manutenções serão apagados. Isso não pode ser desfeito."
+        description="O plano, o histórico com as fotos e documentos, os equipamentos e os prestadores serão apagados. Isso não pode ser desfeito."
         footer={
           <>
             <Button variant="secondary" onClick={() => setConfirmDelete(false)}>

@@ -1,8 +1,16 @@
-import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
-import { addDays, todayIn, type IsoDate } from '@zelo/shared';
+import { and, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { addDays, todayIn, WARRANTY_REMIND_DAYS, type IsoDate } from '@zelo/shared';
 import type { Config } from '../../config';
 import type { Db } from '../../db/client';
-import { maintenanceTasks, notifications, properties, propertyMembers, users } from '../../db/schema';
+import {
+  equipment,
+  maintenanceTasks,
+  notifications,
+  properties,
+  propertyMembers,
+  serviceRecords,
+  users,
+} from '../../db/schema';
 import { remindersDigestMessage, type DigestItem } from '../../lib/email-templates';
 import type { Mailer } from '../../lib/mailer';
 
@@ -15,6 +23,7 @@ export const REMIND_DAYS_BEFORE = 7;
  * Para cada membro de cada imóvel, cria avisos de tarefas que vencem nos próximos
  * 7 dias ("due_soon") ou que já venceram ("overdue"). A chave única da tabela impede
  * avisos repetidos, então rodar o job duas vezes no mesmo dia não duplica nada.
+ * Também avisa 30 dias antes do fim das garantias de equipamentos e de serviços.
  * Cada pessoa recebe no máximo um e-mail por execução, com todos os avisos novos.
  *
  * `now` permite testar o job como se fosse outro dia.
@@ -37,7 +46,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
     .where(and(eq(maintenanceTasks.active, true), lte(maintenanceTasks.nextDueDate, horizon)));
 
   const todayByTz = new Map<string, IsoDate>();
-  const rows = candidates.flatMap((c) => {
+  const rows: NewNotification[] = candidates.flatMap((c): NewNotification[] => {
     let today = todayByTz.get(c.timezone);
     if (!today) {
       today = todayIn(c.timezone, now);
@@ -45,8 +54,10 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
     }
     if (c.dueDate > addDays(today, REMIND_DAYS_BEFORE)) return [];
     const kind = c.dueDate < today ? ('overdue' as const) : ('due_soon' as const);
-    return [{ userId: c.userId, taskId: c.taskId, kind, dueDate: c.dueDate }];
+    return [{ userId: c.userId, subjectId: c.taskId, taskId: c.taskId, kind, dueDate: c.dueDate }];
   });
+
+  rows.push(...(await warrantyCandidates(db, now)));
 
   let created: { id: string }[] = [];
   for (let i = 0; i < rows.length; i += 500) {
@@ -62,6 +73,43 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
   return { candidates: rows.length, created: created.length, emailed };
 }
 
+type NewNotification = typeof notifications.$inferInsert;
+
+/** Garantias (de equipamentos e de serviços não anulados) que acabam nos próximos 30 dias. */
+async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
+  // Janela larga em UTC; o corte exato é feito no fuso de cada pessoa.
+  const from = addDays(todayIn('UTC', now), -1);
+  const to = addDays(todayIn('UTC', now), WARRANTY_REMIND_DAYS + 1);
+  const range = <T extends typeof equipment.warrantyUntil | typeof serviceRecords.warrantyUntil>(col: T) =>
+    and(gte(col, from), lte(col, to));
+
+  const equip = await db
+    .select({ userId: users.id, timezone: users.timezone, subjectId: equipment.id, until: equipment.warrantyUntil })
+    .from(equipment)
+    .innerJoin(propertyMembers, eq(propertyMembers.propertyId, equipment.propertyId))
+    .innerJoin(users, eq(users.id, propertyMembers.userId))
+    .where(range(equipment.warrantyUntil));
+  const services = await db
+    .select({ userId: users.id, timezone: users.timezone, subjectId: serviceRecords.id, until: serviceRecords.warrantyUntil })
+    .from(serviceRecords)
+    .innerJoin(propertyMembers, eq(propertyMembers.propertyId, serviceRecords.propertyId))
+    .innerJoin(users, eq(users.id, propertyMembers.userId))
+    .where(and(range(serviceRecords.warrantyUntil), isNull(serviceRecords.voidedAt)));
+
+  const inWindow = (tz: string, until: IsoDate) => {
+    const today = todayIn(tz, now);
+    return until >= today && until <= addDays(today, WARRANTY_REMIND_DAYS);
+  };
+  return [
+    ...equip
+      .filter((e) => inWindow(e.timezone, e.until!))
+      .map((e) => ({ userId: e.userId, subjectId: e.subjectId, equipmentId: e.subjectId, kind: 'warranty_expiring' as const, dueDate: e.until! })),
+    ...services
+      .filter((r) => inWindow(r.timezone, r.until!))
+      .map((r) => ({ userId: r.userId, subjectId: r.subjectId, recordId: r.subjectId, kind: 'warranty_expiring' as const, dueDate: r.until! })),
+  ];
+}
+
 /** Envia um e-mail por pessoa com os avisos ainda não enviados. */
 async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; config: Config }) {
   const pending = await db
@@ -72,13 +120,18 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
       name: users.name,
       kind: notifications.kind,
       dueDate: notifications.dueDate,
-      title: maintenanceTasks.title,
+      title: sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title})`,
       propertyName: properties.name,
     })
     .from(notifications)
     .innerJoin(users, eq(users.id, notifications.userId))
-    .innerJoin(maintenanceTasks, eq(maintenanceTasks.id, notifications.taskId))
-    .innerJoin(properties, eq(properties.id, maintenanceTasks.propertyId))
+    .leftJoin(maintenanceTasks, eq(maintenanceTasks.id, notifications.taskId))
+    .leftJoin(equipment, eq(equipment.id, notifications.equipmentId))
+    .leftJoin(serviceRecords, eq(serviceRecords.id, notifications.recordId))
+    .innerJoin(
+      properties,
+      eq(properties.id, sql`coalesce(${maintenanceTasks.propertyId}, ${equipment.propertyId}, ${serviceRecords.propertyId})`),
+    )
     .where(
       and(
         isNull(notifications.emailedAt),
@@ -93,7 +146,7 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
   for (const p of pending) {
     const entry = byUser.get(p.userId) ?? { email: p.email, name: p.name, ids: [], items: [] };
     entry.ids.push(p.notificationId);
-    entry.items.push({ title: p.title, propertyName: p.propertyName, dueDate: p.dueDate, overdue: p.kind === 'overdue' });
+    entry.items.push({ title: p.title, propertyName: p.propertyName, dueDate: p.dueDate, kind: p.kind });
     byUser.set(p.userId, entry);
   }
 

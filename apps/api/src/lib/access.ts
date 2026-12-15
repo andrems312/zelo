@@ -43,3 +43,24 @@ export async function requireTaskRole(
     throw err;
   }
 }
+
+/**
+ * Confere o acesso a qualquer item que pertença a um imóvel (registro, anexo, equipamento...).
+ * Item inexistente e item de imóvel alheio dão a mesma resposta 404.
+ */
+export async function requireItemRole<T extends { propertyId: string }>(
+  db: Db,
+  userId: string,
+  item: T | undefined,
+  minRole: MemberRole,
+  notFoundMessage: string,
+): Promise<{ item: T; role: MemberRole }> {
+  if (!item) throw errors.notFound(notFoundMessage);
+  try {
+    const member = await requirePropertyRole(db, userId, item.propertyId, minRole);
+    return { item, role: member.role };
+  } catch (err) {
+    if ((err as { code?: string }).code === 'NOT_FOUND') throw errors.notFound(notFoundMessage);
+    throw err;
+  }
+}

@@ -1,0 +1,182 @@
+import { randomUUID } from 'node:crypto';
+import multipart from '@fastify/multipart';
+import { and, eq, sum } from 'drizzle-orm';
+import { z } from 'zod';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import {
+  ATTACHMENT_MIME_TYPES,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_ITEM,
+  PROPERTY_STORAGE_QUOTA_BYTES,
+} from '@zelo/shared';
+import { attachments, equipment, serviceRecords } from '../../db/schema';
+import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { AppError, errors } from '../../lib/errors';
+import { cleanFilename, FileTooLargeError, sniffMimeType } from '../../lib/storage';
+import { currentAuth, requireAuth } from '../../plugins/auth';
+import { assertNotSealed, toAttachment } from '../records/service';
+
+const idParams = z.object({ id: z.uuid() });
+const MB = 1024 * 1024;
+
+/** Fotos e documentos de registros de serviço e de equipamentos. */
+export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { db, storage } = app;
+  app.addHook('preHandler', requireAuth);
+  await app.register(multipart, {
+    limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 0, parts: 1, headerPairs: 100 },
+  });
+
+  /** Um arquivo por requisição: dá para mostrar o progresso e repetir só o que falhou. */
+  app.post(
+    '/properties/:id/attachments',
+    {
+      schema: {
+        params: idParams,
+        querystring: z
+          .object({ recordId: z.uuid().optional(), equipmentId: z.uuid().optional() })
+          .refine((q) => Boolean(q.recordId) !== Boolean(q.equipmentId), {
+            error: 'Informe o registro ou o equipamento.',
+          }),
+      },
+      config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
+    },
+    async (req, reply) => {
+      const { user } = currentAuth(req);
+      const propertyId = req.params.id;
+      await requirePropertyRole(db, user.id, propertyId, 'editor');
+      const { recordId, equipmentId } = req.query;
+
+      if (recordId) {
+        const record = await db.query.serviceRecords.findFirst({
+          where: and(eq(serviceRecords.id, recordId), eq(serviceRecords.propertyId, propertyId)),
+        });
+        if (!record) throw errors.notFound('Registro não encontrado.');
+        assertNotSealed(record);
+      } else {
+        const item = await db.query.equipment.findFirst({
+          where: and(eq(equipment.id, equipmentId!), eq(equipment.propertyId, propertyId)),
+        });
+        if (!item) throw errors.notFound('Equipamento não encontrado.');
+      }
+
+      const owner = recordId ? eq(attachments.recordId, recordId) : eq(attachments.equipmentId, equipmentId!);
+      if ((await db.$count(attachments, owner)) >= MAX_ATTACHMENTS_PER_ITEM) {
+        throw new AppError('VALIDATION_ERROR', `Cada item aceita até ${MAX_ATTACHMENTS_PER_ITEM} arquivos.`);
+      }
+      const [usage] = await db
+        .select({ bytes: sum(attachments.sizeBytes).mapWith(Number) })
+        .from(attachments)
+        .where(eq(attachments.propertyId, propertyId));
+      const used = usage?.bytes ?? 0;
+      if (used >= PROPERTY_STORAGE_QUOTA_BYTES) {
+        throw new AppError('VALIDATION_ERROR', 'O espaço de arquivos deste imóvel acabou.');
+      }
+
+      const file = await req.file();
+      if (!file) throw new AppError('VALIDATION_ERROR', 'Envie um arquivo.');
+
+      const key = `properties/${propertyId}/${randomUUID()}`;
+      let stored: Awaited<ReturnType<typeof storage.put>>;
+      try {
+        stored = await storage.put(key, file.file, MAX_ATTACHMENT_BYTES);
+      } catch (err) {
+        if (err instanceof FileTooLargeError || (err as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') {
+          throw new AppError('VALIDATION_ERROR', `O arquivo passa de ${MAX_ATTACHMENT_BYTES / MB} MB.`);
+        }
+        throw err;
+      }
+
+      const mimeType = sniffMimeType(stored.head);
+      const problem = !mimeType
+        ? 'Formato não aceito. Envie fotos (JPG, PNG, WebP) ou PDF.'
+        : stored.sizeBytes === 0
+          ? 'O arquivo está vazio.'
+          : used + stored.sizeBytes > PROPERTY_STORAGE_QUOTA_BYTES
+            ? 'O espaço de arquivos deste imóvel acabou.'
+            : null;
+      if (problem || !mimeType || !(ATTACHMENT_MIME_TYPES as readonly string[]).includes(mimeType)) {
+        await storage.delete(key);
+        throw new AppError('VALIDATION_ERROR', problem ?? 'Formato não aceito.');
+      }
+
+      // A trava na linha do registro impede que ele seja selado enquanto o anexo entra.
+      const row = await db
+        .transaction(async (tx) => {
+          if (recordId) {
+            const [locked] = await tx
+              .select({ sealedAt: serviceRecords.sealedAt })
+              .from(serviceRecords)
+              .where(eq(serviceRecords.id, recordId))
+              .for('update');
+            if (!locked) throw errors.notFound('Registro não encontrado.');
+            assertNotSealed(locked);
+          }
+          const [inserted] = await tx
+            .insert(attachments)
+        .values({
+          propertyId,
+          recordId: recordId ?? null,
+          equipmentId: equipmentId ?? null,
+          filename: cleanFilename(file.filename, mimeType),
+          mimeType,
+          sizeBytes: stored.sizeBytes,
+          sha256: stored.sha256,
+          storageKey: key,
+          uploadedById: user.id,
+        })
+            .returning();
+          return inserted!;
+        })
+        .catch(async (err: unknown) => {
+          await storage.delete(key);
+          throw err;
+        });
+      return reply.status(201).send({ attachment: toAttachment(row) });
+    },
+  );
+
+  app.get(
+    '/attachments/:id',
+    { schema: { params: idParams, querystring: z.object({ download: z.coerce.boolean().optional() }) } },
+    async (req, reply) => {
+      const { user } = currentAuth(req);
+      const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
+      const { item } = await requireItemRole(db, user.id, row, 'viewer', 'Arquivo não encontrado.');
+
+      const etag = `"${item.sha256}"`;
+      reply
+        .header('etag', etag)
+        // O conteúdo de um anexo nunca muda (o id é novo a cada envio).
+        .header('cache-control', 'private, max-age=31536000, immutable')
+        .header('x-content-type-options', 'nosniff');
+      if (req.headers['if-none-match'] === etag) return reply.status(304).send();
+
+      const ascii = item.filename.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/"/g, '') || 'arquivo';
+      const disposition = req.query.download ? 'attachment' : 'inline';
+      reply
+        .type(item.mimeType)
+        .header('content-length', item.sizeBytes)
+        .header('content-disposition', `${disposition}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(item.filename)}`)
+        // Arquivo aberto direto no navegador não roda nada: só a imagem ou o leitor de PDF.
+        .header(
+          'content-security-policy',
+          item.mimeType === 'application/pdf' ? "default-src 'none'; object-src 'self'" : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+        );
+      return reply.send(storage.get(item.storageKey));
+    },
+  );
+
+  app.delete('/attachments/:id', { schema: { params: idParams } }, async (req, reply) => {
+    const { user } = currentAuth(req);
+    const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
+    const { item } = await requireItemRole(db, user.id, row, 'editor', 'Arquivo não encontrado.');
+    if (item.recordId) {
+      const record = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, item.recordId) });
+      if (record) assertNotSealed(record);
+    }
+    await db.delete(attachments).where(eq(attachments.id, item.id));
+    await storage.delete(item.storageKey);
+    return reply.status(204).send();
+  });
+};

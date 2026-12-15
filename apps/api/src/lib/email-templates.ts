@@ -58,7 +58,7 @@ export interface DigestItem {
   title: string;
   propertyName: string;
   dueDate: string;
-  overdue: boolean;
+  kind: 'overdue' | 'due_soon' | 'warranty_expiring';
 }
 
 function formatBrDate(iso: string) {
@@ -66,19 +66,31 @@ function formatBrDate(iso: string) {
   return `${d}/${m}/${y}`;
 }
 
-/** Resumo diário: um único e-mail com todas as manutenções que pedem atenção. */
+const VERB: Record<DigestItem['kind'], string> = {
+  overdue: 'venceu em',
+  due_soon: 'vence em',
+  warranty_expiring: 'garantia acaba em',
+};
+
+/** Resumo diário: um único e-mail com tudo o que pede atenção (manutenções e garantias). */
 export function remindersDigestMessage(to: string, name: string, items: DigestItem[], url: string): MailMessage {
-  const overdue = items.filter((i) => i.overdue);
-  const soon = items.filter((i) => !i.overdue);
+  const overdue = items.filter((i) => i.kind === 'overdue');
+  const soon = items.filter((i) => i.kind === 'due_soon');
+  const warranties = items.filter((i) => i.kind === 'warranty_expiring');
   const subject =
     overdue.length > 0
       ? `${overdue.length} ${overdue.length === 1 ? 'manutenção atrasada' : 'manutenções atrasadas'} no seu imóvel`
-      : `${soon.length} ${soon.length === 1 ? 'manutenção vence' : 'manutenções vencem'} esta semana`;
+      : soon.length > 0
+        ? `${soon.length} ${soon.length === 1 ? 'manutenção vence' : 'manutenções vencem'} esta semana`
+        : `${warranties.length} ${warranties.length === 1 ? 'garantia está acabando' : 'garantias estão acabando'}`;
 
-  const line = (i: DigestItem) => `${i.title} · ${i.propertyName} · ${i.overdue ? 'venceu em' : 'vence em'} ${formatBrDate(i.dueDate)}`;
+  const line = (i: DigestItem) => `${i.title} · ${i.propertyName} · ${VERB[i.kind]} ${formatBrDate(i.dueDate)}`;
   const textBlocks = [
     overdue.length ? `Atrasadas:\n${overdue.map((i) => `- ${line(i)}`).join('\n')}` : '',
     soon.length ? `Vencem nos próximos dias:\n${soon.map((i) => `- ${line(i)}`).join('\n')}` : '',
+    warranties.length
+      ? `Garantias acabando (acione antes do fim, se houver defeito):\n${warranties.map((i) => `- ${line(i)}`).join('\n')}`
+      : '',
   ].filter(Boolean);
 
   const rows = (list: DigestItem[], color: string) =>
@@ -86,7 +98,7 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
       .map(
         (i) => `<tr><td style="padding:10px 0;border-bottom:1px solid #e7e5e4">
 <div style="font-size:15px;font-weight:bold;color:#1c1917">${escapeHtml(i.title)}</div>
-<div style="font-size:13px;color:#57534e">${escapeHtml(i.propertyName)} · <span style="color:${color}">${i.overdue ? 'venceu em' : 'vence em'} ${formatBrDate(i.dueDate)}</span></div>
+<div style="font-size:13px;color:#57534e">${escapeHtml(i.propertyName)} · <span style="color:${color}">${VERB[i.kind]} ${formatBrDate(i.dueDate)}</span></div>
 </td></tr>`,
       )
       .join('');
@@ -100,9 +112,10 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:12px;padding:32px">
 <tr><td style="font-size:20px;font-weight:bold;color:#1a5c4c;padding-bottom:24px">Zelo</td></tr>
-<tr><td style="font-size:15px;line-height:1.6">Olá, ${escapeHtml(name)}! Estas manutenções pedem sua atenção:</td></tr>
+<tr><td style="font-size:15px;line-height:1.6">Olá, ${escapeHtml(name)}! Estes itens do seu imóvel pedem atenção:</td></tr>
 ${section('Atrasadas', overdue, '#b91c1c')}
 ${section('Vencem nos próximos dias', soon, '#b45309')}
+${section('Garantias acabando', warranties, '#1a5c4c')}
 <tr><td style="padding-top:24px"><a href="${escapeHtml(url)}" style="display:inline-block;background:#1a5c4c;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:8px">Ver no Zelo</a></td></tr>
 <tr><td style="font-size:12px;line-height:1.6;color:#78716c;padding-top:24px">Você recebe este resumo porque os lembretes por e-mail estão ativados. Para desativar, acesse Configurações no Zelo.</td></tr>
 </table></td></tr></table></body></html>`;
@@ -110,7 +123,7 @@ ${section('Vencem nos próximos dias', soon, '#b45309')}
   return {
     to,
     subject,
-    text: `Olá, ${name}! Estas manutenções pedem sua atenção:\n\n${textBlocks.join('\n\n')}\n\nVer no Zelo: ${url}\n\nPara desativar estes e-mails, acesse Configurações no Zelo.`,
+    text: `Olá, ${name}! Estes itens do seu imóvel pedem atenção:\n\n${textBlocks.join('\n\n')}\n\nVer no Zelo: ${url}\n\nPara desativar estes e-mails, acesse Configurações no Zelo.`,
     html,
   };
 }

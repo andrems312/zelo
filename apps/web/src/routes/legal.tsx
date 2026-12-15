@@ -76,6 +76,10 @@ export function PrivacyPage() {
         <li>Dados da conta: nome, e-mail e senha (guardada apenas na forma de hash criptográfico).</li>
         <li>Dados do imóvel que você cadastra: características, tarefas, registros de serviço, documentos e fotos.</li>
         <li>
+          Contatos de prestadores de serviço que você decide guardar (nome, telefone, e-mail). Cadastre apenas
+          contatos profissionais que você tem o direito de usar.
+        </li>
+        <li>
           Dados de segurança: endereço IP, tipo de navegador e horários de acesso, para proteger sua conta e mostrar os
           dispositivos conectados.
         </li>
@@ -84,6 +88,10 @@ export function PrivacyPage() {
       <ul>
         <li>Prestar o serviço: montar seu plano, enviar lembretes e gerar relatórios.</li>
         <li>Proteger sua conta contra acessos indevidos.</li>
+        <li>
+          Fotos enviadas pelo app são reduzidas no seu próprio aparelho, e os metadados (como a localização GPS) são
+          removidos antes do envio.
+        </li>
         <li>Enviar e-mails essenciais, como confirmação de cadastro e redefinição de senha.</li>
       </ul>
       <h2>O que não fazemos</h2>

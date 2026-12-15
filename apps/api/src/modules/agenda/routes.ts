@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
@@ -7,12 +7,14 @@ import {
   addMonths,
   taskStatus,
   todayIn,
+  WARRANTY_SOON_DAYS,
   type AgendaItem,
+  type WarrantyItem,
   type Category,
   type IsoDate,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { maintenanceTasks, properties, propertyMembers } from '../../db/schema';
+import { equipment, maintenanceTasks, properties, propertyMembers, serviceRecords } from '../../db/schema';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
 /** Máximo de ocorrências futuras por tarefa (evita que tarefas semanais lotem a agenda). */
@@ -107,12 +109,52 @@ export const agendaRoutes: FastifyPluginAsyncZod = async (app) => {
       .filter((t) => t.nextDueDate >= today && t.nextDueDate <= horizon)
       .map((t) => item(t, t.nextDueDate, today, false));
 
+    const warranties = await expiringWarranties(db, user.id, today);
+
     return {
       today,
       propertyCount,
+      warranties,
       totals: { tasks: tasks.length, overdue: overdue.length, next7: upcoming.filter((i) => i.dueDate <= addDays(today, 7)).length, next30: upcoming.length },
       overdue,
       upcoming,
     };
   });
 };
+
+/** Garantias (de equipamentos e de serviços) que acabam nos próximos 60 dias. */
+async function expiringWarranties(db: Db, userId: string, today: IsoDate): Promise<WarrantyItem[]> {
+  const until = addDays(today, WARRANTY_SOON_DAYS);
+  const equip = await db
+    .select({
+      id: equipment.id,
+      title: equipment.name,
+      propertyId: properties.id,
+      propertyName: properties.name,
+      warrantyUntil: equipment.warrantyUntil,
+    })
+    .from(equipment)
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, equipment.propertyId), eq(propertyMembers.userId, userId)))
+    .innerJoin(properties, eq(properties.id, equipment.propertyId))
+    .where(and(gte(equipment.warrantyUntil, today), lte(equipment.warrantyUntil, until)));
+  const services = await db
+    .select({
+      id: serviceRecords.id,
+      title: serviceRecords.title,
+      propertyId: properties.id,
+      propertyName: properties.name,
+      warrantyUntil: serviceRecords.warrantyUntil,
+    })
+    .from(serviceRecords)
+    .innerJoin(
+      propertyMembers,
+      and(eq(propertyMembers.propertyId, serviceRecords.propertyId), eq(propertyMembers.userId, userId)),
+    )
+    .innerJoin(properties, eq(properties.id, serviceRecords.propertyId))
+    .where(and(gte(serviceRecords.warrantyUntil, today), lte(serviceRecords.warrantyUntil, until), isNull(serviceRecords.voidedAt)));
+
+  return [
+    ...equip.map((e) => ({ ...e, kind: 'equipment' as const, warrantyUntil: e.warrantyUntil! })),
+    ...services.map((r) => ({ ...r, kind: 'service' as const, warrantyUntil: r.warrantyUntil! })),
+  ].sort((a, b) => a.warrantyUntil.localeCompare(b.warrantyUntil));
+}

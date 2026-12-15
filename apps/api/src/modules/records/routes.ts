@@ -1,0 +1,153 @@
+import { and, eq, isNull } from 'drizzle-orm';
+import { z } from 'zod';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { recordInput, todayIn, updateRecordInput, voidRecordInput } from '@zelo/shared';
+import { attachments, maintenanceTasks, serviceRecords } from '../../db/schema';
+import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { AppError, errors } from '../../lib/errors';
+import { currentAuth, requireAuth } from '../../plugins/auth';
+import { undoCompletion } from '../tasks/service';
+import { sealRecord, verifyProperty } from './seal';
+import { assertNotSealed, loadRecord, loadRecords, resolveProvider } from './service';
+
+const idParams = z.object({ id: z.uuid() });
+const MAX_RECORDS_PER_PROPERTY = 5000;
+
+/** Histórico de serviços do imóvel, com selo de integridade. */
+export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { db, storage } = app;
+  app.addHook('preHandler', requireAuth);
+
+  async function requireRecord(userId: string, id: string, minRole: 'viewer' | 'editor') {
+    const row = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, id) });
+    const { item, role } = await requireItemRole(db, userId, row, minRole, 'Registro não encontrado.');
+    return Object.assign(item, { role });
+  }
+
+  function assertNotFuture(performedOn: string | undefined, timezone: string) {
+    if (performedOn && performedOn > todayIn(timezone)) {
+      throw new AppError('VALIDATION_ERROR', 'A data não pode estar no futuro.', {
+        performedOn: 'A data não pode estar no futuro.',
+      });
+    }
+  }
+
+  app.get('/properties/:id/records', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+    return { records: await loadRecords(db, eq(serviceRecords.propertyId, req.params.id)) };
+  });
+
+  /** Serviço avulso, fora do plano (ex.: troca de um chuveiro). */
+  app.post('/properties/:id/records', { schema: { params: idParams, body: recordInput } }, async (req, reply) => {
+    const { user } = currentAuth(req);
+    await requirePropertyRole(db, user.id, req.params.id, 'editor');
+    assertNotFuture(req.body.performedOn, user.timezone);
+    const count = await db.$count(serviceRecords, eq(serviceRecords.propertyId, req.params.id));
+    if (count >= MAX_RECORDS_PER_PROPERTY) throw errors.forbidden('Limite de registros deste imóvel atingido.');
+
+    const { providerId, ...rest } = req.body;
+    const provider = await resolveProvider(db, req.params.id, providerId);
+    const [row] = await db
+      .insert(serviceRecords)
+      .values({
+        ...rest,
+        description: rest.description ?? null,
+        costCents: rest.costCents ?? null,
+        warrantyUntil: rest.warrantyUntil ?? null,
+        ...provider,
+        propertyId: req.params.id,
+        createdById: user.id,
+      })
+      .returning({ id: serviceRecords.id });
+    return reply.status(201).send({ record: await loadRecord(db, row!.id) });
+  });
+
+  /** Refaz as contas de todos os selos e confere cada arquivo. Pesado: limite próprio. */
+  app.get(
+    '/properties/:id/records/verify',
+    { schema: { params: idParams }, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req) => {
+      const { user } = currentAuth(req);
+      await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+      return { report: await verifyProperty(db, storage, req.params.id) };
+    },
+  );
+
+  app.get('/records/:id', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const record = await requireRecord(user.id, req.params.id, 'viewer');
+    return { record: await loadRecord(db, record.id), role: record.role };
+  });
+
+  app.patch('/records/:id', { schema: { params: idParams, body: updateRecordInput } }, async (req) => {
+    const { user } = currentAuth(req);
+    const record = await requireRecord(user.id, req.params.id, 'editor');
+    assertNotSealed(record);
+    assertNotFuture(req.body.performedOn, user.timezone);
+    const { providerId, ...rest } = req.body;
+    // Registro de uma tarefa: a data também é a da conclusão (que define a próxima vez).
+    if (record.completionId && rest.performedOn && rest.performedOn !== record.performedOn) {
+      throw new AppError(
+        'VALIDATION_ERROR',
+        'Para mudar a data de uma manutenção do plano, desfaça a conclusão e marque de novo.',
+        { performedOn: 'Desfaça a conclusão para mudar a data.' },
+      );
+    }
+    const provider = providerId !== undefined ? await resolveProvider(db, record.propertyId, providerId) : {};
+    await db
+      .update(serviceRecords)
+      .set({ ...rest, ...provider })
+      .where(eq(serviceRecords.id, record.id));
+    return { record: await loadRecord(db, record.id) };
+  });
+
+  app.delete('/records/:id', { schema: { params: idParams } }, async (req, reply) => {
+    const { user } = currentAuth(req);
+    const record = await requireRecord(user.id, req.params.id, 'editor');
+    assertNotSealed(record);
+    const keys = await db.transaction(async (tx) => {
+      if (record.completionId && record.taskId) {
+        const task = await tx.query.maintenanceTasks.findFirst({ where: eq(maintenanceTasks.id, record.taskId) });
+        if (task) return undoCompletion(tx, task, record.completionId);
+      }
+      const files = await tx
+        .select({ key: attachments.storageKey })
+        .from(attachments)
+        .where(eq(attachments.recordId, record.id));
+      await tx.delete(serviceRecords).where(eq(serviceRecords.id, record.id));
+      return files.map((f) => f.key);
+    });
+    await Promise.all(keys.map((k) => storage.delete(k)));
+    return reply.status(204).send();
+  });
+
+  /** Sela agora, sem esperar o prazo automático. */
+  app.post('/records/:id/seal', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const record = await requireRecord(user.id, req.params.id, 'editor');
+    await db.transaction((tx) => sealRecord(tx, record.id));
+    return { record: await loadRecord(db, record.id) };
+  });
+
+  /**
+   * Anula um registro selado (ex.: lançado no imóvel errado). Ele continua no histórico,
+   * marcado como anulado e com o motivo: apagar quebraria a corrente de selos.
+   */
+  app.post('/records/:id/void', { schema: { params: idParams, body: voidRecordInput } }, async (req) => {
+    const { user } = currentAuth(req);
+    const record = await requireRecord(user.id, req.params.id, 'editor');
+    if (!record.sealedAt) {
+      throw new AppError('CONFLICT', 'Este registro ainda não foi selado: você pode corrigir ou excluir diretamente.');
+    }
+    if (record.voidedAt) throw new AppError('CONFLICT', 'Este registro já foi anulado.');
+    // A condição `voided_at is null` evita anular duas vezes em requisições simultâneas.
+    const updated = await db
+      .update(serviceRecords)
+      .set({ voidedAt: new Date(), voidReason: req.body.reason, voidedById: user.id })
+      .where(and(eq(serviceRecords.id, record.id), isNull(serviceRecords.voidedAt)))
+      .returning({ id: serviceRecords.id });
+    if (updated.length === 0) throw new AppError('CONFLICT', 'Este registro já foi anulado.');
+    return { record: await loadRecord(db, record.id) };
+  });
+};

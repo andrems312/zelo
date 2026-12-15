@@ -1,9 +1,13 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterAll, beforeEach } from 'vitest';
 import { CSRF_HEADER, CSRF_HEADER_VALUE } from '@zelo/shared';
 import { buildApp } from '../src/app';
 import { loadConfig } from '../src/config';
 import { createDb } from '../src/db/client';
 import { MemoryMailer } from '../src/lib/mailer';
+import { LocalStorage } from '../src/lib/storage';
 import { TEST_DATABASE_URL } from './global-setup';
 
 /**
@@ -14,7 +18,9 @@ export function setupTestApp() {
   const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: TEST_DATABASE_URL, APP_URL: 'http://localhost:5173' });
   const { db, sql } = createDb(TEST_DATABASE_URL);
   const mailer = new MemoryMailer();
-  const appPromise = buildApp({ config, db, mailer, rateLimit: false });
+  const storageDir = mkdtempSync(path.join(tmpdir(), 'zelo-test-'));
+  const storage = new LocalStorage(storageDir);
+  const appPromise = buildApp({ config, db, mailer, storage, rateLimit: false });
 
   beforeEach(async () => {
     await sql`TRUNCATE users, sessions, auth_tokens, audit_events, properties CASCADE`;
@@ -24,6 +30,7 @@ export function setupTestApp() {
   afterAll(async () => {
     await (await appPromise).close();
     await sql.end();
+    rmSync(storageDir, { recursive: true, force: true });
   });
 
   /** Cliente com "pote de cookies", como um navegador. */
@@ -35,7 +42,7 @@ export function setupTestApp() {
       const res = await app.inject({
         method,
         url,
-        payload: body as object | undefined,
+        payload: body as never,
         headers: {
           ...(cookie && { cookie }),
           ...(method !== 'GET' && { [CSRF_HEADER]: CSRF_HEADER_VALUE }),
@@ -52,13 +59,19 @@ export function setupTestApp() {
       post: (url: string, body?: unknown, headers?: object) => request('POST', url, body ?? {}, headers),
       patch: (url: string, body?: unknown) => request('PATCH', url, body ?? {}),
       delete: (url: string) => request('DELETE', url),
+      /** Envia um arquivo como formulário multipart, igual ao navegador. */
+      upload: (url: string, bytes: Uint8Array, filename: string, type = 'application/octet-stream') => {
+        const form = new FormData();
+        form.append('file', new Blob([bytes], { type }), filename);
+        return request('POST', url, form);
+      },
       get cookie() {
         return cookie;
       },
     };
   }
 
-  return { appPromise, db, sql, mailer, client };
+  return { appPromise, db, sql, mailer, storage, storageDir, client };
 }
 
 export const validUser = {

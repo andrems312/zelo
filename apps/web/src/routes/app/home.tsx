@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CalendarClock, CalendarDays, CheckCircle2, Home, Plus, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CalendarDays, CheckCircle2, Home, Plus, ShieldAlert, type LucideIcon } from 'lucide-react';
 import type { AgendaItem } from '@zelo/shared';
 import { buttonClass } from '@/components/ui/button';
 import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
@@ -10,7 +10,8 @@ import { useCurrentUser } from '@/features/auth/queries';
 import { VerifyEmailBanner } from '@/features/auth/verify-banner';
 import { overviewQuery } from '@/features/properties/queries';
 import { TaskDialog } from '@/features/properties/task-dialog';
-import { CategoryIcon, DueBadge, EmptyState } from '@/features/properties/ui';
+import { CategoryIcon, DueBadge, EmptyState, formatIsoDate } from '@/features/properties/ui';
+import { WarrantyBadge } from '@/features/records/warranty';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -76,7 +77,7 @@ export function HomePage() {
             <Card>
               <CardHeader
                 title="O que fazer agora"
-                description="Atrasadas e próximas 30 dias, em todos os seus imóveis."
+                description="Manutenções atrasadas e dos próximos 30 dias, em todos os seus imóveis."
                 action={
                   <Link to="/app/agenda" className="text-sm font-semibold text-brand-700 hover:underline">
                     Ver agenda
@@ -93,6 +94,41 @@ export function HomePage() {
                     onOpen={() => setOpenTask({ id: item.taskId, mode: 'view' })}
                     onComplete={() => setOpenTask({ id: item.taskId, mode: 'complete' })}
                   />
+                ))}
+              </ul>
+            </Card>
+          )}
+
+          {overview.data.warranties.length > 0 && (
+            <Card>
+              <CardHeader
+                title="Garantias acabando"
+                description="Se algo apresentou defeito, acione o fabricante ou o prestador antes do fim do prazo."
+              />
+              <ul className="divide-y divide-stone-100">
+                {overview.data.warranties.map((w) => (
+                  <li key={`${w.kind}-${w.id}`}>
+                    <Link
+                      to="/app/imoveis/$propertyId"
+                      params={{ propertyId: w.propertyId }}
+                      search={{ aba: w.kind === 'equipment' ? 'equipamentos' : 'historico' }}
+                      className="flex items-center gap-3 px-4 py-3.5 hover:bg-stone-50/70 sm:px-6"
+                    >
+                      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-700">
+                        <ShieldAlert className="size-5" aria-hidden />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium text-stone-900">{w.title}</span>
+                        <span className="mt-0.5 block text-sm text-stone-500">
+                          {w.kind === 'equipment' ? 'Equipamento' : 'Serviço'}
+                          {overview.data.propertyCount > 1 && ` · ${w.propertyName}`} · até {formatIsoDate(w.warrantyUntil)}
+                        </span>
+                      </span>
+                      <span className="hidden shrink-0 sm:block">
+                        <WarrantyBadge status="expiring" until={w.warrantyUntil} today={overview.data.today} />
+                      </span>
+                    </Link>
+                  </li>
                 ))}
               </ul>
             </Card>
