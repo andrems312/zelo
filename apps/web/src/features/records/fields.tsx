@@ -4,9 +4,11 @@ import { Star } from 'lucide-react';
 import { z } from 'zod';
 import {
   CATEGORIES,
+  RECORD_KINDS,
   addMonths,
   parseMoney,
   providerInput,
+  type Category,
   type IsoDate,
   type Provider,
 } from '@zelo/shared';
@@ -18,7 +20,7 @@ import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
-import { providersQuery, useDeleteProvider, useSaveProvider } from './queries';
+import { equipmentQuery, providersQuery, useDeleteProvider, useSaveProvider } from './queries';
 
 // ---------------------------------------------------------------------------
 // Dinheiro
@@ -286,5 +288,66 @@ export function StarRating({ value, onChange }: { value: number | null; onChange
         );
       })}
     </div>
+  );
+}
+
+/** Tipo de serviço. "" = não informado (só aparece em registros antigos, sem tipo). */
+export function RecordKindSelect({
+  value,
+  onChange,
+  error,
+  allowEmpty,
+}: {
+  value: string;
+  onChange: (kind: string) => void;
+  error?: string;
+  allowEmpty?: boolean;
+}) {
+  return (
+    <SelectField label="Tipo de serviço" name="kind" value={value} error={error} onChange={(e) => onChange(e.target.value)}>
+      {allowEmpty && <option value="">Não informado</option>}
+      {Object.entries(RECORD_KINDS).map(([key, text]) => (
+        <option key={key} value={key}>
+          {text}
+        </option>
+      ))}
+    </SelectField>
+  );
+}
+
+/**
+ * Equipamento atendido pelo serviço. Some quando o imóvel não tem equipamentos
+ * cadastrados (a não ser que o registro já aponte para um).
+ */
+export function EquipmentSelect({
+  propertyId,
+  value,
+  onChange,
+  error,
+}: {
+  propertyId: string;
+  value: string;
+  onChange: (id: string, category: Category | null) => void;
+  error?: string;
+}) {
+  const list = useQuery(equipmentQuery(propertyId));
+  if (!list.data || (list.data.length === 0 && !value)) return null;
+  return (
+    <SelectField
+      label="Equipamento (opcional)"
+      name="equipmentId"
+      value={value}
+      error={error}
+      hint="O serviço entra na história do equipamento."
+      onChange={(e) => onChange(e.target.value, list.data.find((i) => i.id === e.target.value)?.category ?? null)}
+    >
+      <option value="">Nenhum em especial</option>
+      {list.data.map((i) => (
+        <option key={i.id} value={i.id}>
+          {i.name}
+          {i.location ? ` · ${i.location}` : ''}
+        </option>
+      ))}
+    </SelectField>
   );
 }

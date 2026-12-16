@@ -12,6 +12,21 @@ export const isoDateSchema = z
   .string({ error: 'Informe uma data.' })
   .refine(isIsoDate, { error: 'Informe uma data válida.' });
 
+/**
+ * Versão "editar" de um schema de criação: todos os campos opcionais e SEM os valores
+ * padrão. Com `.partial()` puro, o Zod ainda aplica o padrão (ex.: categoria "Outros")
+ * a quem não mandou o campo, e um PATCH que só troca o nome zeraria a categoria.
+ */
+export function patchSchema<T extends z.ZodObject>(schema: T): ReturnType<T['partial']> {
+  const shape = Object.fromEntries(
+    Object.entries(schema.shape).map(([key, field]) => [
+      key,
+      (field instanceof z.ZodDefault ? (field.unwrap() as z.ZodType) : (field as z.ZodType)).optional(),
+    ]),
+  );
+  return z.object(shape) as unknown as ReturnType<T['partial']>;
+}
+
 export const optionalText = (max: number, message: string) =>
   z
     .string()
@@ -44,7 +59,7 @@ export const propertyInput = z.object({
 });
 export type PropertyInput = z.input<typeof propertyInput>;
 
-export const updatePropertyInput = propertyInput.partial();
+export const updatePropertyInput = patchSchema(propertyInput);
 export type UpdatePropertyInput = z.input<typeof updatePropertyInput>;
 
 const intervalUnits = ['week', 'month', 'year'] as const satisfies readonly IntervalUnit[];
@@ -68,7 +83,7 @@ export const taskInput = z.object({
 });
 export type TaskInput = z.input<typeof taskInput>;
 
-export const updateTaskInput = taskInput.partial().extend({ active: z.boolean().optional() });
+export const updateTaskInput = patchSchema(taskInput).extend({ active: z.boolean().optional() });
 export type UpdateTaskInput = z.input<typeof updateTaskInput>;
 
 /** Valor em centavos (inteiro), para nunca somar dinheiro com ponto flutuante. */
@@ -81,6 +96,8 @@ export const costCentsSchema = z
 /** Detalhes do serviço que acompanham a conclusão de uma tarefa (todos opcionais). */
 export const serviceDetailsInput = z.object({
   providerId: z.uuid().nullable().optional(),
+  /** Equipamento atendido (ex.: o ar-condicionado da sala na limpeza de filtros). */
+  equipmentId: z.uuid().nullable().optional(),
   costCents: costCentsSchema.nullable().optional(),
   warrantyUntil: isoDateSchema.nullable().optional(),
 });

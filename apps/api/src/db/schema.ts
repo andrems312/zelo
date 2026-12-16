@@ -305,6 +305,12 @@ export const serviceRecords = pgTable(
     providerName: text(),
     costCents: bigint({ mode: 'number' }),
     warrantyUntil: date({ mode: 'string' }),
+    /**
+     * Tipo de serviço e equipamento atendido: classificação, fora do selo (ver
+     * CLASSIFICATION_FIELDS). Podem mudar depois do selo sem invalidá-lo.
+     */
+    kind: text(),
+    equipmentId: uuid().references(() => equipment.id, { onDelete: 'set null' }),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     sealSeq: integer(),
     sealPrevHash: text(),
@@ -321,6 +327,7 @@ export const serviceRecords = pgTable(
     uniqueIndex('service_records_seal_seq_unique').on(t.propertyId, t.sealSeq),
     index('service_records_unsealed_idx').on(t.createdAt).where(sql`${t.sealedAt} is null`),
     index('service_records_warranty_idx').on(t.warrantyUntil),
+    index('service_records_equipment_idx').on(t.equipmentId),
   ],
 );
 

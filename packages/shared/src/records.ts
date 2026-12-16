@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CATEGORIES, type Category } from './catalog';
 import { diffDays, type IsoDate } from './dates';
-import { costCentsSchema, isoDateSchema, optionalText } from './properties';
+import { costCentsSchema, isoDateSchema, optionalText, patchSchema } from './properties';
 
 const categoryEnum = z.enum(Object.keys(CATEGORIES) as [Category, ...Category[]]);
 
@@ -53,7 +53,7 @@ export const providerInput = z.object({
   rating: z.number().int().min(1).max(5).nullable().optional(),
 });
 export type ProviderInput = z.input<typeof providerInput>;
-export const updateProviderInput = providerInput.partial();
+export const updateProviderInput = patchSchema(providerInput);
 
 export interface Provider {
   id: string;
@@ -114,7 +114,7 @@ export const equipmentInput = z.object({
   notes: optionalText(2000, 'Observação longa demais.'),
 });
 export type EquipmentInput = z.input<typeof equipmentInput>;
-export const updateEquipmentInput = equipmentInput.partial();
+export const updateEquipmentInput = patchSchema(equipmentInput);
 
 export interface Equipment {
   id: string;
@@ -138,6 +138,29 @@ export interface Equipment {
 // Registros de serviço
 // ---------------------------------------------------------------------------
 
+/**
+ * Tipo de serviço. Responde "o que aconteceu" (a categoria responde "onde"): é o que
+ * separa, na história de um equipamento, a manutenção de rotina do conserto e da troca.
+ */
+export const RECORD_KINDS = {
+  maintenance: 'Manutenção',
+  repair: 'Conserto',
+  installation: 'Instalação',
+  replacement: 'Troca',
+  inspection: 'Vistoria ou inspeção',
+  renovation: 'Reforma ou melhoria',
+} as const;
+export type RecordKind = keyof typeof RECORD_KINDS;
+export const recordKindEnum = z.enum(Object.keys(RECORD_KINDS) as [RecordKind, ...RecordKind[]], {
+  error: 'Escolha o tipo de serviço.',
+});
+
+/**
+ * Campos de classificação: ficam fora do selo e podem ser ajustados mesmo depois dele,
+ * porque organizam o histórico sem mudar o que foi feito, quando, por quem e por quanto.
+ */
+export const CLASSIFICATION_FIELDS = ['kind', 'equipmentId'] as const;
+
 export const recordInput = z.object({
   title: z
     .string({ error: 'Descreva o serviço.' })
@@ -150,9 +173,11 @@ export const recordInput = z.object({
   providerId: z.uuid().nullable().optional(),
   costCents: costCentsSchema.nullable().optional(),
   warrantyUntil: isoDateSchema.nullable().optional(),
+  kind: recordKindEnum.nullable().optional(),
+  equipmentId: z.uuid().nullable().optional(),
 });
 export type RecordInput = z.input<typeof recordInput>;
-export const updateRecordInput = recordInput.partial();
+export const updateRecordInput = patchSchema(recordInput);
 
 export const voidRecordInput = z.object({
   reason: z
@@ -185,6 +210,10 @@ export interface ServiceRecord {
   providerName: string | null;
   costCents: number | null;
   warrantyUntil: IsoDate | null;
+  /** null em registros antigos ainda não classificados. */
+  kind: RecordKind | null;
+  equipmentId: string | null;
+  equipmentName: string | null;
   createdAt: string;
   createdByName: string | null;
   seal: RecordSeal | null;

@@ -1,7 +1,7 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { recordInput, todayIn, updateRecordInput, voidRecordInput } from '@zelo/shared';
+import { CLASSIFICATION_FIELDS, recordInput, todayIn, updateRecordInput, voidRecordInput } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, maintenanceTasks, serviceRecords } from '../../db/schema';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
@@ -9,7 +9,7 @@ import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { undoCompletion } from '../tasks/service';
 import { sealRecord, verifyProperty } from './seal';
-import { assertNotSealed, assertWarrantyAfter, loadRecord, loadRecords, resolveProvider } from './service';
+import { assertNotSealed, assertWarrantyAfter, loadRecord, loadRecords, resolveEquipment, resolveProvider } from './service';
 
 const idParams = z.object({ id: z.uuid() });
 const MAX_RECORDS_PER_PROPERTY = 5000;
@@ -61,12 +61,14 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const count = await db.$count(serviceRecords, eq(serviceRecords.propertyId, req.params.id));
     if (count >= MAX_RECORDS_PER_PROPERTY) throw errors.forbidden('Limite de registros deste imóvel atingido.');
 
-    const { providerId, ...rest } = req.body;
+    const { providerId, equipmentId, ...rest } = req.body;
     const provider = await resolveProvider(db, req.params.id, providerId);
     const [row] = await db
       .insert(serviceRecords)
       .values({
         ...rest,
+        kind: rest.kind ?? null,
+        equipmentId: (await resolveEquipment(db, req.params.id, equipmentId)) ?? null,
         description: rest.description ?? null,
         costCents: rest.costCents ?? null,
         warrantyUntil: rest.warrantyUntil ?? null,
@@ -98,10 +100,22 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
   app.patch('/records/:id', { schema: { params: idParams, body: updateRecordInput } }, async (req) => {
     const { user } = currentAuth(req);
     const record = await requireRecord(user.id, req.params.id, 'editor');
+    const equipmentId = await resolveEquipment(db, record.propertyId, req.body.equipmentId);
+    const keys = Object.keys(req.body).filter((k) => req.body[k as keyof typeof req.body] !== undefined);
+    // Tipo e equipamento ficam fora do selo: podem ser ajustados a qualquer momento.
+    if (keys.every((k) => (CLASSIFICATION_FIELDS as readonly string[]).includes(k))) {
+      if (keys.length > 0) {
+        await db
+          .update(serviceRecords)
+          .set({ kind: req.body.kind, equipmentId })
+          .where(eq(serviceRecords.id, record.id));
+      }
+      return { record: await loadRecord(db, record.id) };
+    }
     assertNotSealed(record);
     assertNotFuture(req.body.performedOn, user.timezone);
     assertWarrantyAfter(req.body.performedOn ?? record.performedOn, req.body.warrantyUntil);
-    const { providerId, ...rest } = req.body;
+    const { providerId, equipmentId: _equipment, ...rest } = req.body;
     // Registro de uma tarefa: a data também é a da conclusão (que define a próxima vez).
     if (record.completionId && rest.performedOn && rest.performedOn !== record.performedOn) {
       throw new AppError(
@@ -116,7 +130,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
       await lockUnsealed(tx, record.id);
       await tx
         .update(serviceRecords)
-        .set({ ...rest, ...provider })
+        .set({ ...rest, ...provider, equipmentId })
         .where(eq(serviceRecords.id, record.id));
     });
     return { record: await loadRecord(db, record.id) };

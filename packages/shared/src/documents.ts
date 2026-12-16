@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { diffDays, type IsoDate } from './dates';
-import { isoDateSchema, optionalText } from './properties';
+import { isoDateSchema, optionalText, patchSchema } from './properties';
 import type { Attachment } from './records';
 
 // ---------------------------------------------------------------------------
@@ -49,7 +49,7 @@ export const documentInput = z.object({
   notes: optionalText(2000, 'Observação longa demais.'),
 });
 export type DocumentInput = z.input<typeof documentInput>;
-export const updateDocumentInput = documentInput.partial();
+export const updateDocumentInput = patchSchema(documentInput);
 
 export type DocumentValidity = 'none' | 'valid' | 'expiring' | 'expired';
 /** A partir de quantos dias antes do vencimento o documento aparece como "vencendo". */

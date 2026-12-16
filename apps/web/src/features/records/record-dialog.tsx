@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, CalendarDays, Pencil, ShieldCheck, Trash2, User, Wallet } from 'lucide-react';
+import { Ban, CalendarDays, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
   CATEGORIES,
+  RECORD_KINDS,
   formatMoney,
   isoDateSchema,
   recordInput,
   todayIn,
   voidRecordInput,
   warrantyStatus,
+  type RecordKind,
   type ServiceRecord,
 } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
@@ -22,12 +24,21 @@ import { CategoryIcon, formatIsoDate } from '@/features/properties/ui';
 import { errorMessage } from '@/lib/api';
 import { useForm } from '@/lib/use-form';
 import { AttachmentGallery, FilePicker, InstantUpload, usePendingFiles } from './attachments';
-import { ProviderSelect, WarrantyFields, centsToText, moneyText, warrantyUntil, type WarrantyMode } from './fields';
+import {
+  EquipmentSelect,
+  ProviderSelect,
+  RecordKindSelect,
+  WarrantyFields,
+  centsToText,
+  moneyText,
+  warrantyUntil,
+  type WarrantyMode,
+} from './fields';
 import { recordQuery, useCreateRecord, useDeleteRecord, useUpdateRecord, useVoidRecord } from './queries';
 import { SealBadge, SealPanel } from './seal';
 import { WarrantyBadge } from './warranty';
 
-type Mode = 'view' | 'edit' | 'void';
+type Mode = 'view' | 'edit' | 'void' | 'classify';
 
 /** Um registro do histórico: detalhes, fotos, selo e ações. */
 export function RecordDialog({ recordId, onClose }: { recordId: string | null; onClose: () => void }) {
@@ -40,7 +51,15 @@ export function RecordDialog({ recordId, onClose }: { recordId: string | null; o
       open={Boolean(recordId)}
       onOpenChange={(o) => !o && onClose()}
       size="lg"
-      title={mode === 'edit' ? 'Corrigir registro' : mode === 'void' ? 'Anular registro' : (query.data?.record.title ?? 'Registro')}
+      title={
+        mode === 'edit'
+          ? 'Corrigir registro'
+          : mode === 'void'
+            ? 'Anular registro'
+            : mode === 'classify'
+              ? 'Classificar registro'
+              : (query.data?.record.title ?? 'Registro')
+      }
     >
       {query.isPending ? (
         <div className="flex justify-center py-10 text-brand-700">
@@ -52,12 +71,15 @@ export function RecordDialog({ recordId, onClose }: { recordId: string | null; o
         <RecordForm record={query.data.record} propertyId={query.data.record.propertyId} onDone={() => setMode('view')} onCancel={() => setMode('view')} />
       ) : mode === 'void' ? (
         <VoidForm record={query.data.record} onDone={() => setMode('view')} />
+      ) : mode === 'classify' ? (
+        <ClassifyForm record={query.data.record} onDone={() => setMode('view')} />
       ) : (
         <RecordDetails
           record={query.data.record}
           canEdit={query.data.role !== 'viewer'}
           onEdit={() => setMode('edit')}
           onVoid={() => setMode('void')}
+          onClassify={() => setMode('classify')}
           onDeleted={onClose}
         />
       )}
@@ -70,12 +92,14 @@ export function RecordDetails({
   canEdit,
   onEdit,
   onVoid,
+  onClassify,
   onDeleted,
 }: {
   record: ServiceRecord;
   canEdit: boolean;
   onEdit: () => void;
   onVoid: () => void;
+  onClassify: () => void;
   onDeleted: () => void;
 }) {
   const toast = useToast();
@@ -100,8 +124,11 @@ export function RecordDetails({
         <CategoryIcon category={record.category} />
         <dl className="grid min-w-0 flex-1 gap-1.5 text-sm text-stone-700">
           <div className="flex items-center gap-2">
-            <dt className="sr-only">Categoria</dt>
-            <dd className="text-stone-500">{CATEGORIES[record.category]}</dd>
+            <dt className="sr-only">Tipo e categoria</dt>
+            <dd className="text-stone-500">
+              {record.kind ? `${RECORD_KINDS[record.kind]} · ` : ''}
+              {CATEGORIES[record.category]}
+            </dd>
             <SealBadge record={record} />
           </div>
           <div className="flex items-center gap-1.5">
@@ -109,6 +136,13 @@ export function RecordDetails({
             <dt className="sr-only">Data</dt>
             <dd>Feito em {formatIsoDate(record.performedOn)}</dd>
           </div>
+          {record.equipmentName && (
+            <div className="flex items-center gap-1.5">
+              <Wrench className="size-4 text-stone-400" aria-hidden />
+              <dt className="sr-only">Equipamento</dt>
+              <dd>{record.equipmentName}</dd>
+            </div>
+          )}
           <div className="flex items-center gap-1.5">
             <User className="size-4 text-stone-400" aria-hidden />
             <dt className="sr-only">Quem fez</dt>
@@ -179,9 +213,14 @@ export function RecordDetails({
             </>
           ) : (
             !record.voided && (
-              <Button variant="danger-outline" size="sm" onClick={onVoid}>
-                <Ban className="size-3.5" aria-hidden /> Anular registro
-              </Button>
+              <>
+                <Button variant="secondary" size="sm" onClick={onClassify}>
+                  <Tags className="size-3.5" aria-hidden /> Classificar
+                </Button>
+                <Button variant="danger-outline" size="sm" onClick={onVoid}>
+                  <Ban className="size-3.5" aria-hidden /> Anular registro
+                </Button>
+              </>
             )
           )}
         </div>
@@ -222,7 +261,56 @@ export function VoidForm({ record, onDone }: { record: ServiceRecord; onDone: ()
   );
 }
 
+/**
+ * Tipo e equipamento de um registro já selado. Eles organizam o histórico e ficam fora
+ * do selo, então ajustá-los não altera a prova do que foi feito.
+ */
+export function ClassifyForm({ record, onDone }: { record: ServiceRecord; onDone: () => void }) {
+  const toast = useToast();
+  const update = useUpdateRecord(record.id);
+  const [kind, setKind] = useState<string>(record.kind ?? '');
+  const [equipmentId, setEquipmentId] = useState(record.equipmentId ?? '');
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      noValidate
+      className="space-y-5"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        try {
+          await update.mutateAsync({ kind: (kind || null) as RecordKind | null, equipmentId: equipmentId || null });
+          toast.success('Classificação salva.');
+          onDone();
+        } catch (err) {
+          setError(errorMessage(err));
+        }
+      }}
+    >
+      <p className="text-[15px] leading-relaxed text-stone-700">
+        O tipo de serviço e o equipamento organizam o histórico. Eles não fazem parte do selo: ajustar aqui não muda a
+        prova do que foi feito, quando e por quanto.
+      </p>
+      {error && <Alert tone="error">{error}</Alert>}
+      <div className="grid gap-5 sm:grid-cols-2">
+        <RecordKindSelect value={kind} onChange={setKind} allowEmpty={!record.kind} />
+        <EquipmentSelect propertyId={record.propertyId} value={equipmentId} onChange={(id) => setEquipmentId(id)} />
+      </div>
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button variant="secondary" onClick={onDone}>
+          Voltar
+        </Button>
+        <Button type="submit" loading={update.isPending}>
+          Salvar
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 const formSchema = recordInput.extend({
+  kind: z.string().optional(),
+  equipmentId: z.string().optional(),
   description: z.string().max(4000, 'Descrição longa demais.').optional(),
   providerId: z.string().optional(),
   costCents: moneyText,
@@ -256,15 +344,20 @@ export function RecordForm({
       title: record?.title ?? '',
       performedOn: record?.performedOn ?? today,
       category: record?.category ?? 'other',
+      // Serviço avulso novo: quase sempre um conserto. Registros antigos sem tipo continuam sem tipo.
+      kind: record ? (record.kind ?? '') : 'repair',
+      equipmentId: record?.equipmentId ?? '',
       providerId: record?.providerId ?? '',
       costCents: centsToText(record?.costCents ?? null),
       warrantyMode: record?.warrantyUntil ? 'date' : 'none',
       warrantyDate: record?.warrantyUntil ?? '',
       description: record?.description ?? '',
     },
-    onSubmit: async ({ warrantyMode, warrantyDate, providerId, ...data }) => {
+    onSubmit: async ({ warrantyMode, warrantyDate, providerId, kind, equipmentId, ...data }) => {
       const input = {
         ...data,
+        kind: (kind || null) as RecordKind | null,
+        equipmentId: equipmentId || null,
         providerId: providerId || null,
         warrantyUntil: warrantyUntil(warrantyMode as WarrantyMode, warrantyDate, data.performedOn),
       };
@@ -294,6 +387,24 @@ export function RecordForm({
           disabled={fromTask}
           hint={fromTask ? 'Para mudar a data, desfaça a conclusão da tarefa.' : undefined}
           {...form.field('performedOn')}
+        />
+        <RecordKindSelect
+          value={form.values.kind ?? ''}
+          onChange={(k) => form.setValue('kind', k)}
+          error={form.errors.kind}
+          allowEmpty={Boolean(record && !record.kind)}
+        />
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <EquipmentSelect
+          propertyId={propertyId}
+          value={form.values.equipmentId ?? ''}
+          error={form.errors.equipmentId}
+          onChange={(id, category) => {
+            form.setValue('equipmentId', id);
+            // Ainda em "Outros": assume a categoria do equipamento.
+            if (category && form.values.category === 'other') form.setValue('category', category);
+          }}
         />
         <SelectField label="Categoria" {...form.field('category')}>
           {Object.entries(CATEGORIES).map(([key, text]) => (

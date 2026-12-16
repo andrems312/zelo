@@ -25,9 +25,9 @@ import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
 import { FilePicker, usePendingFiles } from '@/features/records/attachments';
-import { ProviderSelect, WarrantyFields, moneyText, warrantyUntil, type WarrantyMode } from '@/features/records/fields';
+import { EquipmentSelect, ProviderSelect, WarrantyFields, moneyText, warrantyUntil, type WarrantyMode } from '@/features/records/fields';
 import { recordQuery } from '@/features/records/queries';
-import { RecordDetails, RecordForm, VoidForm } from '@/features/records/record-dialog';
+import { ClassifyForm, RecordDetails, RecordForm, VoidForm } from '@/features/records/record-dialog';
 import {
   taskQuery,
   useCompleteTask,
@@ -109,7 +109,7 @@ export function TaskDialog({
 /** Registro de serviço aberto de dentro da tarefa, com botão para voltar. */
 function InlineRecord({ recordId, onBack }: { recordId: string; onBack: () => void }) {
   const query = useQuery(recordQuery(recordId));
-  const [sub, setSub] = useState<'view' | 'edit' | 'void'>('view');
+  const [sub, setSub] = useState<'view' | 'edit' | 'void' | 'classify'>('view');
   return (
     <div className="space-y-4">
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900">
@@ -130,12 +130,15 @@ function InlineRecord({ recordId, onBack }: { recordId: string; onBack: () => vo
         />
       ) : sub === 'void' ? (
         <VoidForm record={query.data.record} onDone={() => setSub('view')} />
+      ) : sub === 'classify' ? (
+        <ClassifyForm record={query.data.record} onDone={() => setSub('view')} />
       ) : (
         <RecordDetails
           record={query.data.record}
           canEdit={query.data.role !== 'viewer'}
           onEdit={() => setSub('edit')}
           onVoid={() => setSub('void')}
+          onClassify={() => setSub('classify')}
           onDeleted={onBack}
         />
       )}
@@ -326,6 +329,7 @@ function TaskDetails({
 const completeSchema = completeTaskInput.extend({
   notes: z.string().max(1000, 'Observação longa demais.').optional(),
   providerId: z.string().optional(),
+  equipmentId: z.string().optional(),
   costCents: moneyText,
   warrantyMode: z.string(),
   warrantyDate: z.string().optional(),
@@ -339,12 +343,13 @@ function CompleteForm({ task, onDone, onCancel }: { task: MaintenanceTask; onDon
   const [details, setDetails] = useState(task.responsible === 'professional');
   const form = useForm({
     schema: completeSchema,
-    initial: { doneOn: today, notes: '', providerId: '', costCents: '', warrantyMode: 'none', warrantyDate: '' },
-    onSubmit: async ({ warrantyMode, warrantyDate, providerId, ...data }) => {
+    initial: { doneOn: today, notes: '', providerId: '', equipmentId: '', costCents: '', warrantyMode: 'none', warrantyDate: '' },
+    onSubmit: async ({ warrantyMode, warrantyDate, providerId, equipmentId, ...data }) => {
       const res = await complete.mutateAsync({
         taskId: task.id,
         ...data,
         providerId: providerId || null,
+        equipmentId: equipmentId || null,
         warrantyUntil: warrantyUntil(warrantyMode as WarrantyMode, warrantyDate, data.doneOn),
       });
       const failed = pending.files.length ? await pending.uploadAll(task.propertyId, { recordId: res.recordId }) : 0;
@@ -371,6 +376,12 @@ function CompleteForm({ task, onDone, onCancel }: { task: MaintenanceTask; onDon
         placeholder="Ex.: trocada a boia da caixa"
         rows={2}
         {...form.field('notes')}
+      />
+      <EquipmentSelect
+        propertyId={task.propertyId}
+        value={form.values.equipmentId ?? ''}
+        onChange={(id) => form.setValue('equipmentId', id)}
+        error={form.errors.equipmentId}
       />
       {details ? (
         <div className="space-y-5 rounded-xl bg-stone-50 p-4 ring-1 ring-stone-200">

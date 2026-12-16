@@ -7,7 +7,7 @@ import { requireTaskRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toTask } from '../properties/service';
-import { assertWarrantyAfter, resolveProvider } from '../records/service';
+import { assertWarrantyAfter, resolveEquipment, resolveProvider } from '../records/service';
 import { undoCompletion } from './service';
 
 const idParams = z.object({ id: z.uuid() });
@@ -106,7 +106,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
     const today = todayIn(user.timezone);
-    const { doneOn, notes, providerId, costCents, warrantyUntil } = req.body;
+    const { doneOn, notes, providerId, equipmentId, costCents, warrantyUntil } = req.body;
     if (doneOn > today) {
       throw new AppError('VALIDATION_ERROR', 'A data não pode estar no futuro.', {
         doneOn: 'A data não pode estar no futuro.',
@@ -115,6 +115,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
 
     assertWarrantyAfter(doneOn, warrantyUntil);
     const provider = await resolveProvider(db, task.propertyId, providerId);
+    const equipmentRef = (await resolveEquipment(db, task.propertyId, equipmentId)) ?? null;
 
     const updated = await db.transaction(async (tx) => {
       // Trava a tarefa: dois "concluir" ao mesmo tempo (clique duplo, dois aparelhos) são
@@ -139,6 +140,8 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
           taskId: current.id,
           completionId: completion!.id,
           planned: true,
+          kind: 'maintenance',
+          equipmentId: equipmentRef,
           title: current.title,
           description: notes ?? null,
           category: current.category,

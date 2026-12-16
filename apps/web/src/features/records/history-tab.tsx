@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, FileClock, Plus, ShieldCheck, ShieldAlert } from 'lucide-react';
-import { formatMoney, type IntegrityReport, type ServiceRecord } from '@zelo/shared';
+import { RECORD_KINDS, formatMoney, type IntegrityReport, type ServiceRecord } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
@@ -153,7 +153,13 @@ export function HistoryTab({ propertyId, canEdit }: { propertyId: string; canEdi
                             {r.title}
                           </span>
                           <span className="mt-0.5 block text-sm text-stone-500">
-                            {[formatIsoDate(r.performedOn), r.providerName, r.costCents !== null ? formatMoney(r.costCents) : null]
+                            {[
+                              r.kind && RECORD_KINDS[r.kind],
+                              formatIsoDate(r.performedOn),
+                              r.equipmentName,
+                              r.providerName,
+                              r.costCents !== null ? formatMoney(r.costCents) : null,
+                            ]
                               .filter(Boolean)
                               .join(' · ')}
                             {r.attachments.length > 0 && (

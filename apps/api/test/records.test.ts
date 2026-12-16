@@ -359,3 +359,84 @@ describe('exclusão de conta (LGPD)', () => {
     expect(existsSync(path.join(t.storageDir, 'properties', propertyId))).toBe(false);
   });
 });
+
+describe('tipo de serviço e equipamento do registro', () => {
+  async function newEquipment(c: Client, propertyId: string, name = 'Ar-condicionado da sala') {
+    const res = await c.post(`/api/properties/${propertyId}/equipment`, { name, category: 'climate' });
+    expect(res.statusCode).toBe(201);
+    return res.json().equipment as { id: string };
+  }
+
+  it('grava tipo e equipamento, e só aceita equipamento do mesmo imóvel', async () => {
+    const { c, propertyId } = await setup();
+    const ac = await newEquipment(c, propertyId);
+    const record = await newRecord(c, propertyId, { kind: 'repair', equipmentId: ac.id });
+    expect(record).toMatchObject({ kind: 'repair', equipmentId: ac.id, equipmentName: 'Ar-condicionado da sala' });
+    expect((await newRecord(c, propertyId)).kind).toBeNull();
+
+    const other = await setup('outro@exemplo.com');
+    const foreign = await newEquipment(other.c, other.propertyId);
+    const bad = await c.post(`/api/properties/${propertyId}/records`, {
+      title: 'Conserto',
+      performedOn: today,
+      equipmentId: foreign.id,
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.fields).toMatchObject({ equipmentId: expect.any(String) });
+    expect((await c.patch(`/api/records/${record.id}`, { kind: 'painting' })).statusCode).toBe(400);
+  });
+
+  it('editar só um campo não zera a categoria (regressão)', async () => {
+    const { c, propertyId } = await setup();
+    const ac = await newEquipment(c, propertyId);
+    expect((await c.patch(`/api/equipment/${ac.id}`, { name: 'Split da sala' })).json().equipment.category).toBe('climate');
+    const record = await newRecord(c, propertyId);
+    expect((await c.patch(`/api/records/${record.id}`, { title: 'Troca do chuveiro elétrico' })).json().record.category).toBe(
+      'electrical',
+    );
+    const features = (await c.get(`/api/properties/${propertyId}`)).json().property.features;
+    expect(features.length).toBeGreaterThan(0);
+    await c.patch(`/api/properties/${propertyId}`, { name: 'Casa nova' });
+    expect((await c.get(`/api/properties/${propertyId}`)).json().property.features).toEqual(features);
+  });
+
+  it('a classificação muda depois do selo sem quebrar a integridade; o resto continua travado', async () => {
+    const { c, propertyId } = await setup();
+    const ac = await newEquipment(c, propertyId);
+    const record = await newRecord(c, propertyId);
+    await c.post(`/api/records/${record.id}/seal`);
+
+    const classified = await c.patch(`/api/records/${record.id}`, { kind: 'replacement', equipmentId: ac.id });
+    expect(classified.statusCode).toBe(200);
+    expect(classified.json().record).toMatchObject({ kind: 'replacement', equipmentName: 'Ar-condicionado da sala' });
+    expect((await verify(c, propertyId)).ok).toBe(true);
+
+    expect((await c.patch(`/api/records/${record.id}`, { title: 'Outro título' })).statusCode).toBe(409);
+    expect((await c.patch(`/api/records/${record.id}`, { kind: 'repair', costCents: 100 })).statusCode).toBe(409);
+    expect((await c.patch(`/api/records/${record.id}`, { equipmentId: null })).json().record.equipmentId).toBeNull();
+  });
+
+  it('manutenção do plano já entra como manutenção, com o equipamento atendido', async () => {
+    const { c, propertyId, task } = await setup();
+    const ac = await newEquipment(c, propertyId);
+    const done = await c.post(`/api/tasks/${task.id}/complete`, { doneOn: today, equipmentId: ac.id });
+    expect(done.statusCode).toBe(201);
+    const record = (await c.get(`/api/records/${done.json().recordId}`)).json().record as ServiceRecord;
+    expect(record).toMatchObject({ kind: 'maintenance', equipmentId: ac.id });
+
+    // Excluir o equipamento mantém o registro, só desfaz o vínculo.
+    expect((await c.delete(`/api/equipment/${ac.id}`)).statusCode).toBe(204);
+    expect((await c.get(`/api/records/${record.id}`)).json().record).toMatchObject({ equipmentId: null, equipmentName: null });
+  });
+
+  it('quem só vê não classifica', async () => {
+    const { c, propertyId } = await setup();
+    const record = await newRecord(c, propertyId);
+    await c.post(`/api/properties/${propertyId}/invites`, { email: 'leitor@exemplo.com', role: 'viewer' });
+    const token = decodeURIComponent(t.mailer.outbox.at(-1)!.text.match(/token=([A-Za-z0-9_-]+)/)![1]!);
+    const viewer = await t.client();
+    await viewer.post('/api/auth/register', { ...validUser, email: 'leitor@exemplo.com' });
+    await viewer.post('/api/invites/accept', { token });
+    expect((await viewer.patch(`/api/records/${record.id}`, { kind: 'repair' })).statusCode).toBe(403);
+  });
+});
