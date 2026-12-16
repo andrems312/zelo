@@ -12,7 +12,10 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
  * O registro de serviço ligado a ela vai junto, desde que ainda não esteja selado.
  * Devolve as chaves dos arquivos a apagar do armazenamento depois do commit.
  */
-export async function undoCompletion(tx: Tx, task: MaintenanceTaskRow, completionId: string): Promise<string[]> {
+export async function undoCompletion(tx: Tx, staleTask: MaintenanceTaskRow, completionId: string): Promise<string[]> {
+  // Relê a tarefa com trava: a conta da próxima data usa o estado atual, não o lido antes.
+  const [task] = await tx.select().from(maintenanceTasks).where(eq(maintenanceTasks.id, staleTask.id)).for('update');
+  if (!task) throw errors.notFound('Tarefa não encontrada.');
   const record = await tx.query.serviceRecords.findFirst({ where: eq(serviceRecords.completionId, completionId) });
   if (record) assertNotSealed(record);
   const files = record
@@ -38,8 +41,9 @@ export async function undoCompletion(tx: Tx, task: MaintenanceTaskRow, completio
       .set(
         latest
           ? { lastDoneOn: latest.doneOn, nextDueDate: addInterval(latest.doneOn, task.intervalValue, task.intervalUnit) }
-          : // Sem execuções restantes: volta a vencer na data em que a desfeita foi feita.
-            { lastDoneOn: null, nextDueDate: deleted[0]!.doneOn },
+          : // Sem execuções restantes: volta para a data que a tarefa tinha antes desta conclusão.
+            // (Conclusões antigas, de antes dessa informação existir, voltam para o dia em que foram feitas.)
+            { lastDoneOn: null, nextDueDate: deleted[0]!.previousDueDate ?? deleted[0]!.doneOn },
       )
       .where(eq(maintenanceTasks.id, task.id));
   }

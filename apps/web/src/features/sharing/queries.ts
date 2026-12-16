@@ -71,7 +71,7 @@ function useInvalidate(...keys: string[]) {
 }
 
 export function useInvite(propertyId: string) {
-  const invalidate = useInvalidate('invites');
+  const invalidate = useInvalidate('invites', 'onboarding');
   return useMutation({
     mutationFn: (input: CreateInviteInput) =>
       api<{ invite: PendingInvite }>('POST', `/properties/${propertyId}/invites`, input).then((r) => r.invite),
@@ -122,7 +122,7 @@ export function useAcceptInvite() {
 }
 
 export function useCreateDossier(propertyId: string) {
-  const invalidate = useInvalidate('dossiers');
+  const invalidate = useInvalidate('dossiers', 'onboarding');
   return useMutation({
     mutationFn: (input: CreateDossierInput) =>
       api<{ dossier: Dossier }>('POST', `/properties/${propertyId}/dossiers`, input).then((r) => r.dossier),

@@ -20,6 +20,8 @@ export function VerifyEmailPage() {
       qc.setQueryData(meQuery.queryKey, (current: PublicUser | null | undefined) =>
         current?.id === user.id ? user : current,
       );
+      // "Confirme seu e-mail" é um dos primeiros passos.
+      void qc.invalidateQueries({ queryKey: ['onboarding'] });
     },
   });
 

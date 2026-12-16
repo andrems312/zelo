@@ -1,0 +1,1 @@
+ALTER TABLE "task_completions" ADD COLUMN "previous_due_date" date;

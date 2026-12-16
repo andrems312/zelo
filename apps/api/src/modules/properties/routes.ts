@@ -5,6 +5,7 @@ import { propertyInput, taskInput, todayIn, updatePropertyInput } from '@zelo/sh
 import { maintenanceTasks, properties, propertyMembers } from '../../db/schema';
 import { requirePropertyRole } from '../../lib/access';
 import { errors } from '../../lib/errors';
+import { queryBoolean } from '../../lib/sanitize';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { addCatalogTasks, getPropertySummary, listPropertiesForUser, syncFeatureTasks, toTask } from './service';
 
@@ -93,7 +94,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get(
     '/:id/tasks',
-    { schema: { params: idParams, querystring: z.object({ includeInactive: z.coerce.boolean().optional() }) } },
+    { schema: { params: idParams, querystring: z.object({ includeInactive: queryBoolean }) } },
     async (req) => {
       const { user } = currentAuth(req);
       await requirePropertyRole(db, user.id, req.params.id, 'viewer');

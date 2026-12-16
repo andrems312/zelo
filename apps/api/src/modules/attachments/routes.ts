@@ -13,6 +13,7 @@ import { attachments, equipment, serviceRecords } from '../../db/schema';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { cleanFilename, FileTooLargeError, sniffMimeType } from '../../lib/storage';
+import { queryBoolean } from '../../lib/sanitize';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertNotSealed, toAttachment } from '../records/service';
 
@@ -138,7 +139,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get(
     '/attachments/:id',
-    { schema: { params: idParams, querystring: z.object({ download: z.coerce.boolean().optional() }) } },
+    { schema: { params: idParams, querystring: z.object({ download: queryBoolean }) } },
     async (req, reply) => {
       const { user } = currentAuth(req);
       const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });

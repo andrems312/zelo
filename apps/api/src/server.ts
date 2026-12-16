@@ -21,6 +21,7 @@ const { db, sql } = createDb(config.DATABASE_URL);
 const app = await buildApp({
   config,
   db,
+  rateLimit: !config.RATE_LIMIT_DISABLED,
   logger: {
     level: config.LOG_LEVEL ?? (config.isProduction ? 'info' : 'debug'),
     // Nunca registrar cookies ou cabeçalhos de autenticação nos logs.

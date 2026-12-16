@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { ChevronLeft, ChevronRight, Download, FileText, ImagePlus, Loader2, RotateCcw, Trash2, X } from 'lucide-react';
 import { MAX_ATTACHMENTS_PER_ITEM, isImage, type Attachment } from '@zelo/shared';
+import { useReturnFocus } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -306,6 +307,7 @@ export function AttachmentGallery({ attachments, canDelete }: { attachments: Att
 function Lightbox({ images, index, onIndex }: { images: Attachment[]; index: number | null; onIndex: (i: number | null) => void }) {
   const current = index !== null ? images[index] : undefined;
   const go = (delta: number) => index !== null && onIndex((index + delta + images.length) % images.length);
+  const onCloseAutoFocus = useReturnFocus(Boolean(current));
 
   return (
     <RadixDialog.Root open={Boolean(current)} onOpenChange={(o) => !o && onIndex(null)}>
@@ -314,6 +316,7 @@ function Lightbox({ images, index, onIndex }: { images: Attachment[]; index: num
         <RadixDialog.Content
           className="fixed inset-0 z-[60] flex flex-col focus:outline-none"
           aria-describedby={undefined}
+          onCloseAutoFocus={onCloseAutoFocus}
           onKeyDown={(e) => {
             if (e.key === 'ArrowRight') go(1);
             if (e.key === 'ArrowLeft') go(-1);

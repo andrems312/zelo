@@ -5,13 +5,16 @@ import {
   createRouter,
   lazyRouteComponent,
   redirect,
+  useRouterState,
   type ErrorComponentProps,
 } from '@tanstack/react-router';
+import { useEffect } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { buttonClass } from '@/components/ui/button';
 import { FullPageSpinner } from '@/components/ui/spinner';
 import { meQuery } from '@/features/auth/queries';
+import { titleForPath } from '@/lib/page-title';
 import { ForgotPasswordPage } from '@/routes/auth/forgot-password';
 import { LoginPage, safeRedirect } from '@/routes/auth/login';
 import { RegisterPage } from '@/routes/auth/register';
@@ -37,8 +40,18 @@ interface RouterContext {
   queryClient: QueryClient;
 }
 
+/** Raiz: mantém o título da aba em dia com a tela atual. */
+function Root() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => {
+    const title = titleForPath(pathname);
+    if (title) document.title = title;
+  }, [pathname]);
+  return <Outlet />;
+}
+
 const rootRoute = createRootRouteWithContext<RouterContext>()({
-  component: Outlet,
+  component: Root,
   notFoundComponent: NotFoundPage,
   errorComponent: RootError,
 });

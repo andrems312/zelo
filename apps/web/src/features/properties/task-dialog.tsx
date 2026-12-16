@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Camera, ChevronRight, History, Lock, Pause, Pencil, Play, Trash2, Undo2, User, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
+  addInterval,
   CATEGORIES,
   completeTaskInput,
   formatInterval,
@@ -419,7 +420,7 @@ function CompleteForm({ task, onDone, onCancel }: { task: MaintenanceTask; onDon
 
 const editSchema = taskInput.extend({ intervalValue: z.coerce.number<string | number>() });
 
-export function TaskFormFields({ form }: { form: ReturnType<typeof useTaskForm> }) {
+export function TaskFormFields({ form, dateHint }: { form: ReturnType<typeof useTaskForm>; dateHint?: string }) {
   return (
     <>
       <Field label="Nome da tarefa" {...form.field('title')} />
@@ -433,7 +434,7 @@ export function TaskFormFields({ form }: { form: ReturnType<typeof useTaskForm> 
         </SelectField>
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Próxima vez" type="date" {...form.field('nextDueDate')} />
+        <Field label="Próxima vez" type="date" hint={dateHint} {...form.field('nextDueDate')} />
         <SelectField label="Quem faz" {...form.field('responsible')}>
           <option value="owner">Você mesmo</option>
           <option value="professional">Profissional</option>
@@ -474,10 +475,36 @@ function EditForm({ task, onDone }: { task: MaintenanceTask; onDone: () => void 
     },
   );
 
+  // Mudou a frequência: a próxima vez passa a contar da última execução, como ao concluir.
+  // Se a pessoa já mexeu na data à mão, a escolha dela fica.
+  const autoDate = useRef(task.nextDueDate);
+  const [recalculated, setRecalculated] = useState(false);
+  const { intervalValue, intervalUnit, nextDueDate } = form.values;
+  useEffect(() => {
+    if (!task.lastDoneOn || nextDueDate !== autoDate.current) return;
+    const value = Number(intervalValue);
+    if (!Number.isInteger(value) || value < 1 || value > 120) return;
+    const changed = value !== task.intervalValue || intervalUnit !== task.intervalUnit;
+    const suggested = changed ? addInterval(task.lastDoneOn, value, intervalUnit) : task.nextDueDate;
+    setRecalculated(changed);
+    if (suggested !== nextDueDate) {
+      autoDate.current = suggested;
+      form.setValue('nextDueDate', suggested);
+    }
+    // Só reage à frequência (a data é lida, mas mudá-la à mão não deve disparar o efeito).
+  }, [intervalValue, intervalUnit]);
+
   return (
     <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
       {form.formError && <Alert tone="error">{form.formError}</Alert>}
-      <TaskFormFields form={form} />
+      <TaskFormFields
+        form={form}
+        dateHint={
+          recalculated && task.lastDoneOn
+            ? `Recalculada com a nova frequência, a partir da última vez (${formatIsoDate(task.lastDoneOn)}).`
+            : undefined
+        }
+      />
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button variant="secondary" onClick={onDone}>
           Cancelar

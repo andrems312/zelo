@@ -191,6 +191,8 @@ export const taskCompletions = pgTable(
       .references(() => properties.id, { onDelete: 'cascade' }),
     doneOn: date({ mode: 'string' }).notNull(),
     notes: text(),
+    /** A próxima data da tarefa antes desta conclusão: desfazer a única conclusão volta para ela. */
+    previousDueDate: date({ mode: 'string' }),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },

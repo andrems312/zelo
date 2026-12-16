@@ -26,6 +26,11 @@ const envSchema = z.object({
   STORAGE_DIR: z.string().default('./data/uploads'),
   /** Só desenvolvimento e testes: grava cada e-mail como JSON nesta pasta, em vez de enviar. */
   MAIL_OUTBOX_DIR: z.string().optional().transform((v) => v || undefined),
+  /** Só testes de ponta a ponta: desliga os limites de tentativas (muitas contas criadas por minuto). */
+  RATE_LIMIT_DISABLED: z
+    .enum(['true', 'false', '1', '0'])
+    .default('false')
+    .transform((v) => v === 'true' || v === '1'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
 });
 
@@ -44,6 +49,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const data = parsed.data;
   if (data.NODE_ENV === 'production' && data.MAIL_OUTBOX_DIR) {
     throw new Error('Configuração inválida:\n  - MAIL_OUTBOX_DIR não pode ser usado em produção.');
+  }
+  if (data.NODE_ENV === 'production' && data.RATE_LIMIT_DISABLED) {
+    throw new Error('Configuração inválida:\n  - RATE_LIMIT_DISABLED não pode ser usado em produção.');
   }
   return {
     ...data,

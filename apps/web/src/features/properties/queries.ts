@@ -79,7 +79,7 @@ function useInvalidatePlan() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
-      ['properties', 'tasks', 'overview', 'agenda', 'notifications', 'records', 'providers'].map((key) =>
+      ['properties', 'tasks', 'overview', 'agenda', 'notifications', 'records', 'providers', 'finance', 'onboarding'].map((key) =>
         qc.invalidateQueries({ queryKey: [key] }),
       ),
     );

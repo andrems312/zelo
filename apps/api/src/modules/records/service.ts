@@ -80,6 +80,15 @@ export async function resolveProvider(db: Executor, propertyId: string, provider
   return { providerId: provider.id, providerName: provider.name };
 }
 
+/** A garantia de um serviço começa nele: não pode terminar antes do dia em que foi feito. */
+export function assertWarrantyAfter(performedOn: string, warrantyUntil: string | null | undefined) {
+  if (warrantyUntil && warrantyUntil < performedOn) {
+    throw new AppError('VALIDATION_ERROR', 'A garantia não pode terminar antes do serviço.', {
+      warrantyUntil: 'A garantia não pode terminar antes do serviço.',
+    });
+  }
+}
+
 export function assertNotSealed(record: { sealedAt: Date | null }) {
   if (record.sealedAt) {
     throw new AppError('CONFLICT', 'Este registro já foi selado e não pode mais ser alterado. Se houver um erro, anule-o e crie outro.');

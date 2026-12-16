@@ -45,7 +45,20 @@ function useInvalidateProof() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
-      ['records', 'providers', 'equipment', 'tasks', 'overview', 'notifications', 'properties'].map((key) =>
+      [
+        'records',
+        'providers',
+        'equipment',
+        'tasks',
+        'overview',
+        'notifications',
+        'properties',
+        // Um registro com valor muda os gastos; apagar o de uma tarefa muda a agenda;
+        // o primeiro registro ou equipamento conclui um dos primeiros passos.
+        'finance',
+        'agenda',
+        'onboarding',
+      ].map((key) =>
         qc.invalidateQueries({ queryKey: [key] }),
       ),
     );

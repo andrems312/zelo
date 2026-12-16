@@ -57,7 +57,7 @@ As migrações rodam a cada início do contêiner. Com várias réplicas subindo
 | `JOBS_ENABLED` | `true` | Lembretes diários, selagem de registros e limpeza de sessões. |
 | `LOG_LEVEL` | `info` | |
 
-`MAIL_OUTBOX_DIR` serve só para os testes de ponta a ponta. Com `NODE_ENV=production`, o servidor se recusa a iniciar se ela estiver definida.
+`MAIL_OUTBOX_DIR` e `RATE_LIMIT_DISABLED` servem só para os testes de ponta a ponta. Com `NODE_ENV=production`, o servidor se recusa a iniciar se alguma delas estiver definida.
 
 Sem SMTP em produção, o servidor sobe, mas avisa no log a cada e-mail que deixou de enviar. Os textos dos e-mails nunca são gravados no log em produção, porque contêm links de acesso.
 

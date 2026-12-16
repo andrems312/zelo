@@ -168,7 +168,7 @@ describe('proteções gerais', () => {
     expect(res.statusCode).toBe(401);
     await c.post('/api/auth/register', validUser);
     const bad = await c.get('/api/properties/nao-e-um-uuid');
-    expect(bad.statusCode).toBe(400);
+    expect(bad.statusCode).toBe(404);
     expect(bad.body).not.toMatch(/stack|postgres|drizzle|at \//i);
   });
 

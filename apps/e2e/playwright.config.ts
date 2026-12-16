@@ -45,6 +45,8 @@ export default defineConfig({
       STORAGE_DIR: path.resolve(import.meta.dirname, '.storage'),
       MAIL_OUTBOX_DIR: OUTBOX_DIR,
       JOBS_ENABLED: 'false',
+      // A suíte cria uma conta por teste, mais do que o limite de cadastros por minuto.
+      RATE_LIMIT_DISABLED: 'true',
       LOG_LEVEL: 'warn',
     },
   },

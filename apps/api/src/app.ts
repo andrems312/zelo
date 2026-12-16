@@ -10,6 +10,7 @@ import type { Config } from './config';
 import type { Db } from './db/client';
 import { AppError } from './lib/errors';
 import { createMailer, type Mailer } from './lib/mailer';
+import { stripNul } from './lib/sanitize';
 import { LocalStorage, type Storage } from './lib/storage';
 import { authPlugin } from './plugins/auth';
 import { securityPlugin } from './plugins/security';
@@ -60,6 +61,10 @@ export async function buildApp(opts: BuildAppOptions) {
   if (opts.onRoute) app.addHook('onRoute', opts.onRoute);
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  app.addHook('preValidation', async (req) => {
+    if (req.body && typeof req.body === 'object') req.body = stripNul(req.body);
+    if (req.query && typeof req.query === 'object') req.query = stripNul(req.query);
+  });
 
   app.decorate('config', config);
   app.decorate('db', opts.db);
@@ -80,7 +85,16 @@ export async function buildApp(opts: BuildAppOptions) {
         const key = issue.instancePath.replace(/^\//, '').replace(/\//g, '.') || '_';
         fields[key] ??= issue.message ?? 'Valor inválido.';
       }
-      body = { error: { code: 'VALIDATION_ERROR', message: 'Confira os campos destacados.', fields } };
+      if (err.validationContext === 'params') {
+        // Um identificador malformado na URL é, para quem usa, um endereço que não existe.
+        status = 404;
+        body = { error: { code: 'NOT_FOUND', message: 'Não encontramos o que você procurava.' } };
+      } else if ('token' in fields) {
+        // Links de e-mail cortados ou alterados: a mensagem fala do link, não de "campos".
+        body = { error: { code: 'INVALID_TOKEN', message: 'Este link está incompleto ou inválido.' } };
+      } else {
+        body = { error: { code: 'VALIDATION_ERROR', message: 'Confira os campos destacados.', fields } };
+      }
     } else if (err.statusCode === 429) {
       status = 429;
       body = { error: { code: 'RATE_LIMITED', message: 'Muitas tentativas. Aguarde um pouco e tente de novo.' } };

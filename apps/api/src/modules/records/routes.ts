@@ -2,18 +2,32 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { recordInput, todayIn, updateRecordInput, voidRecordInput } from '@zelo/shared';
+import type { Db } from '../../db/client';
 import { attachments, maintenanceTasks, serviceRecords } from '../../db/schema';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { undoCompletion } from '../tasks/service';
 import { sealRecord, verifyProperty } from './seal';
-import { assertNotSealed, loadRecord, loadRecords, resolveProvider } from './service';
+import { assertNotSealed, assertWarrantyAfter, loadRecord, loadRecords, resolveProvider } from './service';
 
 const idParams = z.object({ id: z.uuid() });
 const MAX_RECORDS_PER_PROPERTY = 5000;
 
 /** Histórico de serviços do imóvel, com selo de integridade. */
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** Trava o registro e garante que ele continua aberto (sem selo) dentro da transação. */
+async function lockUnsealed(tx: Tx, recordId: string) {
+  const [locked] = await tx
+    .select({ sealedAt: serviceRecords.sealedAt })
+    .from(serviceRecords)
+    .where(eq(serviceRecords.id, recordId))
+    .for('update');
+  if (!locked) throw errors.notFound('Registro não encontrado.');
+  assertNotSealed(locked);
+}
+
 export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
@@ -43,6 +57,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     await requirePropertyRole(db, user.id, req.params.id, 'editor');
     assertNotFuture(req.body.performedOn, user.timezone);
+    assertWarrantyAfter(req.body.performedOn, req.body.warrantyUntil);
     const count = await db.$count(serviceRecords, eq(serviceRecords.propertyId, req.params.id));
     if (count >= MAX_RECORDS_PER_PROPERTY) throw errors.forbidden('Limite de registros deste imóvel atingido.');
 
@@ -85,6 +100,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const record = await requireRecord(user.id, req.params.id, 'editor');
     assertNotSealed(record);
     assertNotFuture(req.body.performedOn, user.timezone);
+    assertWarrantyAfter(req.body.performedOn ?? record.performedOn, req.body.warrantyUntil);
     const { providerId, ...rest } = req.body;
     // Registro de uma tarefa: a data também é a da conclusão (que define a próxima vez).
     if (record.completionId && rest.performedOn && rest.performedOn !== record.performedOn) {
@@ -95,10 +111,14 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
       );
     }
     const provider = providerId !== undefined ? await resolveProvider(db, record.propertyId, providerId) : {};
-    await db
-      .update(serviceRecords)
-      .set({ ...rest, ...provider })
-      .where(eq(serviceRecords.id, record.id));
+    await db.transaction(async (tx) => {
+      // O job de selagem pode ter selado o registro desde a checagem acima: confere de novo com trava.
+      await lockUnsealed(tx, record.id);
+      await tx
+        .update(serviceRecords)
+        .set({ ...rest, ...provider })
+        .where(eq(serviceRecords.id, record.id));
+    });
     return { record: await loadRecord(db, record.id) };
   });
 
@@ -107,6 +127,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const record = await requireRecord(user.id, req.params.id, 'editor');
     assertNotSealed(record);
     const keys = await db.transaction(async (tx) => {
+      await lockUnsealed(tx, record.id);
       if (record.completionId && record.taskId) {
         const task = await tx.query.maintenanceTasks.findFirst({ where: eq(maintenanceTasks.id, record.taskId) });
         if (task) return undoCompletion(tx, task, record.completionId);

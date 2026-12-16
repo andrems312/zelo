@@ -7,7 +7,7 @@ import { requireTaskRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toTask } from '../properties/service';
-import { resolveProvider } from '../records/service';
+import { assertWarrantyAfter, resolveProvider } from '../records/service';
 import { undoCompletion } from './service';
 
 const idParams = z.object({ id: z.uuid() });
@@ -69,10 +69,18 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.patch('/:id', { schema: { params: idParams, body: updateTaskInput } }, async (req) => {
     const { user } = currentAuth(req);
-    await requireTaskRole(db, user.id, req.params.id, 'editor');
+    const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
+    const changes = { ...req.body };
+    // Mudou a frequência sem informar a data: a próxima vez passa a contar da última execução.
+    const intervalValue = changes.intervalValue ?? task.intervalValue;
+    const intervalUnit = changes.intervalUnit ?? task.intervalUnit;
+    const intervalChanged = intervalValue !== task.intervalValue || intervalUnit !== task.intervalUnit;
+    if (intervalChanged && changes.nextDueDate === undefined && task.lastDoneOn) {
+      changes.nextDueDate = addInterval(task.lastDoneOn, intervalValue, intervalUnit);
+    }
     const [row] = await db
       .update(maintenanceTasks)
-      .set(req.body)
+      .set(changes)
       .where(eq(maintenanceTasks.id, req.params.id))
       .returning();
     return { task: toTask(row!, todayIn(user.timezone)) };
@@ -105,22 +113,34 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       });
     }
 
+    assertWarrantyAfter(doneOn, warrantyUntil);
     const provider = await resolveProvider(db, task.propertyId, providerId);
 
     const updated = await db.transaction(async (tx) => {
+      // Trava a tarefa: dois "concluir" ao mesmo tempo (clique duplo, dois aparelhos) são
+      // aplicados um depois do outro, cada um vendo a última execução já gravada.
+      const [current] = await tx.select().from(maintenanceTasks).where(eq(maintenanceTasks.id, task.id)).for('update');
+      if (!current) throw errors.notFound('Tarefa não encontrada.');
       const [completion] = await tx
         .insert(taskCompletions)
-        .values({ taskId: task.id, propertyId: task.propertyId, doneOn, notes: notes ?? null, createdById: user.id })
+        .values({
+          taskId: current.id,
+          propertyId: current.propertyId,
+          doneOn,
+          notes: notes ?? null,
+          previousDueDate: current.nextDueDate,
+          createdById: user.id,
+        })
         .returning();
       const [record] = await tx
         .insert(serviceRecords)
         .values({
-          propertyId: task.propertyId,
-          taskId: task.id,
+          propertyId: current.propertyId,
+          taskId: current.id,
           completionId: completion!.id,
-          title: task.title,
+          title: current.title,
           description: notes ?? null,
-          category: task.category,
+          category: current.category,
           performedOn: doneOn,
           ...provider,
           costCents: costCents ?? null,
@@ -130,20 +150,20 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
         .returning({ id: serviceRecords.id });
 
       // Um registro antigo (anterior à última execução) entra no histórico sem mudar a próxima data.
-      const isLatest = !task.lastDoneOn || doneOn >= task.lastDoneOn;
+      const isLatest = !current.lastDoneOn || doneOn >= current.lastDoneOn;
       if (!isLatest) {
-        return { row: task, completion: completion!, recordId: record!.id };
+        return { row: current, completion: completion!, recordId: record!.id };
       }
       const [row] = await tx
         .update(maintenanceTasks)
-        .set({ lastDoneOn: doneOn, nextDueDate: addInterval(doneOn, task.intervalValue, task.intervalUnit) })
-        .where(eq(maintenanceTasks.id, task.id))
+        .set({ lastDoneOn: doneOn, nextDueDate: addInterval(doneOn, current.intervalValue, current.intervalUnit) })
+        .where(eq(maintenanceTasks.id, current.id))
         .returning();
       // Avisos pendentes sobre este vencimento deixam de fazer sentido.
       await tx
         .update(notifications)
         .set({ readAt: new Date() })
-        .where(and(eq(notifications.taskId, task.id), eq(notifications.dueDate, task.nextDueDate)));
+        .where(and(eq(notifications.taskId, current.id), eq(notifications.dueDate, current.nextDueDate)));
       return { row: row!, completion: completion!, recordId: record!.id };
     });
 

@@ -1,6 +1,6 @@
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 interface DialogProps {
@@ -14,8 +14,29 @@ interface DialogProps {
   size?: 'md' | 'lg';
 }
 
+/**
+ * Nossos diálogos abrem por estado, sem um <Trigger> do Radix, então ele não sabe para onde
+ * devolver o foco ao fechar (ia para o <body>, e quem usa teclado ou leitor de tela se perdia).
+ * Guarda o elemento focado no momento em que o diálogo abre e o foca de novo ao fechar.
+ */
+export function useReturnFocus(open: boolean) {
+  const returnFocus = useRef<HTMLElement | null>(null);
+  if (open && !returnFocus.current && typeof document !== 'undefined') {
+    returnFocus.current = document.activeElement as HTMLElement | null;
+  }
+  return (event: Event) => {
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    if (target && target !== document.body && target.isConnected) {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    }
+  };
+}
+
 /** Diálogo modal acessível (foco preso, Esc fecha, leitor de tela anuncia o título). */
 export function Dialog({ open, onOpenChange, title, description, children, footer, size = 'md' }: DialogProps) {
+  const onCloseAutoFocus = useReturnFocus(open);
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
@@ -26,6 +47,7 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
             size === 'lg' ? 'sm:max-w-xl' : 'sm:max-w-md',
           )}
           {...(!description && { 'aria-describedby': undefined })}
+          onCloseAutoFocus={onCloseAutoFocus}
         >
           <div className="mb-4 flex items-start justify-between gap-4">
             <div>

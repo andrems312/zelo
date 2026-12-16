@@ -115,8 +115,8 @@ describe('tarefas', () => {
     expect(undo.statusCode).toBe(204);
     const after = (await c.get(`/api/tasks/${tank.id}`)).json().task;
     expect(after.lastDoneOn).toBeNull();
-    expect(after.nextDueDate).toBe(today);
-    expect(before).not.toBe(after.nextDueDate);
+    // Desfazer devolve a data que a tarefa tinha antes da conclusão.
+    expect(after.nextDueDate).toBe(before);
   });
 
   it('registrar uma execução antiga não muda a próxima data', async () => {

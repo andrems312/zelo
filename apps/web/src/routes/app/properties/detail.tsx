@@ -39,12 +39,14 @@ import { FinanceTab } from '@/features/sharing/finance-tab';
 import { LeaveCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { usePageTitle } from '@/lib/page-title';
 
 export function PropertyDetailPage() {
   const { propertyId } = useParams({ from: '/app/imoveis/$propertyId' });
   const { aba, abrir } = useSearch({ from: '/app/imoveis/$propertyId' });
   const navigate = useNavigate();
   const property = useQuery(propertyQuery(propertyId));
+  usePageTitle(property.data?.name ?? (property.isError ? 'Imóvel não encontrado' : 'Imóvel'));
   const [dialog, setDialogState] = useState<'people' | 'dossier' | null>(
     abrir === 'pessoas' ? 'people' : abrir === 'dossie' ? 'dossier' : null,
   );
