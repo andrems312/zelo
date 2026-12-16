@@ -19,6 +19,8 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
   await expect(page.getByText('2 serviços selados entram no dossiê.')).toBeVisible();
   await expect(page.getByLabel(/Incluir endereço, matrícula e áreas/)).not.toBeChecked();
   await page.getByLabel(/Incluir endereço, matrícula e áreas/).check();
+  await expect(page.getByLabel('Prazo do código e do link')).toHaveValue('90');
+  await page.getByLabel('Prazo do código e do link').selectOption('30');
   await page.getByRole('button', { name: 'Gerar dossiê' }).click();
   await expect(page.getByText('Dossiê pronto')).toBeVisible();
   const code = (await page.getByRole('dialog').locator('.font-mono').first().textContent())!.trim();
@@ -38,6 +40,21 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
   await visitor.getByRole('button', { name: 'Verificar' }).click();
   await expect(visitor.getByRole('heading', { name: 'Histórico autêntico e sem alterações' })).toBeVisible();
   await expect(visitor.getByText('Troca do chuveiro')).toBeVisible();
+  await expect(visitor.getByText(/^até /)).toBeVisible();
+
+  // A visita de fora aparece na lista; o dono prorroga e libera os arquivos.
+  await page.reload();
+  await page.getByRole('button', { name: 'Dossiê PDF' }).click();
+  await expect(page.getByText(/link válido até .* · 1 visita/)).toBeVisible();
+  await page.getByRole('button', { name: /Prazo e arquivos do link/ }).click();
+  const settings = page.getByRole('dialog', { name: /Link do dossiê/ });
+  await settings.getByLabel('Prazo do link').selectOption('none');
+  await settings.getByLabel(/Deixar abrir os documentos/).check();
+  await settings.getByRole('button', { name: 'Salvar' }).click();
+  await expect(page.getByText('Link atualizado.')).toBeVisible();
+  await expect(page.getByText(/link sem prazo · 1 visita.* · arquivos liberados/)).toBeVisible();
+  await visitor.reload();
+  await expect(visitor.getByText('sem prazo')).toBeVisible();
 
   // Revogado, a página avisa.
   await page.getByRole('button', { name: 'Revogar' }).click();

@@ -39,6 +39,8 @@ export interface DossierData {
   /** A fotografia da emissão: documentos, passagens de dono e, se pedida, a identificação. */
   manifest: DossierManifest;
   manifestHash: string;
+  /** Até quando o código funciona; null = sem prazo. */
+  expiresAt: Date | null;
 }
 
 /** Os tipos de serviço que mudam o imóvel: o que um comprador mais quer saber. */
@@ -115,6 +117,11 @@ function brDateTime(date: Date) {
     timeStyle: 'short',
     timeZone: 'America/Sao_Paulo',
   }).format(date);
+}
+
+/** Dia de um instante, no fuso de São Paulo (um prazo que vence às 23h não vira o dia seguinte). */
+function brDay(date: Date) {
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(date);
 }
 
 const shortHash = (hash: string | null) => (hash ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : '—');
@@ -283,7 +290,16 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
     .font('Helvetica')
     .fontSize(8.5)
     .fillColor(MUTED)
-    .text(text(`Emitido em ${brDateTime(d.createdAt)} por ${d.generatedByName}.`), MARGIN, vY - 22, { width: pageWidth });
+    .text(
+      text(
+        `Emitido em ${brDateTime(d.createdAt)} por ${d.generatedByName}.${
+          d.expiresAt ? ` Verificação disponível até ${brDay(d.expiresAt)}; o proprietário pode prorrogar.` : ''
+        }`,
+      ),
+      MARGIN,
+      vY - 22,
+      { width: pageWidth },
+    );
 
   // -------------------------------------------------------------------------
   // Imóvel e proprietários
@@ -322,7 +338,7 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
     ],
     owners.map((o, i) => [
       o.kind === 'registered' ? 'Cadastro no Zelo' : `Transferência ao ${i + 1}º proprietário`,
-      brDate(o.at.slice(0, 10)),
+      brDay(new Date(o.at)),
     ]),
   );
   doc

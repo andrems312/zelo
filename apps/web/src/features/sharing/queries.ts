@@ -11,6 +11,7 @@ import type {
   PendingInvite,
   PropertyMember,
   PublicDossier,
+  UpdateDossierInput,
 } from '@zelo/shared';
 import { api } from '@/lib/api';
 
@@ -136,6 +137,19 @@ export function useCreateDossier(propertyId: string) {
       api<{ dossier: Dossier }>('POST', `/properties/${propertyId}/dossiers`, input).then((r) => r.dossier),
     onSuccess: invalidate,
   });
+}
+
+export function useUpdateDossier(id: string) {
+  const invalidate = useInvalidate('dossiers');
+  return useMutation({
+    mutationFn: (input: UpdateDossierInput) =>
+      api<{ dossier: Dossier }>('PATCH', `/dossiers/${id}`, input).then((r) => r.dossier),
+    onSuccess: invalidate,
+  });
+}
+
+export function publicDossierFileUrl(code: string, fileId: string, download = false) {
+  return `/api/public/dossiers/${encodeURIComponent(code)}/files/${fileId}${download ? '?download=1' : ''}`;
 }
 
 export function useRevokeDossier() {

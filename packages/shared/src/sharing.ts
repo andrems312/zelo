@@ -117,13 +117,33 @@ export interface FinanceSummary {
 
 export const DOSSIERS_PER_HOUR = 10;
 
+/** Prazos do link de verificação, em dias; null = sem prazo. */
+export const DOSSIER_VALIDITY_DAYS = [30, 90, 365] as const;
+export type DossierValidityDays = (typeof DOSSIER_VALIDITY_DAYS)[number];
+export const DOSSIER_VALIDITY_LABEL: Record<DossierValidityDays, string> = { 30: '30 dias', 90: '90 dias', 365: '1 ano' };
+export const DEFAULT_DOSSIER_VALIDITY: DossierValidityDays = 90;
+
+const validDaysSchema = z
+  .union([z.literal(30), z.literal(90), z.literal(365)], { error: 'Escolha um prazo de 30, 90 ou 365 dias.' })
+  .nullable();
+
 export const createDossierInput = z.object({
   includeCosts: z.boolean().default(false),
   includePhotos: z.boolean().default(true),
   /** Endereço, matrícula, inscrição e áreas: dados sensíveis, só entram se o dono pedir. */
   includeIdentity: z.boolean().default(false),
+  /** Por quantos dias o código e o link funcionam, contando da emissão. */
+  validDays: validDaysSchema.default(DEFAULT_DOSSIER_VALIDITY),
+  /** Quem tem o link pode abrir os documentos, notas e manuais fotografados na emissão. */
+  allowFiles: z.boolean().default(false),
 });
 export type CreateDossierInput = z.input<typeof createDossierInput>;
+
+/** Prorrogar (o prazo conta a partir de agora) e liberar ou fechar os arquivos. */
+export const updateDossierInput = z
+  .object({ validDays: validDaysSchema.optional(), allowFiles: z.boolean().optional() })
+  .refine((v) => v.validDays !== undefined || v.allowFiles !== undefined, { error: 'Nada para alterar.' });
+export type UpdateDossierInput = z.input<typeof updateDossierInput>;
 
 /** Alfabeto sem caracteres ambíguos (0/O, 1/I/L). */
 export const DOSSIER_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
@@ -264,6 +284,16 @@ export interface Dossier {
   createdByName: string | null;
   revokedAt: string | null;
   manifest: DossierManifestSummary | null;
+  /** Null = sem prazo. */
+  expiresAt: string | null;
+  allowFiles: boolean;
+  /** Aberturas da página de verificação por quem não tem acesso ao imóvel. */
+  views: { count: number; lastAt: string | null };
+  fileDownloads: number;
+}
+
+export function dossierExpired(d: Pick<Dossier, 'expiresAt'>, now = new Date()) {
+  return d.expiresAt !== null && new Date(d.expiresAt).getTime() <= now.getTime();
 }
 
 export interface PublicDossierRecord {
@@ -276,8 +306,22 @@ export interface PublicDossierRecord {
   voided: boolean;
 }
 
+/** Um arquivo liberado pelo dono. `available` é falso se ele sumiu ou mudou desde a emissão. */
+export interface PublicDossierFile {
+  id: string;
+  group: 'document' | 'equipment' | 'photo';
+  /** O documento, o equipamento ou o serviço a que o arquivo pertence. */
+  context: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  available: boolean;
+}
+
 export type PublicDossier =
   | { status: 'revoked'; code: string; createdAt: string; revokedAt: string }
+  | { status: 'expired'; code: string; createdAt: string; expiredAt: string }
   | {
       status: 'active';
       code: string;
@@ -293,4 +337,7 @@ export type PublicDossier =
       /** Registros selados depois da emissão do dossiê (o histórico continuou crescendo). */
       newerRecords: number;
       records: PublicDossierRecord[];
+      expiresAt: string | null;
+      /** Vazio quando o dono não liberou os arquivos. */
+      files: PublicDossierFile[];
     };

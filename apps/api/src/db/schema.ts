@@ -523,6 +523,14 @@ export const dossiers = pgTable(
      */
     manifest: jsonb().$type<DossierManifest>(),
     manifestHash: text(),
+    /** Até quando o código e o link funcionam; null = sem prazo. */
+    expiresAt: timestamp({ withTimezone: true }),
+    /** Quem tem o link pode abrir os arquivos fotografados na emissão. */
+    allowFiles: boolean().notNull().default(false),
+    /** Aberturas da página pública por quem não tem acesso ao imóvel. */
+    viewCount: integer().notNull().default(0),
+    lastViewedAt: timestamp({ withTimezone: true }),
+    fileDownloads: integer().notNull().default(0),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp({ withTimezone: true }),

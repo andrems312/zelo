@@ -1,15 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, CheckCircle2, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { CATEGORIES, formatDossierCode, normalizeDossierCode } from '@zelo/shared';
+import { Ban, CheckCircle2, Clock, Download, FileText, Image, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { CATEGORIES, formatDossierCode, normalizeDossierCode, type PublicDossierFile } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Alert, Card, Logo } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
-import { publicDossierQuery } from '@/features/sharing/queries';
+import { publicDossierFileUrl, publicDossierQuery } from '@/features/sharing/queries';
 import { errorMessage } from '@/lib/api';
 import { formatDate } from '@/lib/format';
+import { formatBytes } from '@/lib/image';
 
 function Shell({ children }: { children: ReactNode }) {
   return (
@@ -79,6 +80,73 @@ export function VerifyDossierFormPage() {
   );
 }
 
+const FILE_GROUPS: { group: PublicDossierFile['group']; title: string }[] = [
+  { group: 'document', title: 'Documentos' },
+  { group: 'equipment', title: 'Notas e manuais dos equipamentos' },
+  { group: 'photo', title: 'Fotos dos serviços' },
+];
+
+/** Os arquivos que o proprietário liberou, como estavam na emissão. */
+function FilesCard({ code, files }: { code: string; files: PublicDossierFile[] }) {
+  return (
+    <Card className="mt-6">
+      <div className="border-b border-stone-100 px-5 py-4 sm:px-6">
+        <h2 className="font-semibold text-stone-900">Arquivos liberados pelo proprietário</h2>
+        <p className="mt-0.5 text-sm text-stone-500">
+          Os mesmos arquivos guardados na emissão: o Zelo só abre os que continuam com a mesma impressão digital.
+        </p>
+      </div>
+      {FILE_GROUPS.map(({ group, title }) => {
+        const items = files.filter((f) => f.group === group);
+        if (!items.length) return null;
+        return (
+          <section key={group} aria-label={title} className="border-b border-stone-100 last:border-0">
+            <h3 className="px-5 pt-3 text-xs font-semibold tracking-wide text-stone-500 uppercase sm:px-6">{title}</h3>
+            <ul className="divide-y divide-stone-100">
+              {items.map((f) => {
+                const Icon = f.mimeType.startsWith('image/') ? Image : FileText;
+                return (
+                  <li key={f.id} className="flex items-center gap-3 px-5 py-3 sm:px-6">
+                    <Icon className="size-5 shrink-0 text-stone-400" aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      {f.available ? (
+                        <a
+                          href={publicDossierFileUrl(code, f.id)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block truncate font-medium text-brand-800 underline-offset-2 hover:underline"
+                        >
+                          {f.name}
+                        </a>
+                      ) : (
+                        <span className="block truncate font-medium text-stone-500 line-through">{f.name}</span>
+                      )}
+                      <span className="block text-[13px] text-stone-500">
+                        {f.context} · {formatBytes(f.sizeBytes)}
+                        {!f.available && ' · removido ou alterado depois da emissão'}
+                      </span>
+                    </span>
+                    {f.available && (
+                      <a
+                        href={publicDossierFileUrl(code, f.id, true)}
+                        download
+                        className="rounded-lg p-2 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                        aria-label={`Baixar ${f.name}`}
+                      >
+                        <Download className="size-4" aria-hidden />
+                      </a>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
+    </Card>
+  );
+}
+
 export function VerifyDossierPage() {
   const { code } = useParams({ from: '/verificar/$code' });
   const query = useQuery(publicDossierQuery(code));
@@ -126,6 +194,24 @@ export function VerifyDossierPage() {
     );
   }
 
+  if (d.status === 'expired') {
+    return (
+      <Shell>
+        <div className="flex items-start gap-4">
+          <Clock className="mt-1 size-9 shrink-0 text-amber-600" aria-hidden />
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-stone-900">O prazo deste dossiê terminou</h1>
+            <p className="mt-2 leading-relaxed text-stone-600">
+              O dossiê <span className="font-mono font-semibold">{formatDossierCode(d.code)}</span>, emitido em{' '}
+              {formatDate(d.createdAt)}, podia ser conferido até {formatDate(d.expiredAt)}. Peça ao proprietário que
+              prorrogue o prazo ou envie um dossiê atualizado.
+            </p>
+          </div>
+        </div>
+      </Shell>
+    );
+  }
+
   return (
     <Shell>
       <div
@@ -154,7 +240,7 @@ export function VerifyDossierPage() {
         </div>
       </div>
 
-      <dl className="mt-6 grid gap-4 sm:grid-cols-3">
+      <dl className="mt-6 grid gap-4 sm:grid-cols-4">
         <div>
           <dt className="text-[13px] text-stone-500">Imóvel</dt>
           <dd className="font-semibold text-stone-900">{d.property.name}</dd>
@@ -169,6 +255,10 @@ export function VerifyDossierPage() {
         <div>
           <dt className="text-[13px] text-stone-500">Código</dt>
           <dd className="font-mono font-semibold text-stone-900">{formatDossierCode(d.code)}</dd>
+        </div>
+        <div>
+          <dt className="text-[13px] text-stone-500">Pode ser conferido</dt>
+          <dd className="font-semibold text-stone-900">{d.expiresAt ? `até ${formatDate(d.expiresAt)}` : 'sem prazo'}</dd>
         </div>
       </dl>
 
@@ -215,6 +305,8 @@ export function VerifyDossierPage() {
           </ol>
         )}
       </Card>
+
+      {d.files.length > 0 && <FilesCard code={d.code} files={d.files} />}
 
       <section className="mt-8 text-sm leading-relaxed text-stone-600">
         <h2 className="flex items-center gap-2 font-semibold text-stone-900">

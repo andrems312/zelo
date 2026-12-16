@@ -11,6 +11,9 @@ import {
   normalizeDossierCode,
   summarizeManifest,
   todayIn,
+  updateDossierInput,
+  type DossierManifest,
+  type PublicDossierFile,
   type Category,
   type Dossier,
   type PublicDossier,
@@ -21,14 +24,16 @@ import {
   equipment,
   maintenanceTasks,
   properties,
+  propertyMembers,
   serviceRecords,
   users,
   type AttachmentRow,
   type DossierRow,
 } from '../../db/schema';
+import type { Db } from '../../db/client';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { audit } from '../../lib/audit';
-import { errors } from '../../lib/errors';
+import { AppError, errors } from '../../lib/errors';
 import type { Storage } from '../../lib/storage';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { propertyIdentity } from '../properties/service';
@@ -60,7 +65,44 @@ function toDossier(row: DossierRow & { createdByName: string | null }): Dossier 
     createdByName: row.createdByName,
     revokedAt: row.revokedAt?.toISOString() ?? null,
     manifest: row.manifest && row.manifestHash ? summarizeManifest(row.manifest, row.manifestHash) : null,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+    allowFiles: row.allowFiles,
+    views: { count: row.viewCount, lastAt: row.lastViewedAt?.toISOString() ?? null },
+    fileDownloads: row.fileDownloads,
   };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const expiresFrom = (from: Date, days: number | null) => (days === null ? null : new Date(from.getTime() + days * DAY_MS));
+
+/** Os arquivos da fotografia, com o documento, equipamento ou serviço a que cada um pertence. */
+function manifestFiles(manifest: DossierManifest, recordTitles: Map<string, string>) {
+  return [
+    ...manifest.documents.flatMap((d) => d.files.map((f) => ({ ...f, group: 'document' as const, context: d.title }))),
+    ...manifest.equipment.flatMap((e) => e.files.map((f) => ({ ...f, group: 'equipment' as const, context: e.name }))),
+    ...manifest.photos.map(({ recordId, ...f }) => ({
+      ...f,
+      group: 'photo' as const,
+      context: recordTitles.get(recordId) ?? 'Serviço',
+    })),
+  ];
+}
+
+/** O dossiê público só abre se não foi revogado nem venceu. */
+function publicState(row: DossierRow, now = new Date()) {
+  if (row.revokedAt) return 'revoked' as const;
+  if (row.expiresAt && row.expiresAt.getTime() <= now.getTime()) return 'expired' as const;
+  return 'active' as const;
+}
+
+/** Quem tem acesso ao imóvel (o dono conferindo o próprio link) não entra na contagem. */
+async function isMember(db: Db, userId: string | undefined, propertyId: string) {
+  if (!userId) return false;
+  const m = await db.query.propertyMembers.findFirst({
+    where: and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, userId)),
+    columns: { userId: true },
+  });
+  return Boolean(m);
 }
 
 async function readAll(storage: Storage, key: string, maxBytes: number): Promise<Buffer | null> {
@@ -106,7 +148,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const { user } = currentAuth(req);
         const propertyId = req.params.id;
         await requirePropertyRole(db, user.id, propertyId, 'owner');
-        const { includeCosts, includePhotos, includeIdentity } = req.body;
+        const { includeCosts, includePhotos, includeIdentity, validDays, allowFiles } = req.body;
 
         const recent = await db.$count(
           dossiers,
@@ -164,6 +206,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const head = sealed.at(-1);
         const code = generateDossierCode();
         const createdAt = new Date();
+        const expiresAt = expiresFrom(createdAt, validDays);
         const manifest = await buildManifest(db, propertyId, {
           issuedAt: createdAt,
           records: { count: head?.sealSeq ?? 0, headHash: head?.sealHash ?? null },
@@ -192,6 +235,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           headHash: head?.sealHash ?? null,
           manifest,
           manifestHash: fingerprint,
+          expiresAt,
         });
 
         const id = randomUUID();
@@ -208,6 +252,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
             includeCosts,
             includePhotos,
             includeIdentity,
+            allowFiles,
+            expiresAt,
             storageKey,
             sizeBytes: stored.sizeBytes,
             manifest,
@@ -255,6 +301,30 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       return { manifest: item.manifest, hash: item.manifestHash, intact: manifestHash(item.manifest) === item.manifestHash };
     });
 
+    /** Prorrogar o prazo (contado a partir de agora) e liberar ou fechar os arquivos. */
+    scoped.patch('/dossiers/:id', { schema: { params: idParams, body: updateDossierInput } }, async (req) => {
+      const { user } = currentAuth(req);
+      const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
+      const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
+      if (item.revokedAt) throw new AppError('CONFLICT', 'Este dossiê foi revogado. Gere um novo.');
+      const { validDays, allowFiles } = req.body;
+      const [updated] = await db
+        .update(dossiers)
+        .set({
+          ...(validDays !== undefined && { expiresAt: expiresFrom(new Date(), validDays) }),
+          ...(allowFiles !== undefined && { allowFiles }),
+        })
+        .where(eq(dossiers.id, item.id))
+        .returning();
+      await audit(db, req, 'dossier_updated', {
+        userId: user.id,
+        subject: item.propertyId,
+        metadata: { code: item.code, validDays, allowFiles },
+      });
+      const createdBy = item.createdById ? await db.query.users.findFirst({ where: eq(users.id, item.createdById) }) : null;
+      return { dossier: toDossier({ ...updated!, createdByName: createdBy?.name ?? null }) };
+    });
+
     /** Revogar não apaga o PDF de quem já recebeu, mas a página de verificação passa a dizer que foi revogado. */
     scoped.post('/dossiers/:id/revoke', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
@@ -286,21 +356,39 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       reply.header('cache-control', 'no-store');
       reply.header('x-robots-tag', 'noindex');
 
-      if (row.revokedAt) {
+      const state = publicState(row);
+      if (state === 'revoked') {
         return {
           dossier: {
             status: 'revoked',
             code: row.code,
             createdAt: row.createdAt.toISOString(),
-            revokedAt: row.revokedAt.toISOString(),
+            revokedAt: row.revokedAt!.toISOString(),
           },
         };
+      }
+      if (state === 'expired') {
+        return {
+          dossier: {
+            status: 'expired',
+            code: row.code,
+            createdAt: row.createdAt.toISOString(),
+            expiredAt: row.expiresAt!.toISOString(),
+          },
+        };
+      }
+      if (!(await isMember(db, req.auth?.user.id, row.propertyId))) {
+        await db
+          .update(dossiers)
+          .set({ viewCount: sql`${dossiers.viewCount} + 1`, lastViewedAt: new Date() })
+          .where(eq(dossiers.id, row.id));
       }
 
       const property = (await db.query.properties.findFirst({ where: eq(properties.id, row.propertyId) }))!;
       const report = await verifyProperty(db, storage, row.propertyId, { checkFiles: false });
       const records = await db
         .select({
+          id: serviceRecords.id,
           seq: serviceRecords.sealSeq,
           performedOn: serviceRecords.performedOn,
           title: serviceRecords.title,
@@ -316,6 +404,19 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         .select({ total: count() })
         .from(serviceRecords)
         .where(and(eq(serviceRecords.propertyId, row.propertyId), isNotNull(serviceRecords.sealSeq)));
+
+      let files: PublicDossierFile[] = [];
+      if (row.allowFiles && row.manifest) {
+        const listed = manifestFiles(row.manifest, new Map(records.map((r) => [r.id, r.title])));
+        const current = listed.length
+          ? await db
+              .select({ id: attachments.id, sha256: attachments.sha256 })
+              .from(attachments)
+              .where(and(eq(attachments.propertyId, row.propertyId), inArray(attachments.id, listed.map((f) => f.id))))
+          : [];
+        const shaById = new Map(current.map((a) => [a.id, a.sha256]));
+        files = listed.map((f) => ({ ...f, available: shaById.get(f.id) === f.sha256 }));
+      }
 
       const lastHash = records.at(-1)?.hash ?? null;
       const intact =
@@ -333,6 +434,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           headHash: row.headHash,
           intact,
           newerRecords: Math.max(0, total - row.recordsCount),
+          expiresAt: row.expiresAt?.toISOString() ?? null,
+          files,
           records: records.map((r) => ({
             seq: r.seq!,
             performedOn: r.performedOn,
@@ -345,6 +448,58 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           })),
         },
       };
+    },
+  );
+  /**
+   * Arquivo liberado pelo dono: só os da fotografia da emissão, e só se continuam iguais
+   * (mesma impressão digital). Um arquivo trocado ou apagado depois não é servido.
+   */
+  app.get(
+    '/public/dossiers/:code/files/:fileId',
+    {
+      schema: {
+        params: z.object({ code: z.string().max(40), fileId: z.uuid() }),
+        querystring: z.object({ download: z.enum(['1', 'true']).optional() }),
+      },
+      config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+    },
+    async (req, reply) => {
+      const code = normalizeDossierCode(req.params.code);
+      const row = code ? await db.query.dossiers.findFirst({ where: eq(dossiers.code, code) }) : undefined;
+      const unavailable = () => errors.notFound('Este arquivo não está disponível.');
+      if (!row || publicState(row) !== 'active' || !row.allowFiles || !row.manifest) throw unavailable();
+      const listed = manifestFiles(row.manifest, new Map()).find((f) => f.id === req.params.fileId);
+      if (!listed) throw unavailable();
+      const item = await db.query.attachments.findFirst({
+        where: and(eq(attachments.id, listed.id), eq(attachments.propertyId, row.propertyId)),
+      });
+      if (!item || item.sha256 !== listed.sha256) throw unavailable();
+
+      if (!(await isMember(db, req.auth?.user.id, row.propertyId))) {
+        await db
+          .update(dossiers)
+          .set({ fileDownloads: sql`${dossiers.fileDownloads} + 1` })
+          .where(eq(dossiers.id, row.id));
+      }
+      const ascii = item.filename.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/"/g, '') || 'arquivo';
+      return reply
+        .type(item.mimeType)
+        .header('content-length', item.sizeBytes)
+        .header(
+          'content-disposition',
+          `${req.query.download ? 'attachment' : 'inline'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(item.filename)}`,
+        )
+        // O dono pode fechar o acesso a qualquer momento: nada fica guardado em cache.
+        .header('cache-control', 'no-store')
+        .header('x-content-type-options', 'nosniff')
+        .header('x-robots-tag', 'noindex')
+        .header(
+          'content-security-policy',
+          item.mimeType === 'application/pdf'
+            ? "default-src 'none'; object-src 'self'"
+            : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+        )
+        .send(storage.get(item.storageKey));
     },
   );
 };

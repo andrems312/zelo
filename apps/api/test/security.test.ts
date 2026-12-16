@@ -26,6 +26,8 @@ const PUBLIC = new Set([
   'POST /api/auth/reset-password',
   'GET /api/invites/preview',
   'GET /api/public/dossiers/:code',
+  // Só serve arquivos que o dono liberou e que continuam iguais aos da emissão (sharing.test).
+  'GET /api/public/dossiers/:code/files/:fileId',
 ]);
 
 /** Rotas que só mexem nos dados da própria conta: não há recurso alheio para testar. */

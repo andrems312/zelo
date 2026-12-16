@@ -1,19 +1,29 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Copy, Download, FileCheck2, FileText, Fingerprint, Lock } from 'lucide-react';
-import { formatDossierCode, type Dossier, type DossierManifestSummary, type PropertySummary } from '@zelo/shared';
+import { Copy, Download, Eye, FileCheck2, FileText, Fingerprint, Lock, Settings2 } from 'lucide-react';
+import {
+  DEFAULT_DOSSIER_VALIDITY,
+  DOSSIER_VALIDITY_DAYS,
+  DOSSIER_VALIDITY_LABEL,
+  dossierExpired,
+  formatDossierCode,
+  type Dossier,
+  type DossierManifestSummary,
+  type DossierValidityDays,
+  type PropertySummary,
+} from '@zelo/shared';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { Checkbox } from '@/components/ui/field';
+import { Checkbox, SelectField } from '@/components/ui/field';
 import { Alert } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { recordsQuery } from '@/features/records/queries';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { formatDate } from '@/lib/format';
+import { formatDate, formatRelative } from '@/lib/format';
 import { formatBytes } from '@/lib/image';
-import { dossierPdfUrl, dossiersQuery, useCreateDossier, useRevokeDossier } from './queries';
+import { dossierPdfUrl, dossiersQuery, useCreateDossier, useRevokeDossier, useUpdateDossier } from './queries';
 
 export function verifyUrl(code: string) {
   return `${window.location.origin}/verificar/${formatDossierCode(code)}`;
@@ -37,9 +47,9 @@ function ManifestLine({ summary }: { summary: DossierManifestSummary }) {
       <span>
         Fotografia:{' '}
         {parts.map((part) => (
-          <span key={part} className="whitespace-nowrap">
-            {part} ·{' '}
-          </span>
+          <Fragment key={part}>
+            <span className="whitespace-nowrap">{part} ·</span>{' '}
+          </Fragment>
         ))}
         <span className="font-mono whitespace-nowrap" title={`Impressão digital (SHA-256): ${summary.hash}`}>
           {summary.hash.slice(0, 12)}
@@ -49,14 +59,146 @@ function ManifestLine({ summary }: { summary: DossierManifestSummary }) {
   );
 }
 
+type Validity = DossierValidityDays | null;
+const toValidity = (v: string): Validity => (v === 'none' ? null : (Number(v) as DossierValidityDays));
+
+function ValidityOptions() {
+  return (
+    <>
+      {DOSSIER_VALIDITY_DAYS.map((d) => (
+        <option key={d} value={d}>
+          {DOSSIER_VALIDITY_LABEL[d]}
+        </option>
+      ))}
+      <option value="none">Sem prazo</option>
+    </>
+  );
+}
+
+function FilesCheckbox({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <Checkbox
+      label={
+        <>
+          <span className="block">Deixar abrir os documentos, notas e manuais pelo link</span>
+          <span className="block text-[13px] text-stone-500">
+            Só os arquivos guardados até a emissão. Dá para fechar o acesso quando quiser.
+          </span>
+        </>
+      }
+      checked={checked}
+      onChange={(e) => onChange(e.target.checked)}
+    />
+  );
+}
+
+/** Situação do link: prazo, visitas de quem não tem acesso ao imóvel e arquivos liberados. */
+function LinkLine({ dossier }: { dossier: Dossier }) {
+  if (dossier.revokedAt) return null;
+  const expired = dossierExpired(dossier);
+  const parts = [
+    dossier.views.count === 0
+      ? 'nenhuma visita'
+      : `${dossier.views.count} ${dossier.views.count === 1 ? 'visita' : 'visitas'}${
+          dossier.views.lastAt ? `, a última ${formatRelative(dossier.views.lastAt)}` : ''
+        }`,
+  ];
+  if (dossier.allowFiles) {
+    parts.push(
+      `arquivos liberados${dossier.fileDownloads ? ` (${dossier.fileDownloads} ${dossier.fileDownloads === 1 ? 'aberto' : 'abertos'})` : ''}`,
+    );
+  }
+  return (
+    <span className="mt-0.5 flex items-center gap-1 text-xs text-stone-500">
+      <Eye className="size-3.5 shrink-0 text-brand-700" aria-hidden />
+      <span>
+        <span className={cn('whitespace-nowrap', expired && 'font-medium text-red-700')}>
+          {expired
+            ? `link vencido em ${formatDate(dossier.expiresAt!)}`
+            : dossier.expiresAt
+              ? `link válido até ${formatDate(dossier.expiresAt)}`
+              : 'link sem prazo'}
+        </span>
+        {parts.map((part) => (
+          <Fragment key={part}>
+            {' '}
+            <span className="whitespace-nowrap">· {part}</span>
+          </Fragment>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+/** Prorrogar o link (o prazo conta a partir de hoje) e liberar ou fechar os arquivos. */
+function LinkSettingsDialog({ dossier, open, onClose }: { dossier: Dossier; open: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const update = useUpdateDossier(dossier.id);
+  const [validity, setValidity] = useState<'keep' | string>('keep');
+  const [allowFiles, setAllowFiles] = useState(dossier.allowFiles);
+  const expired = dossierExpired(dossier);
+  const current = expired
+    ? `vencido em ${formatDate(dossier.expiresAt!)}`
+    : dossier.expiresAt
+      ? `até ${formatDate(dossier.expiresAt)}`
+      : 'sem prazo';
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o) onClose();
+      }}
+      title={`Link do dossiê ${formatDossierCode(dossier.code)}`}
+      description="Quem recebeu o PDF ou o link confere o histórico enquanto o prazo valer. O PDF já enviado continua com a data impressa, mas a página passa a seguir o novo prazo."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            loading={update.isPending}
+            onClick={async () => {
+              try {
+                await update.mutateAsync({
+                  ...(validity !== 'keep' && { validDays: toValidity(validity) }),
+                  ...(allowFiles !== dossier.allowFiles && { allowFiles }),
+                });
+                toast.success('Link atualizado.');
+                onClose();
+              } catch (err) {
+                toast.error(errorMessage(err));
+              }
+            }}
+            disabled={validity === 'keep' && allowFiles === dossier.allowFiles}
+          >
+            Salvar
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <SelectField label="Prazo do link" value={validity} onChange={(e) => setValidity(e.target.value)}>
+          <option value="keep">Manter ({current})</option>
+          <optgroup label="Valer por mais, a partir de hoje">
+            <ValidityOptions />
+          </optgroup>
+        </SelectField>
+        <FilesCheckbox checked={allowFiles} onChange={setAllowFiles} />
+      </div>
+    </Dialog>
+  );
+}
+
 function DossierRow({ dossier }: { dossier: Dossier }) {
   const toast = useToast();
   const revoke = useRevokeDossier();
   const [confirm, setConfirm] = useState(false);
+  const [settings, setSettings] = useState(false);
   const revoked = dossier.revokedAt !== null;
 
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
+    <li className="flex flex-wrap items-start gap-x-3 gap-y-1 py-3">
       <span
         className={cn(
           'grid size-9 shrink-0 place-items-center rounded-lg',
@@ -75,9 +217,10 @@ function DossierRow({ dossier }: { dossier: Dossier }) {
           {dossier.includeIdentity && ' · com endereço'}
           {revoked && ' · revogado'}
         </span>
+        <LinkLine dossier={dossier} />
         {dossier.manifest && <ManifestLine summary={dossier.manifest} />}
       </span>
-      <span className="flex gap-1">
+      <span className="flex w-full flex-wrap justify-end gap-1 pl-12">
         <a
           href={dossierPdfUrl(dossier.id)}
           download
@@ -104,12 +247,22 @@ function DossierRow({ dossier }: { dossier: Dossier }) {
             >
               <Copy className="size-4" aria-hidden />
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Prazo e arquivos do link ${formatDossierCode(dossier.code)}`}
+              title="Prazo e arquivos do link"
+              onClick={() => setSettings(true)}
+            >
+              <Settings2 className="size-4" aria-hidden />
+            </Button>
             <Button variant="ghost" size="sm" onClick={() => setConfirm(true)}>
               Revogar
             </Button>
           </>
         )}
       </span>
+      {settings && <LinkSettingsDialog dossier={dossier} open={settings} onClose={() => setSettings(false)} />}
       <Dialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -154,6 +307,8 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
   const [includeCosts, setIncludeCosts] = useState(false);
   const [includePhotos, setIncludePhotos] = useState(true);
   const [includeIdentity, setIncludeIdentity] = useState(false);
+  const [validDays, setValidDays] = useState<Validity>(DEFAULT_DOSSIER_VALIDITY);
+  const [allowFiles, setAllowFiles] = useState(false);
   const [created, setCreated] = useState<Dossier | null>(null);
 
   const sealed = records.data?.filter((r) => r.seal).length ?? 0;
@@ -161,7 +316,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
 
   async function generate() {
     try {
-      const dossier = await create.mutateAsync({ includeCosts, includePhotos, includeIdentity });
+      const dossier = await create.mutateAsync({ includeCosts, includePhotos, includeIdentity, validDays, allowFiles });
       setCreated(dossier);
       toast.success('Dossiê gerado.');
     } catch (err) {
@@ -235,6 +390,17 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
               checked={includeIdentity}
               onChange={(e) => setIncludeIdentity(e.target.checked)}
             />
+          </div>
+          <div className="space-y-3 rounded-lg bg-stone-50 p-4">
+            <SelectField
+              label="Prazo do código e do link"
+              hint="Depois do prazo, a página de verificação só informa que o dossiê venceu. Dá para prorrogar."
+              value={validDays === null ? 'none' : String(validDays)}
+              onChange={(e) => setValidDays(toValidity(e.target.value))}
+            >
+              <ValidityOptions />
+            </SelectField>
+            <FilesCheckbox checked={allowFiles} onChange={setAllowFiles} />
           </div>
           <div className="flex justify-end">
             <Button onClick={generate} loading={create.isPending}>

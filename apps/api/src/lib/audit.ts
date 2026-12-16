@@ -22,7 +22,8 @@ export type AuditAction =
   | 'property_transfer_started'
   | 'property_transferred'
   | 'dossier_created'
-  | 'dossier_revoked';
+  | 'dossier_revoked'
+  | 'dossier_updated';
 
 export async function audit(
   db: Db,

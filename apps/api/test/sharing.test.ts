@@ -12,10 +12,11 @@ import {
   type OwnershipEvent,
   type PendingInvite,
   type PropertyMember,
+  type Dossier,
   type PublicDossier,
   type ServiceRecord,
 } from '@zelo/shared';
-import { dossiers, notifications, propertyInvites, serviceRecords } from '../src/db/schema';
+import { attachments, dossiers, notifications, propertyInvites, serviceRecords } from '../src/db/schema';
 import { csvCell } from '../src/modules/finance/routes';
 import { pdfText } from '../src/modules/dossiers/pdf';
 import { sealPendingRecords } from '../src/modules/records/seal';
@@ -575,6 +576,117 @@ describe('dossiê', () => {
     const fullManifest = (await owner.get(`/api/dossiers/${full.id}/manifest`)).json();
     expect(fullManifest.intact).toBe(true);
     expect(fullManifest.manifest.identity).toMatchObject({ registryNumber: '78.910', postalCode: '12460-000' });
+  });
+
+  it('o link vence, pode ser prorrogado e conta as visitas de quem não tem acesso', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const before = Date.now();
+    const dossier = (await owner.post(`${p}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    const days = (new Date(dossier.expiresAt!).getTime() - before) / 86_400_000;
+    expect(days).toBeGreaterThan(89.99);
+    expect(days).toBeLessThan(90.01);
+    expect(dossier).toMatchObject({ allowFiles: false, views: { count: 0, lastAt: null }, fileDownloads: 0 });
+    expect((await owner.post(`${p}/dossiers`, { includePhotos: false, validDays: null })).json().dossier.expiresAt).toBeNull();
+    expect((await owner.post(`${p}/dossiers`, { validDays: 7 })).statusCode).toBe(400);
+    const text = pdfPlainText((await owner.get(`/api/dossiers/${dossier.id}/pdf`)).rawPayload);
+    expect(text).toContain('Verificação disponível até');
+
+    // Duas visitas de fora contam; o dono conferindo o próprio link, não.
+    const anon = await t.client();
+    const pub = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
+    expect(pub).toMatchObject({ status: 'active', expiresAt: dossier.expiresAt, files: [] });
+    await anon.get(`/api/public/dossiers/${dossier.code}`);
+    await owner.get(`/api/public/dossiers/${dossier.code}`);
+    const listed = () =>
+      owner.get(`${p}/dossiers`).then((r) => (r.json().dossiers as Dossier[]).find((d) => d.id === dossier.id)!);
+    const seen = await listed();
+    expect(seen.views.count).toBe(2);
+    expect(seen.views.lastAt).not.toBeNull();
+
+    // Vencido: a página só diz que venceu, sem mostrar o imóvel, e não conta visita.
+    await t.db.update(dossiers).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(dossiers.id, dossier.id));
+    const expired = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
+    expect(expired).toMatchObject({ status: 'expired', code: dossier.code });
+    expect(expired.property).toBeUndefined();
+    expect((await listed()).views.count).toBe(2);
+
+    // Prorrogar conta o prazo a partir de agora.
+    const renewed = await owner.patch(`/api/dossiers/${dossier.id}`, { validDays: 30 });
+    expect(renewed.statusCode).toBe(200);
+    const left = (new Date(renewed.json().dossier.expiresAt).getTime() - Date.now()) / 86_400_000;
+    expect(left).toBeGreaterThan(29.99);
+    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.status).toBe('active');
+    expect((await owner.patch(`/api/dossiers/${dossier.id}`, { validDays: null })).json().dossier.expiresAt).toBeNull();
+    expect((await owner.patch(`/api/dossiers/${dossier.id}`, {})).statusCode).toBe(400);
+
+    // Só o dono altera; revogado não volta.
+    const { token } = await invite(owner, propertyId, 'editor@exemplo.com', 'editor');
+    const editor = await account('editor@exemplo.com');
+    await editor.post('/api/invites/accept', { token });
+    expect((await editor.patch(`/api/dossiers/${dossier.id}`, { allowFiles: true })).statusCode).toBe(403);
+    const stranger = await account('estranho@exemplo.com');
+    expect((await stranger.patch(`/api/dossiers/${dossier.id}`, { allowFiles: true })).statusCode).toBe(404);
+    await owner.post(`/api/dossiers/${dossier.id}/revoke`);
+    expect((await owner.patch(`/api/dossiers/${dossier.id}`, { validDays: 30 })).statusCode).toBe(409);
+  });
+
+  it('os arquivos só abrem se o dono liberar e se continuam iguais aos da emissão', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const doc = (await owner.post(`${p}/documents`, { type: 'deed', title: 'Escritura' })).json().document;
+    const docFile = (await owner.upload(`${p}/attachments?documentId=${doc.id}`, PDF, 'escritura.pdf')).json().attachment;
+    const eqp = (await owner.post(`${p}/equipment`, { name: 'Bomba da piscina', category: 'leisure' })).json().equipment;
+    const eqFile = (await owner.upload(`${p}/attachments?equipmentId=${eqp.id}`, PDF, 'manual-bomba.pdf')).json().attachment;
+    const rec = (await owner.post(`${p}/records`, { title: 'Troca do filtro', category: 'leisure', performedOn: today })).json()
+      .record as ServiceRecord;
+    const photo = (await owner.upload(`${p}/attachments?recordId=${rec.id}`, PNG, 'filtro.png')).json().attachment;
+    await sealPendingRecords(t.db, 0);
+
+    const anon = await t.client();
+    const dossier = (await owner.post(`${p}/dossiers`, {})).json().dossier as Dossier;
+    const fileUrl = (id: string) => `/api/public/dossiers/${dossier.code}/files/${id}`;
+    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.files).toEqual([]);
+    expect((await anon.get(fileUrl(docFile.id))).statusCode).toBe(404);
+
+    expect((await owner.patch(`/api/dossiers/${dossier.id}`, { allowFiles: true })).json().dossier.allowFiles).toBe(true);
+    const files = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.files;
+    expect(files).toEqual([
+      expect.objectContaining({ id: docFile.id, group: 'document', context: 'Escritura', name: 'escritura.pdf', available: true }),
+      expect.objectContaining({ id: eqFile.id, group: 'equipment', context: 'Bomba da piscina', available: true }),
+      expect.objectContaining({ id: photo.id, group: 'photo', context: 'Troca do filtro', sha256: sha256(PNG), available: true }),
+    ]);
+
+    const got = await anon.get(fileUrl(docFile.id));
+    expect(got.statusCode).toBe(200);
+    expect(got.headers['content-type']).toBe('application/pdf');
+    expect(got.headers['cache-control']).toBe('no-store');
+    expect(got.rawPayload.equals(Buffer.from(PDF))).toBe(true);
+    expect((await anon.get(`${fileUrl(docFile.id)}?download=1`)).headers['content-disposition']).toMatch(/^attachment;/);
+    // O dono baixando não conta.
+    await owner.get(fileUrl(docFile.id));
+    const list = (await owner.get(`${p}/dossiers`)).json().dossiers as Dossier[];
+    expect(list[0]!.fileDownloads).toBe(2);
+
+    // Arquivo enviado depois da emissão não faz parte do dossiê.
+    const later = (await owner.upload(`${p}/attachments?documentId=${doc.id}`, PDF, 'segunda-via.pdf')).json().attachment;
+    expect((await anon.get(fileUrl(later.id))).statusCode).toBe(404);
+    // Arquivo apagado ou alterado depois: aparece como indisponível e não é servido.
+    expect((await owner.delete(`/api/attachments/${docFile.id}`)).statusCode).toBe(204);
+    await t.db.update(attachments).set({ sha256: 'x'.repeat(64) }).where(eq(attachments.id, eqFile.id));
+    const after = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.files;
+    expect(after.map((f: { available: boolean }) => f.available)).toEqual([false, false, true]);
+    expect((await anon.get(fileUrl(docFile.id))).statusCode).toBe(404);
+    expect((await anon.get(fileUrl(eqFile.id))).statusCode).toBe(404);
+    expect((await anon.get(fileUrl(photo.id))).statusCode).toBe(200);
+    expect((await anon.get(fileUrl('00000000-0000-4000-8000-000000000000'))).statusCode).toBe(404);
+
+    // Fechar o acesso ou revogar corta na hora.
+    await owner.patch(`/api/dossiers/${dossier.id}`, { allowFiles: false });
+    expect((await anon.get(fileUrl(photo.id))).statusCode).toBe(404);
+    await owner.patch(`/api/dossiers/${dossier.id}`, { allowFiles: true });
+    await owner.post(`/api/dossiers/${dossier.id}/revoke`);
+    expect((await anon.get(fileUrl(photo.id))).statusCode).toBe(404);
   });
 
   it('limita a geração a 10 por hora por imóvel', async () => {
