@@ -5,10 +5,12 @@ import { ArrowLeft, Check, ClipboardList, FileText, ListChecks, MapPin, Plus, Us
 import {
   PROPERTY_KIND_LABEL,
   addDays,
+  formatAddress,
   formatInterval,
   todayIn,
   type MaintenanceTask,
   type PropertySummary,
+  type UpdatePropertyInput,
 } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -17,8 +19,12 @@ import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import {
   FeaturePicker,
+  IdentityFields,
   PropertyDetailsFields,
+  formToIdentity,
+  identityToForm,
   toPropertyInput,
+  type IdentityFormValues,
   type PropertyFormValues,
 } from '@/features/properties/property-form';
 import {
@@ -96,10 +102,10 @@ export function PropertyDetailPage() {
           <h1 className="truncate text-2xl font-bold tracking-tight text-stone-900 sm:text-[28px]">{p.name}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-stone-600">
             {PROPERTY_KIND_LABEL[p.kind]}
-            {(p.city || p.state) && (
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="size-3.5" aria-hidden />
-                {[p.city, p.state].filter(Boolean).join(' · ')}
+            {(p.city || p.state || p.identity.street) && (
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <MapPin className="size-3.5 shrink-0" aria-hidden />
+                <span className="truncate">{[formatAddress(p.identity), [p.city, p.state].filter(Boolean).join('/')].filter(Boolean).join(' · ')}</span>
               </span>
             )}
             <span className="inline-flex items-center gap-1">
@@ -359,6 +365,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
   const me = useQuery(meQuery);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [identity, setIdentity] = useState<IdentityFormValues>(() => identityToForm(property.identity));
   const [values, setValues] = useState<PropertyFormValues>({
     name: property.name,
     kind: property.kind,
@@ -378,7 +385,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
     e.preventDefault();
     try {
       const before = property.stats.total;
-      const updated = await update.mutateAsync(toPropertyInput(values));
+      const updated = await update.mutateAsync({ ...toPropertyInput(values), ...formToIdentity(identity) } as UpdatePropertyInput);
       const diff = updated.stats.total - before;
       toast.success(
         diff > 0
@@ -401,6 +408,23 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
             <CardHeader title="Dados do imóvel" />
             <div className="p-5 sm:p-6">
               <PropertyDetailsFields values={values} errors={errors} set={set} />
+            </div>
+          </Card>
+          <Card>
+            <CardHeader
+              title="Identificação"
+              description="O que cartório, prefeitura ou um comprador perguntam. Tudo opcional, e só quem tem acesso ao imóvel vê."
+            />
+            <div className="p-5 sm:p-6">
+              <IdentityFields
+                values={identity}
+                errors={errors}
+                kind={values.kind}
+                set={(key, value) => {
+                  setIdentity((v) => ({ ...v, [key]: value }));
+                  setErrors(({ [key]: _removed, ...rest }) => rest);
+                }}
+              />
             </div>
           </Card>
           <Card>

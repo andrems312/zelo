@@ -1,7 +1,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { propertyInput, taskInput, todayIn, updatePropertyInput } from '@zelo/shared';
+import { PROPERTY_IDENTITY_KEYS, propertyInput, taskInput, todayIn, updatePropertyInput } from '@zelo/shared';
 import { maintenanceTasks, properties, propertyMembers } from '../../db/schema';
 import { requirePropertyRole } from '../../lib/access';
 import { errors } from '../../lib/errors';
@@ -40,6 +40,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
           builtYear: input.builtYear ?? null,
           handoverDate: input.handoverDate ?? null,
           features: [...new Set(input.features)],
+          ...Object.fromEntries(PROPERTY_IDENTITY_KEYS.map((k) => [k, input[k] ?? null])),
           createdById: user.id,
         })
         .returning();
@@ -80,6 +81,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
           ...(input.builtYear !== undefined && { builtYear: input.builtYear }),
           ...(input.handoverDate !== undefined && { handoverDate: input.handoverDate }),
           ...(input.features !== undefined && { features: [...new Set(input.features)] }),
+          ...Object.fromEntries(PROPERTY_IDENTITY_KEYS.filter((k) => input[k] !== undefined).map((k) => [k, input[k]])),
         })
         .where(eq(properties.id, req.params.id))
         .returning();

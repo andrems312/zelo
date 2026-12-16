@@ -2,9 +2,12 @@ import { Check } from 'lucide-react';
 import {
   BR_STATES,
   FEATURES,
+  PROPERTY_IDENTITY_KEYS,
   PROPERTY_KIND_LABEL,
   PROPERTY_KINDS,
   type FeatureKey,
+  type PropertyIdentity,
+  type PropertyIdentityKey,
   type PropertyKind,
 } from '@zelo/shared';
 import { Field, SelectField } from '@/components/ui/field';
@@ -185,5 +188,104 @@ export function FeaturePicker({ value, onChange }: { value: FeatureKey[]; onChan
         );
       })}
     </ul>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Identificação do imóvel
+// ---------------------------------------------------------------------------
+
+export type IdentityFormValues = Record<PropertyIdentityKey, string>;
+
+const NUMERIC: PropertyIdentityKey[] = ['privateAreaM2', 'landAreaM2', 'bedrooms', 'bathrooms', 'parkingSpaces'];
+
+export function identityToForm(identity: PropertyIdentity): IdentityFormValues {
+  return Object.fromEntries(
+    PROPERTY_IDENTITY_KEYS.map((k) => {
+      const v = identity[k];
+      return [k, v === null ? '' : typeof v === 'number' ? String(v).replace('.', ',') : v];
+    }),
+  ) as IdentityFormValues;
+}
+
+/** "1.234,56" ou "72,5" → número. Texto inválido segue como está, para a API explicar o erro. */
+function parseDecimal(text: string): number | string {
+  const t = text.trim();
+  const normalized = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t;
+  const n = Number(normalized);
+  return Number.isFinite(n) ? n : t;
+}
+
+export function formToIdentity(v: IdentityFormValues) {
+  return Object.fromEntries(
+    PROPERTY_IDENTITY_KEYS.map((k) => {
+      const text = v[k].trim();
+      if (!text) return [k, null];
+      return [k, NUMERIC.includes(k) ? parseDecimal(text) : text];
+    }),
+  );
+}
+
+/** Endereço, registro, características e origem: o que cartório, prefeitura ou comprador perguntam. */
+export function IdentityFields({
+  values,
+  errors,
+  set,
+  kind,
+}: {
+  values: IdentityFormValues;
+  errors: Record<string, string>;
+  set: (key: PropertyIdentityKey, value: string) => void;
+  kind: PropertyKind | '';
+}) {
+  const field = (key: PropertyIdentityKey) => ({
+    name: key,
+    value: values[key],
+    error: errors[key],
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => set(key, e.target.value),
+  });
+  const heading = 'text-xs font-semibold tracking-wide text-stone-500 uppercase';
+  return (
+    <div className="space-y-7">
+      <section className="space-y-5">
+        <h3 className={heading}>Endereço</h3>
+        <div className="grid gap-5 sm:grid-cols-[1fr_120px]">
+          <Field label="Rua ou avenida" autoComplete="address-line1" {...field('street')} />
+          <Field label="Número" {...field('streetNumber')} />
+        </div>
+        <div className="grid gap-5 sm:grid-cols-3">
+          <Field label="Complemento" placeholder={kind === 'apartment' ? 'Ex.: apto 82, bloco B' : 'Ex.: casa 2'} {...field('complement')} />
+          <Field label="Bairro" {...field('neighborhood')} />
+          <Field label="CEP" inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} {...field('postalCode')} />
+        </div>
+      </section>
+      <section className="space-y-5">
+        <h3 className={heading}>Registro</h3>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field label="Matrícula" hint="Está na certidão de matrícula do imóvel." {...field('registryNumber')} />
+          <Field label="Cartório de Registro de Imóveis" placeholder="Ex.: 10º RI de São Paulo" {...field('registryOffice')} />
+        </div>
+        <Field label="Inscrição imobiliária (IPTU)" hint="Está no carnê do IPTU." className="sm:max-w-sm" {...field('municipalTaxId')} />
+      </section>
+      <section className="space-y-5">
+        <h3 className={heading}>Características</h3>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field label={kind === 'apartment' ? 'Área privativa (m²)' : 'Área construída (m²)'} inputMode="decimal" placeholder="Ex.: 72,45" {...field('privateAreaM2')} />
+          <Field label="Área do terreno (m²)" inputMode="decimal" {...field('landAreaM2')} />
+        </div>
+        <div className="grid grid-cols-3 gap-5">
+          <Field label="Quartos" inputMode="numeric" maxLength={2} {...field('bedrooms')} />
+          <Field label="Banheiros" inputMode="numeric" maxLength={2} {...field('bathrooms')} />
+          <Field label="Vagas" inputMode="numeric" maxLength={2} {...field('parkingSpaces')} />
+        </div>
+      </section>
+      <section className="space-y-5">
+        <h3 className={heading}>Origem</h3>
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field label="Construtora" {...field('builderName')} />
+          <Field label={kind === 'apartment' ? 'Condomínio ou empreendimento' : 'Loteamento ou condomínio'} {...field('developmentName')} />
+        </div>
+      </section>
+    </div>
   );
 }

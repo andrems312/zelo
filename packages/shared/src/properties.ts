@@ -38,6 +38,84 @@ export const optionalText = (max: number, message: string) =>
 
 const currentYear = new Date().getFullYear();
 
+/** Área em m², aceita até duas casas decimais. */
+const areaSchema = z
+  .number({ error: 'Informe a área em m².' })
+  .positive('Informe a área em m².')
+  .max(1_000_000, 'Área grande demais.')
+  // Tolerância para o erro de ponto flutuante (72.45 * 100 = 7245.000000000001).
+  .refine((v) => Math.abs(Math.round(v * 100) - v * 100) < 1e-6, 'Use no máximo duas casas decimais.')
+  .nullable()
+  .optional();
+
+const countSchema = (what: string) =>
+  z
+    .number({ error: `Informe o número de ${what}.` })
+    .int(`Informe o número de ${what}.`)
+    .min(0, `Informe o número de ${what}.`)
+    .max(99, `Número de ${what} grande demais.`)
+    .nullable()
+    .optional();
+
+/** CEP com ou sem hífen; guardado como 00000-000. */
+export const postalCodeSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.replace(/\D/g, ''))
+  .refine((v) => v === '' || v.length === 8, 'O CEP tem 8 números.')
+  .transform((v) => (v ? `${v.slice(0, 5)}-${v.slice(5)}` : null))
+  .nullable()
+  .optional();
+
+/**
+ * Identificação do imóvel: o que um cartório, a prefeitura ou um comprador perguntam.
+ * Tudo opcional. Só quem tem acesso ao imóvel vê estes dados.
+ */
+export const propertyIdentityShape = {
+  street: optionalText(120, 'Endereço longo demais.'),
+  streetNumber: optionalText(12, 'Número longo demais.'),
+  complement: optionalText(60, 'Complemento longo demais.'),
+  neighborhood: optionalText(80, 'Bairro longo demais.'),
+  postalCode: postalCodeSchema,
+  registryNumber: optionalText(40, 'Número da matrícula longo demais.'),
+  registryOffice: optionalText(120, 'Nome do cartório longo demais.'),
+  municipalTaxId: optionalText(40, 'Inscrição longa demais.'),
+  privateAreaM2: areaSchema,
+  landAreaM2: areaSchema,
+  bedrooms: countSchema('quartos'),
+  bathrooms: countSchema('banheiros'),
+  parkingSpaces: countSchema('vagas'),
+  builderName: optionalText(120, 'Nome da construtora longo demais.'),
+  developmentName: optionalText(120, 'Nome longo demais.'),
+};
+export type PropertyIdentityKey = keyof typeof propertyIdentityShape;
+export const PROPERTY_IDENTITY_KEYS = Object.keys(propertyIdentityShape) as PropertyIdentityKey[];
+
+export interface PropertyIdentity {
+  street: string | null;
+  streetNumber: string | null;
+  complement: string | null;
+  neighborhood: string | null;
+  postalCode: string | null;
+  registryNumber: string | null;
+  registryOffice: string | null;
+  municipalTaxId: string | null;
+  privateAreaM2: number | null;
+  landAreaM2: number | null;
+  bedrooms: number | null;
+  bathrooms: number | null;
+  parkingSpaces: number | null;
+  builderName: string | null;
+  developmentName: string | null;
+}
+
+/** "Rua Fradique Coutinho, 1200, apto 82 · Pinheiros" (ou null sem endereço). */
+export function formatAddress(i: Pick<PropertyIdentity, 'street' | 'streetNumber' | 'complement' | 'neighborhood'>) {
+  if (!i.street) return null;
+  const line = [i.street, i.streetNumber, i.complement].filter(Boolean).join(', ');
+  return i.neighborhood ? `${line} · ${i.neighborhood}` : line;
+}
+
 export const propertyInput = z.object({
   name: z
     .string({ error: 'Dê um nome ao imóvel.' })
@@ -56,6 +134,7 @@ export const propertyInput = z.object({
     .optional(),
   handoverDate: isoDateSchema.nullable().optional(),
   features: z.array(z.enum(FEATURE_KEYS)).max(FEATURE_KEYS.length).default([]),
+  ...propertyIdentityShape,
 });
 export type PropertyInput = z.input<typeof propertyInput>;
 
@@ -121,6 +200,7 @@ export interface PropertySummary {
   builtYear: number | null;
   handoverDate: IsoDate | null;
   features: string[];
+  identity: PropertyIdentity;
   role: MemberRole;
   /** Pessoas com acesso, contando o proprietário. */
   memberCount: number;

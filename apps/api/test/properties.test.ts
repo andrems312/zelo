@@ -24,7 +24,7 @@ async function createHouse(c: Awaited<ReturnType<typeof owner>>, extra: object =
     ...extra,
   });
   expect(res.statusCode).toBe(201);
-  return res.json().property as { id: string; stats: { total: number; overdue: number } };
+  return res.json().property as { id: string; stats: { total: number; overdue: number }; identity: Record<string, unknown> };
 }
 
 describe('imóveis', () => {
@@ -244,5 +244,53 @@ describe('lembretes', () => {
     await c.post(`/api/tasks/${overdueTask.id}/complete`, { doneOn: today });
     const rows = await t.db.select().from(notifications).where(eq(notifications.taskId, overdueTask.id));
     expect(rows.every((r) => r.readAt !== null)).toBe(true);
+  });
+});
+
+describe('identificação do imóvel', () => {
+  it('guarda endereço, registro e características, e edita um campo sem mexer nos outros', async () => {
+    const c = await owner();
+    const property = await createHouse(c, {
+      street: 'Rua Fradique Coutinho',
+      streetNumber: '1200',
+      complement: 'apto 82',
+      neighborhood: 'Pinheiros',
+      postalCode: '05416001',
+      registryNumber: '123.456',
+      registryOffice: '10º Registro de Imóveis de São Paulo',
+      municipalTaxId: '012.345.6789-0',
+      privateAreaM2: 72.45,
+      bedrooms: 2,
+      bathrooms: 2,
+      parkingSpaces: 1,
+      builderName: 'Construtora Exemplo',
+    });
+    expect(property.identity).toMatchObject({
+      postalCode: '05416-001',
+      privateAreaM2: 72.45,
+      landAreaM2: null,
+      bedrooms: 2,
+      developmentName: null,
+    });
+
+    const patched = (await c.patch(`/api/properties/${property.id}`, { bedrooms: 3, complement: '' })).json().property;
+    expect(patched.identity).toMatchObject({ bedrooms: 3, complement: null, street: 'Rua Fradique Coutinho', privateAreaM2: 72.45 });
+    expect((await c.get(`/api/properties/${property.id}`)).json().property.identity.registryNumber).toBe('123.456');
+  });
+
+  it('valida CEP, áreas e contagens', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    const bad = async (body: object, field: string) => {
+      const res = await c.patch(`/api/properties/${property.id}`, body);
+      expect(res.statusCode).toBe(400);
+      expect(Object.keys(res.json().error.fields ?? {})).toContain(field);
+    };
+    await bad({ postalCode: '0541-600' }, 'postalCode');
+    await bad({ privateAreaM2: -3 }, 'privateAreaM2');
+    await bad({ privateAreaM2: 72.456 }, 'privateAreaM2');
+    await bad({ bedrooms: 2.5 }, 'bedrooms');
+    await bad({ parkingSpaces: 120 }, 'parkingSpaces');
+    expect((await c.patch(`/api/properties/${property.id}`, { postalCode: '' })).json().property.identity.postalCode).toBeNull();
   });
 });

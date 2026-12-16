@@ -3,12 +3,14 @@ import {
   addDays,
   buildInitialPlan,
   DUE_SOON_DAYS,
+  PROPERTY_IDENTITY_KEYS,
   taskStatus,
   templatesFor,
   type Category,
   type IsoDate,
   type MaintenanceTask,
   type MemberRole,
+  type PropertyIdentity,
   type PropertySummary,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
@@ -149,6 +151,7 @@ export function toSummary(
     builtYear: p.builtYear,
     handoverDate: p.handoverDate,
     features: p.features,
+    identity: Object.fromEntries(PROPERTY_IDENTITY_KEYS.map((k) => [k, p[k] ?? null])) as unknown as PropertyIdentity,
     role,
     memberCount: stats.memberCount ?? 1,
     createdAt: p.createdAt.toISOString(),

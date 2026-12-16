@@ -85,6 +85,13 @@
       "when": 1797442170809,
       "tag": "0011_equipment_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797442726099,
+      "tag": "0012_property_identity",
+      "breakpoints": true
     }
   ]
 }
