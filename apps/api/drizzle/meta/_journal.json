@@ -43,6 +43,13 @@
       "when": 1797424802922,
       "tag": "0005_completion_previous_due",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797426056784,
+      "tag": "0006_record_planned",
+      "breakpoints": true
     }
   ]
 }

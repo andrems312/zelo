@@ -70,15 +70,23 @@ export async function addCatalogTasks(
  * as de características removidas são pausadas (não apagadas: o histórico continua lá),
  * e as que voltam a valer são reativadas.
  */
-export async function syncFeatureTasks(tx: Tx, property: Property, today: IsoDate) {
+/**
+ * Ajusta o plano depois de mudar o que existe no imóvel: pausa as tarefas que deixaram de
+ * fazer sentido e retoma as que voltaram a fazer. Só retoma as que *passaram* a valer nesta
+ * mudança: uma tarefa que a pessoa pausou à mão continua pausada.
+ */
+export async function syncFeatureTasks(tx: Tx, property: Property, today: IsoDate, previousFeatures: readonly string[]) {
   const applicable = new Set(templatesFor(property.features).map((t) => t.key));
+  const wasApplicable = new Set(templatesFor(previousFeatures).map((t) => t.key));
   const catalogTasks = await tx
     .select({ id: maintenanceTasks.id, key: maintenanceTasks.templateKey, active: maintenanceTasks.active })
     .from(maintenanceTasks)
     .where(and(eq(maintenanceTasks.propertyId, property.id), isNotNull(maintenanceTasks.templateKey)));
 
   const toPause = catalogTasks.filter((t) => t.active && !applicable.has(t.key!)).map((t) => t.id);
-  const toResume = catalogTasks.filter((t) => !t.active && applicable.has(t.key!)).map((t) => t.id);
+  const toResume = catalogTasks
+    .filter((t) => !t.active && applicable.has(t.key!) && !wasApplicable.has(t.key!))
+    .map((t) => t.id);
   if (toPause.length) {
     await tx.update(maintenanceTasks).set({ active: false }).where(inArray(maintenanceTasks.id, toPause));
   }

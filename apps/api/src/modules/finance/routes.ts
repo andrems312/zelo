@@ -10,7 +10,7 @@ const params = z.object({ id: z.uuid() });
 const query = z.object({ year: z.coerce.number().int().min(1900).max(2200).optional() });
 
 /** Serviço ligado ao plano de manutenção = preventivo; o resto (reparos, avulsos) = corretivo. */
-const isPreventive = sql<boolean>`(${serviceRecords.taskId} is not null or ${serviceRecords.completionId} is not null)`;
+const isPreventive = sql<boolean>`${serviceRecords.planned}`;
 const yearOf = sql<number>`extract(year from ${serviceRecords.performedOn})::int`;
 const cents = (expr: SQL) => sql<number>`coalesce(sum(${expr}), 0)::bigint`.mapWith(Number);
 

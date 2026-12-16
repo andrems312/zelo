@@ -72,7 +72,65 @@ describe('tarefas', () => {
   });
 });
 
+describe('características do imóvel', () => {
+  it('editar as características não reativa uma tarefa que a pessoa pausou à mão', async () => {
+    const c = await t.client();
+    await c.post('/api/auth/register', validUser);
+    const pid = (await c.post('/api/properties', { name: 'Casa', kind: 'house', features: ['water_tank'] })).json().property.id;
+    const tasks = (await c.get(`/api/properties/${pid}/tasks`)).json().tasks as MaintenanceTask[];
+    const paused = tasks[0]!;
+    await c.patch(`/api/tasks/${paused.id}`, { active: false });
+    await c.patch(`/api/properties/${pid}`, { features: ['water_tank', 'pool'] });
+    expect((await c.get(`/api/tasks/${paused.id}`)).json().task.active).toBe(false);
+  });
+
+  it('tirar e recolocar a piscina pausa e retoma as tarefas dela, sem duplicar', async () => {
+    const c = await t.client();
+    await c.post('/api/auth/register', validUser);
+    const pid = (await c.post('/api/properties', { name: 'Casa', kind: 'house', features: ['pool'] })).json().property.id;
+    const all = async () =>
+      ((await c.get(`/api/properties/${pid}/tasks?includeInactive=true`)).json().tasks as MaintenanceTask[]).filter((x) =>
+        /piscina/i.test(x.title),
+      );
+    const before = await all();
+    expect(before.length).toBeGreaterThan(0);
+    await c.patch(`/api/properties/${pid}`, { features: [] });
+    expect((await all()).every((x) => !x.active)).toBe(true);
+    await c.patch(`/api/properties/${pid}`, { features: ['pool'] });
+    const after = await all();
+    expect(after).toHaveLength(before.length);
+    expect(after.every((x) => x.active)).toBe(true);
+  });
+});
+
+describe('gastos', () => {
+  it('apagar uma tarefa personalizada não transforma o gasto preventivo em corretivo', async () => {
+    const { c, propertyId } = await setup();
+    const task = (
+      await c.post(`/api/properties/${propertyId}/tasks`, { title: 'Revisar portão', intervalValue: 6, intervalUnit: 'month', nextDueDate: today })
+    ).json().task;
+    await c.post(`/api/tasks/${task.id}/complete`, { doneOn: today, costCents: 30000 });
+    const before = (await c.get(`/api/properties/${propertyId}/finance`)).json().finance;
+    expect(before.preventiveCents).toBe(30000);
+    expect((await c.delete(`/api/tasks/${task.id}`)).statusCode).toBe(204);
+    const after = (await c.get(`/api/properties/${propertyId}/finance`)).json().finance;
+    expect(after.preventiveCents).toBe(30000);
+  });
+});
+
 describe('entradas', () => {
+  it('equipamento não pode ter sido instalado no futuro', async () => {
+    const { c, propertyId } = await setup();
+    const res = await c.post(`/api/properties/${propertyId}/equipment`, { name: 'Aquecedor', category: 'gas', installedOn: addDays(today, 2) });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.fields.installedOn).toBeTruthy();
+    const ok = await c.post(`/api/properties/${propertyId}/equipment`, { name: 'Aquecedor', category: 'gas', installedOn: today });
+    expect(ok.statusCode).toBe(201);
+    const id = ok.json().equipment.id;
+    expect((await c.patch(`/api/equipment/${id}`, { installedOn: addDays(today, 30) })).statusCode).toBe(400);
+    expect((await c.patch(`/api/equipment/${id}`, { name: 'Aquecedor a gás' })).statusCode).toBe(200);
+  });
+
   it('o caractere nulo é removido em vez de causar erro 500', async () => {
     const { c } = await setup();
     const res = await c.post('/api/properties', { name: 'Casa\u0000 da praia', kind: 'house', features: [] });

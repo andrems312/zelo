@@ -45,6 +45,14 @@ async function listEquipment(db: Db, where: ReturnType<typeof eq>, today: string
   }));
 }
 
+function checkInstalledNotFuture(today: string, installedOn?: string | null) {
+  if (installedOn && installedOn > today) {
+    throw new AppError('VALIDATION_ERROR', 'A data de instalação não pode estar no futuro.', {
+      installedOn: 'A data de instalação não pode estar no futuro.',
+    });
+  }
+}
+
 function checkDates(installedOn?: string | null, warrantyUntil?: string | null) {
   if (installedOn && warrantyUntil && warrantyUntil < installedOn) {
     throw new AppError('VALIDATION_ERROR', 'A garantia não pode acabar antes da instalação.', {
@@ -76,6 +84,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
       throw errors.forbidden(`Limite de ${MAX_EQUIPMENT_PER_PROPERTY} equipamentos por imóvel atingido.`);
     }
     const { providerId, ...b } = req.body;
+    checkInstalledNotFuture(todayIn(user.timezone), b.installedOn);
     checkDates(b.installedOn, b.warrantyUntil);
     const provider = await resolveProvider(db, req.params.id, providerId);
     const [row] = await db
@@ -102,6 +111,8 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const item = await requireEquipment(user.id, req.params.id, 'editor');
     const { providerId, ...b } = req.body;
+    // Só a data enviada é checada: um registro antigo não bloqueia edições de outros campos.
+    checkInstalledNotFuture(todayIn(user.timezone), b.installedOn);
     checkDates(
       b.installedOn !== undefined ? b.installedOn : item.installedOn,
       b.warrantyUntil !== undefined ? b.warrantyUntil : item.warrantyUntil,

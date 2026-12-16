@@ -264,6 +264,11 @@ export const serviceRecords = pgTable(
      * já excluir a tarefa mantém o registro no histórico, só desfaz o vínculo.
      */
     completionId: uuid().references(() => taskCompletions.id, { onDelete: 'set null' }),
+    /**
+     * Veio do plano de manutenção (preventivo). Fica gravado no registro: excluir a tarefa
+     * depois não transforma o gasto em corretivo.
+     */
+    planned: boolean().notNull().default(false),
     title: text().notNull(),
     description: text(),
     category: text().notNull(),

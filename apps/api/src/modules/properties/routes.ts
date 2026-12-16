@@ -65,6 +65,11 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
     const input = req.body;
 
     await db.transaction(async (tx) => {
+      const [before] = await tx
+        .select({ features: properties.features })
+        .from(properties)
+        .where(eq(properties.id, req.params.id))
+        .for('update');
       const [updated] = await tx
         .update(properties)
         .set({
@@ -78,7 +83,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
         })
         .where(eq(properties.id, req.params.id))
         .returning();
-      if (input.features !== undefined) await syncFeatureTasks(tx, updated!, today);
+      if (input.features !== undefined) await syncFeatureTasks(tx, updated!, today, before?.features ?? []);
     });
 
     return { property: await getPropertySummary(db, user.id, req.params.id, today) };

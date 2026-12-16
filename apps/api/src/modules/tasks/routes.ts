@@ -138,6 +138,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
           propertyId: current.propertyId,
           taskId: current.id,
           completionId: completion!.id,
+          planned: true,
           title: current.title,
           description: notes ?? null,
           category: current.category,
