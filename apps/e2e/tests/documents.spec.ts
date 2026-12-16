@@ -42,4 +42,13 @@ test('documentos: guardar com arquivo, ver a validade e arquivar', async ({ page
   await expect(page.getByRole('button', { name: /Escritura de compra e venda/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Arquivados (1)' }).click();
   await expect(page.getByRole('button', { name: /Escritura de compra e venda/ })).toBeVisible();
+
+  // O painel inicial lista o que precisa ser renovado e leva até a aba.
+  await page.goto('/app');
+  const renew = page.getByRole('link', { name: /Apólice de seguro/ });
+  await expect(page.getByRole('heading', { name: 'Documentos para renovar' })).toBeVisible();
+  await expect(renew).toContainText('Vence em 10 dias');
+  await renew.click();
+  await expect(page).toHaveURL(/aba=documentos/);
+  await expect(page.getByRole('button', { name: 'Adicionar documento' })).toBeVisible();
 });

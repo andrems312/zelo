@@ -54,6 +54,13 @@ export const updateDocumentInput = documentInput.partial();
 export type DocumentValidity = 'none' | 'valid' | 'expiring' | 'expired';
 /** A partir de quantos dias antes do vencimento o documento aparece como "vencendo". */
 export const DOCUMENT_SOON_DAYS = 60;
+/**
+ * Antecedência do aviso de documento vencendo. Renovar AVCB, seguro ou laudo leva
+ * semanas, por isso o aviso sai junto com o selo "vence em": 60 dias antes.
+ */
+export const DOCUMENT_REMIND_DAYS = DOCUMENT_SOON_DAYS;
+/** Depois de vencido, o aviso "venceu" só sai nos primeiros dias (evita avisar de documentos velhos já cadastrados vencidos). */
+export const DOCUMENT_EXPIRED_NOTICE_DAYS = 7;
 
 export function documentValidity(expiresOn: IsoDate | null, today: IsoDate): DocumentValidity {
   if (!expiresOn) return 'none';
@@ -79,4 +86,14 @@ export interface PropertyDocument {
   /** Ainda dentro do prazo para excluir. */
   deletable: boolean;
   attachments: (Attachment & { deletable: boolean })[];
+}
+
+/** Documento vencido ou vencendo, para o painel inicial. */
+export interface ExpiringDocument {
+  id: string;
+  propertyId: string;
+  propertyName: string;
+  type: DocumentType;
+  title: string;
+  expiresOn: IsoDate;
 }

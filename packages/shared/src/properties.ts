@@ -156,15 +156,16 @@ export interface AgendaItem {
   projected: boolean;
 }
 
-export type NotificationKind = 'due_soon' | 'overdue' | 'warranty_expiring';
+export type NotificationKind = 'due_soon' | 'overdue' | 'warranty_expiring' | 'document_expiring' | 'document_expired';
 
 export interface AppNotification {
   id: string;
   kind: NotificationKind;
-  /** O assunto do aviso: uma tarefa, um equipamento ou um serviço com garantia. */
+  /** O assunto do aviso: uma tarefa, um equipamento, um serviço com garantia ou um documento. */
   taskId: string | null;
   equipmentId: string | null;
   recordId: string | null;
+  documentId: string | null;
   propertyId: string;
   title: string;
   propertyName: string;

@@ -48,7 +48,15 @@ function validityText(validity: DocumentValidity, expiresOn: IsoDate | null, tod
   return `Válido até ${formatIsoDate(expiresOn)}`;
 }
 
-export function ValidityBadge({ doc, today, className }: { doc: PropertyDocument; today: IsoDate; className?: string }) {
+export function ValidityBadge({
+  doc,
+  today,
+  className,
+}: {
+  doc: { validity: DocumentValidity; expiresOn: IsoDate | null };
+  today: IsoDate;
+  className?: string;
+}) {
   if (doc.validity === 'none') return null;
   return (
     <span

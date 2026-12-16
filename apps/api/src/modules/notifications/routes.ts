@@ -2,7 +2,16 @@ import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { AppNotification } from '@zelo/shared';
-import { equipment, maintenanceTasks, notifications, properties, propertyMembers, serviceRecords } from '../../db/schema';
+import {
+  equipment,
+  maintenanceTasks,
+  notifications,
+  properties,
+  propertyDocuments,
+  propertyMembers,
+  serviceRecords,
+} from '../../db/schema';
+import { subjectPropertyId, subjectTitle } from './reminders';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
 export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -18,8 +27,9 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
         taskId: notifications.taskId,
         equipmentId: notifications.equipmentId,
         recordId: notifications.recordId,
+        documentId: notifications.documentId,
         propertyId: properties.id,
-        title: sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title})`,
+        title: subjectTitle,
         propertyName: properties.name,
         dueDate: notifications.dueDate,
         readAt: notifications.readAt,
@@ -29,10 +39,8 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       .leftJoin(maintenanceTasks, eq(maintenanceTasks.id, notifications.taskId))
       .leftJoin(equipment, eq(equipment.id, notifications.equipmentId))
       .leftJoin(serviceRecords, eq(serviceRecords.id, notifications.recordId))
-      .innerJoin(
-        properties,
-        eq(properties.id, sql`coalesce(${maintenanceTasks.propertyId}, ${equipment.propertyId}, ${serviceRecords.propertyId})`),
-      )
+      .leftJoin(propertyDocuments, eq(propertyDocuments.id, notifications.documentId))
+      .innerJoin(properties, eq(properties.id, subjectPropertyId))
       // Só avisos de imóveis a que a pessoa ainda tem acesso.
       .innerJoin(
         propertyMembers,

@@ -58,7 +58,7 @@ export interface DigestItem {
   title: string;
   propertyName: string;
   dueDate: string;
-  kind: 'overdue' | 'due_soon' | 'warranty_expiring';
+  kind: 'overdue' | 'due_soon' | 'warranty_expiring' | 'document_expiring' | 'document_expired';
 }
 
 function formatBrDate(iso: string) {
@@ -70,24 +70,38 @@ const VERB: Record<DigestItem['kind'], string> = {
   overdue: 'venceu em',
   due_soon: 'vence em',
   warranty_expiring: 'garantia acaba em',
+  document_expiring: 'vence em',
+  document_expired: 'venceu em',
 };
 
-/** Resumo diário: um único e-mail com tudo o que pede atenção (manutenções e garantias). */
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Resumo diário: um único e-mail com tudo o que pede atenção (manutenções, documentos e garantias). */
 export function remindersDigestMessage(to: string, name: string, items: DigestItem[], url: string): MailMessage {
   const overdue = items.filter((i) => i.kind === 'overdue');
   const soon = items.filter((i) => i.kind === 'due_soon');
   const warranties = items.filter((i) => i.kind === 'warranty_expiring');
+  const expired = items.filter((i) => i.kind === 'document_expired');
+  const expiring = items.filter((i) => i.kind === 'document_expiring');
   const subject =
     overdue.length > 0
-      ? `${overdue.length} ${overdue.length === 1 ? 'manutenção atrasada' : 'manutenções atrasadas'} no seu imóvel`
-      : soon.length > 0
-        ? `${soon.length} ${soon.length === 1 ? 'manutenção vence' : 'manutenções vencem'} esta semana`
-        : `${warranties.length} ${warranties.length === 1 ? 'garantia está acabando' : 'garantias estão acabando'}`;
+      ? `${plural(overdue.length, 'manutenção atrasada', 'manutenções atrasadas')} no seu imóvel`
+      : expired.length > 0
+        ? `${plural(expired.length, 'documento do imóvel venceu', 'documentos do imóvel venceram')}`
+        : soon.length > 0
+          ? `${plural(soon.length, 'manutenção vence', 'manutenções vencem')} esta semana`
+          : expiring.length > 0
+            ? `${plural(expiring.length, 'documento do imóvel vence', 'documentos do imóvel vencem')} em breve`
+            : `${plural(warranties.length, 'garantia está acabando', 'garantias estão acabando')}`;
 
   const line = (i: DigestItem) => `${i.title} · ${i.propertyName} · ${VERB[i.kind]} ${formatBrDate(i.dueDate)}`;
   const textBlocks = [
     overdue.length ? `Atrasadas:\n${overdue.map((i) => `- ${line(i)}`).join('\n')}` : '',
+    expired.length ? `Documentos vencidos (providencie a renovação):\n${expired.map((i) => `- ${line(i)}`).join('\n')}` : '',
     soon.length ? `Vencem nos próximos dias:\n${soon.map((i) => `- ${line(i)}`).join('\n')}` : '',
+    expiring.length
+      ? `Documentos vencendo (renovar pode levar semanas):\n${expiring.map((i) => `- ${line(i)}`).join('\n')}`
+      : '',
     warranties.length
       ? `Garantias acabando (acione antes do fim, se houver defeito):\n${warranties.map((i) => `- ${line(i)}`).join('\n')}`
       : '',
@@ -114,7 +128,9 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
 <tr><td style="font-size:20px;font-weight:bold;color:#1a5c4c;padding-bottom:24px">Zelo</td></tr>
 <tr><td style="font-size:15px;line-height:1.6">Olá, ${escapeHtml(name)}! Estes itens do seu imóvel pedem atenção:</td></tr>
 ${section('Atrasadas', overdue, '#b91c1c')}
+${section('Documentos vencidos', expired, '#b91c1c')}
 ${section('Vencem nos próximos dias', soon, '#b45309')}
+${section('Documentos vencendo', expiring, '#b45309')}
 ${section('Garantias acabando', warranties, '#1a5c4c')}
 <tr><td style="padding-top:24px"><a href="${escapeHtml(url)}" style="display:inline-block;background:#1a5c4c;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:8px">Ver no Zelo</a></td></tr>
 <tr><td style="font-size:12px;line-height:1.6;color:#78716c;padding-top:24px">Você recebe este resumo porque os lembretes por e-mail estão ativados. Para desativar, acesse Configurações no Zelo.</td></tr>

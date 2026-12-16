@@ -7,6 +7,15 @@ import { notificationsQuery, useMarkNotificationsRead } from './queries';
 import { TaskDialog } from './task-dialog';
 import { formatIsoDate } from './ui';
 import { cn } from '@/lib/cn';
+import type { NotificationKind } from '@zelo/shared';
+
+const NOTICE_VERB: Record<NotificationKind, string> = {
+  overdue: 'venceu em',
+  due_soon: 'vence em',
+  warranty_expiring: 'garantia acaba em',
+  document_expiring: 'documento vence em',
+  document_expired: 'documento venceu em',
+};
 
 /** Sino com os avisos gerados pelo job diário de lembretes. */
 export function NotificationBell({ className }: { className?: string }) {
@@ -48,7 +57,8 @@ export function NotificationBell({ className }: { className?: string }) {
             <p className="px-2.5 pt-1.5 pb-2 text-sm font-semibold text-stone-900">Avisos</p>
             {!data || data.notifications.length === 0 ? (
               <p className="px-2.5 pb-3 text-sm text-stone-500">
-                Nenhum aviso ainda. Você será avisado 7 dias antes de cada manutenção e 30 dias antes do fim de cada garantia.
+                Nenhum aviso ainda. Você será avisado 7 dias antes de cada manutenção, 30 dias antes do fim de cada garantia e
+                60 dias antes do vencimento de cada documento.
               </p>
             ) : (
               data.notifications.map((n) => (
@@ -60,7 +70,7 @@ export function NotificationBell({ className }: { className?: string }) {
                       void navigate({
                         to: '/app/imoveis/$propertyId',
                         params: { propertyId: n.propertyId },
-                        search: { aba: n.equipmentId ? 'equipamentos' : 'historico' },
+                        search: { aba: n.documentId ? 'documentos' : n.equipmentId ? 'equipamentos' : 'historico' },
                       });
                   }}
                   className="flex cursor-pointer gap-3 rounded-lg px-2.5 py-2.5 outline-none data-highlighted:bg-stone-100"
@@ -70,7 +80,7 @@ export function NotificationBell({ className }: { className?: string }) {
                       'mt-1.5 size-2 shrink-0 rounded-full',
                       n.readAt
                         ? 'bg-transparent'
-                        : n.kind === 'overdue'
+                        : n.kind === 'overdue' || n.kind === 'document_expired'
                           ? 'bg-red-500'
                           : n.kind === 'warranty_expiring'
                             ? 'bg-brand-600'
@@ -82,8 +92,7 @@ export function NotificationBell({ className }: { className?: string }) {
                     <span className="block text-sm font-medium text-stone-900">{n.title}</span>
                     <span className="block text-xs text-stone-500">
                       {n.propertyName} ·{' '}
-                      {n.kind === 'overdue' ? 'venceu em' : n.kind === 'warranty_expiring' ? 'garantia acaba em' : 'vence em'}{' '}
-                      {formatIsoDate(n.dueDate)}
+                      {NOTICE_VERB[n.kind]} {formatIsoDate(n.dueDate)}
                     </span>
                   </span>
                 </Dropdown.Item>

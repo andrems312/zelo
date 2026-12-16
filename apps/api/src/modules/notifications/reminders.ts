@@ -1,5 +1,12 @@
 import { and, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
-import { addDays, todayIn, WARRANTY_REMIND_DAYS, type IsoDate } from '@zelo/shared';
+import {
+  addDays,
+  DOCUMENT_EXPIRED_NOTICE_DAYS,
+  DOCUMENT_REMIND_DAYS,
+  todayIn,
+  WARRANTY_REMIND_DAYS,
+  type IsoDate,
+} from '@zelo/shared';
 import type { Config } from '../../config';
 import type { Db } from '../../db/client';
 import {
@@ -7,6 +14,7 @@ import {
   maintenanceTasks,
   notifications,
   properties,
+  propertyDocuments,
   propertyMembers,
   serviceRecords,
   users,
@@ -23,7 +31,8 @@ export const REMIND_DAYS_BEFORE = 7;
  * Para cada membro de cada imóvel, cria avisos de tarefas que vencem nos próximos
  * 7 dias ("due_soon") ou que já venceram ("overdue"). A chave única da tabela impede
  * avisos repetidos, então rodar o job duas vezes no mesmo dia não duplica nada.
- * Também avisa 30 dias antes do fim das garantias de equipamentos e de serviços.
+ * Também avisa 30 dias antes do fim das garantias de equipamentos e de serviços,
+ * 60 dias antes do vencimento de cada documento e de novo quando ele vence.
  * Cada pessoa recebe no máximo um e-mail por execução, com todos os avisos novos.
  *
  * `now` permite testar o job como se fosse outro dia.
@@ -58,6 +67,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
   });
 
   rows.push(...(await warrantyCandidates(db, now)));
+  rows.push(...(await documentCandidates(db, now)));
 
   let created: { id: string }[] = [];
   for (let i = 0; i < rows.length; i += 500) {
@@ -74,6 +84,10 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
 }
 
 type NewNotification = typeof notifications.$inferInsert;
+
+/** Nome e imóvel do assunto do aviso; usados com os leftJoins de tarefa, equipamento, serviço e documento. */
+export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title})`;
+export const subjectPropertyId = sql`coalesce(${maintenanceTasks.propertyId}, ${equipment.propertyId}, ${serviceRecords.propertyId}, ${propertyDocuments.propertyId})`;
 
 /** Garantias (de equipamentos e de serviços não anulados) que acabam nos próximos 30 dias. */
 async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
@@ -110,6 +124,42 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
   ];
 }
 
+/**
+ * Documentos não arquivados que vencem nos próximos 60 dias ("document_expiring") ou
+ * que venceram há no máximo 7 dias ("document_expired"). Se a data de vencimento
+ * mudar (documento renovado), a data nova gera avisos novos.
+ */
+async function documentCandidates(db: Db, now: Date): Promise<NewNotification[]> {
+  const utcToday = todayIn('UTC', now);
+  const docs = await db
+    .select({
+      userId: users.id,
+      timezone: users.timezone,
+      documentId: propertyDocuments.id,
+      expiresOn: propertyDocuments.expiresOn,
+    })
+    .from(propertyDocuments)
+    .innerJoin(propertyMembers, eq(propertyMembers.propertyId, propertyDocuments.propertyId))
+    .innerJoin(users, eq(users.id, propertyMembers.userId))
+    .where(
+      and(
+        isNull(propertyDocuments.archivedAt),
+        gte(propertyDocuments.expiresOn, addDays(utcToday, -DOCUMENT_EXPIRED_NOTICE_DAYS - 1)),
+        lte(propertyDocuments.expiresOn, addDays(utcToday, DOCUMENT_REMIND_DAYS + 1)),
+      ),
+    );
+
+  return docs.flatMap((d): NewNotification[] => {
+    const today = todayIn(d.timezone, now);
+    const expiresOn = d.expiresOn!;
+    const base = { userId: d.userId, subjectId: d.documentId, documentId: d.documentId, dueDate: expiresOn };
+    if (expiresOn < today) {
+      return expiresOn >= addDays(today, -DOCUMENT_EXPIRED_NOTICE_DAYS) ? [{ ...base, kind: 'document_expired' }] : [];
+    }
+    return expiresOn <= addDays(today, DOCUMENT_REMIND_DAYS) ? [{ ...base, kind: 'document_expiring' }] : [];
+  });
+}
+
 /** Envia um e-mail por pessoa com os avisos ainda não enviados. */
 async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; config: Config }) {
   const pending = await db
@@ -120,7 +170,7 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
       name: users.name,
       kind: notifications.kind,
       dueDate: notifications.dueDate,
-      title: sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title})`,
+      title: subjectTitle,
       propertyName: properties.name,
     })
     .from(notifications)
@@ -128,13 +178,13 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
     .leftJoin(maintenanceTasks, eq(maintenanceTasks.id, notifications.taskId))
     .leftJoin(equipment, eq(equipment.id, notifications.equipmentId))
     .leftJoin(serviceRecords, eq(serviceRecords.id, notifications.recordId))
-    .innerJoin(
-      properties,
-      eq(properties.id, sql`coalesce(${maintenanceTasks.propertyId}, ${equipment.propertyId}, ${serviceRecords.propertyId})`),
-    )
+    .leftJoin(propertyDocuments, eq(propertyDocuments.id, notifications.documentId))
+    .innerJoin(properties, eq(properties.id, subjectPropertyId))
     .where(
       and(
         isNull(notifications.emailedAt),
+        // Documento arquivado antes do e-mail sair: o aviso perdeu o sentido.
+        isNull(propertyDocuments.archivedAt),
         isNull(notifications.readAt),
         eq(users.emailReminders, true),
         sql`${users.emailVerifiedAt} is not null`,

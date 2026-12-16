@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { addDays, defaultFeatures, todayIn, type PropertyDocument } from '@zelo/shared';
-import { attachments, propertyDocuments } from '../src/db/schema';
+import { attachments, notifications, propertyDocuments, users } from '../src/db/schema';
+import { runReminderScan } from '../src/modules/notifications/reminders';
 import { setupTestApp, validUser } from './helpers';
 
 const t = setupTestApp();
@@ -142,5 +143,88 @@ describe('documentos do imóvel', () => {
     expect((await c.delete(`/api/properties/${propertyId}`)).statusCode).toBe(204);
     expect(await t.db.select().from(propertyDocuments)).toEqual([]);
     expect(await t.storage.hash(row!.storageKey)).toBeNull();
+  });
+});
+
+describe('avisos de documento', () => {
+  const scan = async () => runReminderScan({ db: t.db, mailer: t.mailer, config: (await t.appPromise).config });
+  const docNotices = () => t.db.select().from(notifications).where(isNotNull(notifications.documentId));
+
+  it('avisa 60 dias antes e quando vence, uma vez só, no sino, no e-mail e no painel', async () => {
+    const { c, propertyId } = await setup();
+    await t.db.update(users).set({ emailVerifiedAt: new Date() });
+    const avcb = await newDocument(c, propertyId, { type: 'fire_certificate', title: 'AVCB', expiresOn: addDays(today, 45) });
+    const seguro = await newDocument(c, propertyId, { type: 'insurance', title: 'Seguro residencial', expiresOn: addDays(today, -3) });
+    // Fora da janela: vence daqui a 90 dias, venceu há um mês, arquivado ou sem validade.
+    await newDocument(c, propertyId, { type: 'inspection_report', title: 'Laudo elétrico', expiresOn: addDays(today, 90) });
+    const old = await newDocument(c, propertyId, { type: 'contract', title: 'Contrato antigo', expiresOn: addDays(today, -30) });
+    const archived = await newDocument(c, propertyId, { type: 'insurance', title: 'Apólice anterior', expiresOn: addDays(today, 10) });
+    await c.post(`/api/documents/${archived.id}/archive`);
+    await newDocument(c, propertyId);
+
+    await scan();
+    const notices = await docNotices();
+    expect(notices.map((n) => [n.documentId, n.kind, n.dueDate]).sort()).toEqual(
+      [
+        [avcb.id, 'document_expiring', addDays(today, 45)],
+        [seguro.id, 'document_expired', addDays(today, -3)],
+      ].sort(),
+    );
+    expect((await scan()).created).toBe(0);
+
+    const mail = t.mailer.outbox.at(-1)!;
+    expect(mail.subject).toBe('1 documento do imóvel venceu');
+    expect(mail.text).toContain('Documentos vencidos');
+    expect(mail.text).toContain('Seguro residencial');
+    expect(mail.text).toContain('Documentos vencendo');
+    expect(mail.text).toContain('AVCB');
+    expect(mail.text).not.toContain('Laudo elétrico');
+
+    const bell = (await c.get('/api/notifications')).json().notifications as { documentId: string | null }[];
+    expect(bell.find((n) => n.documentId === avcb.id)).toMatchObject({ kind: 'document_expiring', title: 'AVCB', propertyId });
+
+    // Painel: tudo o que está vencido ou vence em 60 dias, menos o arquivado.
+    const overview = (await c.get('/api/overview')).json();
+    expect(overview.documents.map((d: { id: string }) => d.id)).toEqual([old.id, seguro.id, avcb.id]);
+    expect(overview.documents[2]).toMatchObject({ type: 'fire_certificate', propertyName: 'Casa', expiresOn: addDays(today, 45) });
+  });
+
+  it('renovação gera aviso novo; documento arquivado antes do e-mail não é enviado', async () => {
+    const { c, propertyId } = await setup();
+    await t.db.update(users).set({ emailVerifiedAt: new Date(), emailReminders: false });
+    const doc = await newDocument(c, propertyId, { type: 'insurance', title: 'Seguro', expiresOn: addDays(today, 20) });
+    await scan();
+    expect(await docNotices()).toHaveLength(1);
+
+    // Renovado: a nova data, quando chegar a janela, gera outro aviso.
+    await c.patch(`/api/documents/${doc.id}`, { expiresOn: addDays(today, 50) });
+    await scan();
+    expect((await docNotices()).map((n) => n.dueDate).sort()).toEqual([addDays(today, 20), addDays(today, 50)]);
+
+    // Arquivado com aviso ainda não enviado: o e-mail não sai.
+    await t.db.update(notifications).set({ readAt: null, emailedAt: null });
+    await c.post(`/api/documents/${doc.id}/archive`);
+    await t.db.update(users).set({ emailReminders: true });
+    const sent = t.mailer.outbox.length;
+    await scan();
+    expect(t.mailer.outbox.slice(sent).some((m) => m.text.includes('Seguro'))).toBe(false);
+  });
+
+  it('avisa todos os membros e some quando o documento é excluído', async () => {
+    const a = await setup();
+    await a.c.post(`/api/properties/${a.propertyId}/invites`, { email: 'leitor@exemplo.com', role: 'viewer' });
+    const token = decodeURIComponent(t.mailer.outbox.at(-1)!.text.match(/token=([A-Za-z0-9_-]+)/)![1]!);
+    const viewer = await t.client();
+    await viewer.post('/api/auth/register', { ...validUser, email: 'leitor@exemplo.com' });
+    await viewer.post('/api/invites/accept', { token });
+
+    const doc = await newDocument(a.c, a.propertyId, { type: 'fire_certificate', title: 'AVCB', expiresOn: addDays(today, 5) });
+    await scan();
+    expect(await docNotices()).toHaveLength(2);
+    const seen = (await viewer.get('/api/notifications')).json().notifications as { documentId: string | null }[];
+    expect(seen.filter((n) => n.documentId === doc.id)).toHaveLength(1);
+
+    expect((await a.c.delete(`/api/documents/${doc.id}`)).statusCode).toBe(204);
+    expect(await t.db.$count(notifications, and(isNotNull(notifications.documentId)))).toBe(0);
   });
 });

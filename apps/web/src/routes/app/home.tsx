@@ -1,8 +1,18 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CalendarClock, CalendarDays, CheckCircle2, Home, Plus, ShieldAlert, type LucideIcon } from 'lucide-react';
-import type { AgendaItem } from '@zelo/shared';
+import {
+  AlertTriangle,
+  CalendarClock,
+  CalendarDays,
+  CheckCircle2,
+  FileText,
+  Home,
+  Plus,
+  ShieldAlert,
+  type LucideIcon,
+} from 'lucide-react';
+import { DOCUMENT_TYPES, documentValidity, type AgendaItem } from '@zelo/shared';
 import { buttonClass } from '@/components/ui/button';
 import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
@@ -13,6 +23,7 @@ import { TaskDialog } from '@/features/properties/task-dialog';
 import { GettingStarted } from '@/features/onboarding/getting-started';
 import { CategoryIcon, DueBadge, EmptyState, formatIsoDate } from '@/features/properties/ui';
 import { WarrantyBadge } from '@/features/records/warranty';
+import { ValidityBadge } from '@/features/documents/documents-tab';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -97,6 +108,45 @@ export function HomePage() {
                     onComplete={() => setOpenTask({ id: item.taskId, mode: 'complete' })}
                   />
                 ))}
+              </ul>
+            </Card>
+          )}
+
+          {overview.data.documents.length > 0 && (
+            <Card>
+              <CardHeader
+                title="Documentos para renovar"
+                description="Renovar AVCB, seguro ou laudo costuma levar semanas. Comece antes do vencimento."
+              />
+              <ul className="divide-y divide-stone-100">
+                {overview.data.documents.map((d) => {
+                  const typeLabel = DOCUMENT_TYPES[d.type];
+                  const detail = [typeLabel !== d.title && typeLabel, overview.data.propertyCount > 1 && d.propertyName]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <li key={d.id}>
+                      <Link
+                        to="/app/imoveis/$propertyId"
+                        params={{ propertyId: d.propertyId }}
+                        search={{ aba: 'documentos' }}
+                        className="flex items-center gap-3 px-4 py-3.5 hover:bg-stone-50/70 sm:px-6"
+                      >
+                        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-stone-100 text-stone-600">
+                          <FileText className="size-5" aria-hidden />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-medium text-stone-900">{d.title}</span>
+                          {detail && <span className="mt-0.5 block truncate text-sm text-stone-500">{detail}</span>}
+                        </span>
+                        <ValidityBadge
+                          doc={{ validity: documentValidity(d.expiresOn, overview.data.today), expiresOn: d.expiresOn }}
+                          today={overview.data.today}
+                        />
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             </Card>
           )}

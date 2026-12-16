@@ -352,12 +352,18 @@ export const attachments = pgTable(
   ],
 );
 
-export const notificationKind = pgEnum('notification_kind', ['due_soon', 'overdue', 'warranty_expiring']);
+export const notificationKind = pgEnum('notification_kind', [
+  'due_soon',
+  'overdue',
+  'warranty_expiring',
+  'document_expiring',
+  'document_expired',
+]);
 
 /**
  * Avisos gerados pelo job diário. A chave única (usuário, assunto, tipo, data)
  * garante que ninguém recebe o mesmo aviso duas vezes, mesmo se o job rodar de novo.
- * O assunto é uma tarefa, um equipamento ou um registro de serviço (garantia).
+ * O assunto é uma tarefa, um equipamento, um registro de serviço (garantia) ou um documento.
  */
 export const notifications = pgTable(
   'notifications',
@@ -370,6 +376,7 @@ export const notifications = pgTable(
     taskId: uuid().references(() => maintenanceTasks.id, { onDelete: 'cascade' }),
     equipmentId: uuid().references(() => equipment.id, { onDelete: 'cascade' }),
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'cascade' }),
+    documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'cascade' }),
     kind: notificationKind().notNull(),
     dueDate: date({ mode: 'string' }).notNull(),
     readAt: timestamp({ withTimezone: true }),

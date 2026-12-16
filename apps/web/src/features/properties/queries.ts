@@ -13,6 +13,7 @@ import type {
   UpdatePropertyInput,
   UpdateTaskInput,
   WarrantyItem,
+  ExpiringDocument,
 } from '@zelo/shared';
 import { api } from '@/lib/api';
 
@@ -52,6 +53,7 @@ export const overviewQuery = queryOptions({
       overdue: AgendaItem[];
       upcoming: AgendaItem[];
       warranties: WarrantyItem[];
+      documents: ExpiringDocument[];
     }>('GET', '/overview'),
 });
 

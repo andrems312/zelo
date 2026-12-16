@@ -5,16 +5,26 @@ import {
   addDays,
   addInterval,
   addMonths,
+  DOCUMENT_SOON_DAYS,
   taskStatus,
   todayIn,
   WARRANTY_SOON_DAYS,
   type AgendaItem,
   type WarrantyItem,
   type Category,
+  type DocumentType,
+  type ExpiringDocument,
   type IsoDate,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { equipment, maintenanceTasks, properties, propertyMembers, serviceRecords } from '../../db/schema';
+import {
+  equipment,
+  maintenanceTasks,
+  properties,
+  propertyDocuments,
+  propertyMembers,
+  serviceRecords,
+} from '../../db/schema';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
 /** Máximo de ocorrências futuras por tarefa (evita que tarefas semanais lotem a agenda). */
@@ -110,11 +120,13 @@ export const agendaRoutes: FastifyPluginAsyncZod = async (app) => {
       .map((t) => item(t, t.nextDueDate, today, false));
 
     const warranties = await expiringWarranties(db, user.id, today);
+    const documents = await expiringDocuments(db, user.id, today);
 
     return {
       today,
       propertyCount,
       warranties,
+      documents,
       totals: { tasks: tasks.length, overdue: overdue.length, next7: upcoming.filter((i) => i.dueDate <= addDays(today, 7)).length, next30: upcoming.length },
       overdue,
       upcoming,
@@ -157,4 +169,27 @@ async function expiringWarranties(db: Db, userId: string, today: IsoDate): Promi
     ...equip.map((e) => ({ ...e, kind: 'equipment' as const, warrantyUntil: e.warrantyUntil! })),
     ...services.map((r) => ({ ...r, kind: 'service' as const, warrantyUntil: r.warrantyUntil! })),
   ].sort((a, b) => a.warrantyUntil.localeCompare(b.warrantyUntil));
+}
+
+/** Documentos não arquivados já vencidos ou que vencem nos próximos 60 dias. */
+async function expiringDocuments(db: Db, userId: string, today: IsoDate): Promise<ExpiringDocument[]> {
+  const rows = await db
+    .select({
+      id: propertyDocuments.id,
+      propertyId: properties.id,
+      propertyName: properties.name,
+      type: propertyDocuments.type,
+      title: propertyDocuments.title,
+      expiresOn: propertyDocuments.expiresOn,
+    })
+    .from(propertyDocuments)
+    .innerJoin(
+      propertyMembers,
+      and(eq(propertyMembers.propertyId, propertyDocuments.propertyId), eq(propertyMembers.userId, userId)),
+    )
+    .innerJoin(properties, eq(properties.id, propertyDocuments.propertyId))
+    .where(and(isNull(propertyDocuments.archivedAt), lte(propertyDocuments.expiresOn, addDays(today, DOCUMENT_SOON_DAYS))))
+    .orderBy(asc(propertyDocuments.expiresOn))
+    .limit(20);
+  return rows.map((r) => ({ ...r, type: r.type as DocumentType, expiresOn: r.expiresOn! }));
 }
