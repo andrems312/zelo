@@ -689,6 +689,93 @@ describe('dossiê', () => {
     expect((await anon.get(fileUrl(photo.id))).statusCode).toBe(404);
   });
 
+  it('a página pública mostra a fotografia e aponta o que mudou desde a emissão', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    await owner.patch(p, { registryNumber: '11.111', street: 'Rua A' });
+    const insurance = (await owner.post(`${p}/documents`, { type: 'insurance', title: 'Seguro residencial', expiresOn: '2099-01-01' }))
+      .json().document;
+    const insuranceFile = (await owner.upload(`${p}/attachments?documentId=${insurance.id}`, PDF, 'apolice.pdf')).json().attachment;
+    const plan = (await owner.post(`${p}/documents`, { type: 'floor_plan', title: 'Planta aprovada' })).json().document;
+    const heater = (await owner.post(`${p}/equipment`, { name: 'Aquecedor', category: 'gas', brand: 'Rinnai' })).json().equipment;
+    const pump = (await owner.post(`${p}/equipment`, { name: 'Bomba', category: 'hydraulic', brand: 'Dancor' })).json().equipment;
+    const fan = (await owner.post(`${p}/equipment`, { name: 'Ventilador', category: 'climate' })).json().equipment;
+
+    const full = (await owner.post(`${p}/dossiers`, { includePhotos: false, includeIdentity: true })).json().dossier as Dossier;
+    const plain = (await owner.post(`${p}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    const anon = await t.client();
+    const content = async (code: string) =>
+      ((await anon.get(`/api/public/dossiers/${code}`)).json().dossier as Extract<PublicDossier, { status: 'active' }>).content!;
+
+    const fresh = await content(full.code);
+    expect(fresh).toMatchObject({
+      intact: true,
+      hash: full.manifest!.hash,
+      identity: { registryNumber: '11.111', street: 'Rua A' },
+      identityChanged: [],
+      ownership: [{ kind: 'registered' }],
+      added: { documents: 0, equipment: 0, transfers: 0 },
+    });
+    expect(fresh.documents.map((d) => [d.title, d.change, d.validity, d.files])).toEqual([
+      ['Planta aprovada', 'unchanged', 'none', 0],
+      ['Seguro residencial', 'unchanged', 'valid', 1],
+    ]);
+    expect(fresh.equipment.map((e) => [e.name, e.change])).toEqual([
+      ['Aquecedor', 'unchanged'],
+      ['Bomba', 'unchanged'],
+      ['Ventilador', 'unchanged'],
+    ]);
+    // Sem a identificação no dossiê, a página não a mostra.
+    expect((await content(plain.code)).identity).toBeNull();
+
+    // A vida do imóvel segue: renovações, trocas, arquivamentos, novidades e uma venda.
+    await owner.patch(`/api/documents/${insurance.id}`, { expiresOn: '2100-01-01' });
+    await owner.delete(`/api/attachments/${insuranceFile.id}`);
+    await owner.post(`/api/documents/${plan.id}/archive`);
+    await owner.post(`${p}/documents`, { type: 'other', title: 'Laudo novo' });
+    await owner.post(`/api/equipment/${heater.id}/retire`, { retiredOn: today, reason: 'broken' });
+    await owner.patch(`/api/equipment/${pump.id}`, { brand: 'Schneider' });
+    expect((await owner.delete(`/api/equipment/${fan.id}`)).statusCode).toBe(204);
+    await owner.post(`${p}/equipment`, { name: 'Aquecedor novo', category: 'gas' });
+    await owner.patch(p, { registryNumber: '22.222' });
+    await owner.post(`${p}/transfer`, { email: 'comprador@exemplo.com' });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const buyer = await account('comprador@exemplo.com');
+    await buyer.post('/api/invites/accept', { token });
+
+    const later = await content(full.code);
+    expect(later.intact).toBe(true);
+    expect(later.documents.map((d) => [d.title, d.change, d.changedFields, d.filesChanged])).toEqual([
+      ['Planta aprovada', 'archived', [], 0],
+      ['Seguro residencial', 'changed', ['Validade'], 1],
+    ]);
+    // Mostra o que estava na emissão, não o valor novo.
+    expect(later.documents[1]!.expiresOn).toBe('2099-01-01');
+    expect(later.equipment.map((e) => [e.name, e.change, e.changedFields])).toEqual([
+      ['Aquecedor', 'retired', []],
+      ['Bomba', 'changed', ['Marca']],
+      ['Ventilador', 'removed', []],
+    ]);
+    expect(later.equipment[1]!.brand).toBe('Dancor');
+    expect(later.added).toEqual({ documents: 1, equipment: 1, transfers: 1 });
+    expect(later.identityChanged).toEqual(['Matrícula']);
+    expect(JSON.stringify(later)).not.toContain('22.222');
+    // No dossiê sem identificação, a mudança da matrícula não é revelada.
+    expect((await content(plain.code)).identityChanged).toEqual([]);
+
+    // Mexer na fotografia guardada (direto no banco) é detectado.
+    const row = (await t.db.select().from(dossiers).where(eq(dossiers.id, full.id)))[0]!;
+    await t.db
+      .update(dossiers)
+      .set({ manifest: { ...row.manifest!, ownership: [] } })
+      .where(eq(dossiers.id, full.id));
+    expect((await content(full.code)).intact).toBe(false);
+
+    // Dossiês anteriores à fotografia não têm conteúdo para comparar.
+    await t.db.update(dossiers).set({ manifest: null, manifestHash: null }).where(eq(dossiers.id, plain.id));
+    expect((await anon.get(`/api/public/dossiers/${plain.code}`)).json().dossier.content).toBeNull();
+  });
+
   it('limita a geração a 10 por hora por imóvel', async () => {
     const { owner, propertyId } = await setup();
     for (let i = 0; i < 10; i++) {

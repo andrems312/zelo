@@ -38,7 +38,7 @@ import type { Storage } from '../../lib/storage';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { propertyIdentity } from '../properties/service';
 import { verifyProperty } from '../records/seal';
-import { buildManifest, manifestHash } from './manifest';
+import { buildManifest, compareManifest, manifestHash } from './manifest';
 import { renderDossierPdf } from './pdf';
 
 const idParams = z.object({ id: z.uuid() });
@@ -436,6 +436,15 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           newerRecords: Math.max(0, total - row.recordsCount),
           expiresAt: row.expiresAt?.toISOString() ?? null,
           files,
+          content:
+            row.manifest && row.manifestHash
+              ? await compareManifest(db, row.propertyId, {
+                  manifest: row.manifest,
+                  hash: row.manifestHash,
+                  today: todayIn('America/Sao_Paulo'),
+                  identity: propertyIdentity(property),
+                })
+              : null,
           records: records.map((r) => ({
             seq: r.seq!,
             performedOn: r.performedOn,

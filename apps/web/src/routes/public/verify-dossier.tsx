@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Alert, Card, Logo } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
+import { DossierContent } from '@/features/sharing/public-content';
 import { publicDossierFileUrl, publicDossierQuery } from '@/features/sharing/queries';
 import { errorMessage } from '@/lib/api';
 import { formatDate } from '@/lib/format';
@@ -269,6 +270,8 @@ export function VerifyDossierPage() {
         </Alert>
       )}
 
+      {d.content && <DossierContent content={d.content} />}
+
       <Card className="mt-6">
         <div className="border-b border-stone-100 px-5 py-4 sm:px-6">
           <h2 className="font-semibold text-stone-900">Serviços no dossiê</h2>
@@ -317,6 +320,11 @@ export function VerifyDossierPage() {
           conteúdo, das fotos e notas anexadas e do selo do serviço anterior. Se qualquer coisa mudar, os selos deixam de
           conferir. O selo comprova que o registro não foi alterado; para confirmar a execução do serviço, peça as notas
           fiscais e o contato dos prestadores.
+        </p>
+        <p className="mt-2">
+          Documentos, equipamentos e proprietários não têm selo próprio: na emissão, o Zelo guardou uma fotografia deles,
+          com a impressão digital de cada arquivo. Esta página compara essa fotografia com o imóvel de hoje e aponta o que
+          mudou, sem mostrar os valores novos.
         </p>
       </section>
     </Shell>

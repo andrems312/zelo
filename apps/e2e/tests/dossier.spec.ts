@@ -41,18 +41,27 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
   await expect(visitor.getByRole('heading', { name: 'Histórico autêntico e sem alterações' })).toBeVisible();
   await expect(visitor.getByText('Troca do chuveiro')).toBeVisible();
   await expect(visitor.getByText(/^até /)).toBeVisible();
+  await expect(visitor.getByText('Documentos, equipamentos e proprietários continuam como estavam na emissão.')).toBeVisible();
+  await expect(visitor.getByRole('list', { name: 'Passagens de proprietário' })).toContainText('Cadastro no Zelo');
+
+  // Um documento guardado depois da emissão aparece como novidade.
+  await api(page.request, 'POST', `/properties/${propertyId}/documents`, { type: 'insurance', title: 'Seguro novo' });
+  await visitor.reload();
+  await expect(visitor.getByText('O que mudou desde a emissão')).toBeVisible();
+  await expect(visitor.getByText(/1 documento novo/).first()).toBeVisible();
+  await expect(visitor.getByText('Seguro novo')).toHaveCount(0);
 
   // A visita de fora aparece na lista; o dono prorroga e libera os arquivos.
   await page.reload();
   await page.getByRole('button', { name: 'Dossiê PDF' }).click();
-  await expect(page.getByText(/link válido até .* · 1 visita/)).toBeVisible();
+  await expect(page.getByText(/link válido até .* · 2 visitas/)).toBeVisible();
   await page.getByRole('button', { name: /Prazo e arquivos do link/ }).click();
   const settings = page.getByRole('dialog', { name: /Link do dossiê/ });
   await settings.getByLabel('Prazo do link').selectOption('none');
   await settings.getByLabel(/Deixar abrir os documentos/).check();
   await settings.getByRole('button', { name: 'Salvar' }).click();
   await expect(page.getByText('Link atualizado.')).toBeVisible();
-  await expect(page.getByText(/link sem prazo · 1 visita.* · arquivos liberados/)).toBeVisible();
+  await expect(page.getByText(/link sem prazo · 2 visitas.* · arquivos liberados/)).toBeVisible();
   await visitor.reload();
   await expect(visitor.getByText('sem prazo')).toBeVisible();
 

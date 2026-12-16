@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { emailSchema } from './auth';
 import type { Category } from './catalog';
 import type { IsoDate } from './dates';
-import type { DocumentType } from './documents';
+import type { DocumentType, DocumentValidity } from './documents';
 import type { MemberRole, PropertyIdentity } from './properties';
 
 // ---------------------------------------------------------------------------
@@ -319,6 +319,58 @@ export interface PublicDossierFile {
   available: boolean;
 }
 
+/**
+ * Como um item da fotografia está hoje: igual, alterado, arquivado (documento), fora de uso
+ * (equipamento) ou removido do Zelo. Mudar é normal (um seguro renovado, um aparelho trocado);
+ * o que a página garante é mostrar a mudança.
+ */
+export type ManifestChange = 'unchanged' | 'changed' | 'archived' | 'retired' | 'removed';
+
+export interface PublicManifestDocument {
+  type: DocumentType;
+  title: string;
+  issuedOn: IsoDate | null;
+  expiresOn: IsoDate | null;
+  /** Validade calculada hoje, com as datas da emissão. */
+  validity: DocumentValidity;
+  files: number;
+  change: ManifestChange;
+  /** Nomes dos campos alterados, quando `change` é 'changed'. */
+  changedFields: string[];
+  /** Arquivos da emissão que sumiram ou mudaram. */
+  filesChanged: number;
+}
+
+export interface PublicManifestEquipment {
+  name: string;
+  category: Category;
+  brand: string | null;
+  model: string | null;
+  installedOn: IsoDate | null;
+  warrantyUntil: IsoDate | null;
+  retiredOn: IsoDate | null;
+  files: number;
+  change: ManifestChange;
+  changedFields: string[];
+  filesChanged: number;
+}
+
+/** O conteúdo da fotografia e o que mudou desde a emissão. */
+export interface PublicDossierContent {
+  /** A fotografia guardada ainda confere com a impressão digital da emissão. */
+  intact: boolean;
+  hash: string;
+  documents: PublicManifestDocument[];
+  equipment: PublicManifestEquipment[];
+  ownership: OwnershipEvent[];
+  /** Só quando o dono incluiu a identificação no dossiê. */
+  identity: PropertyIdentity | null;
+  /** Campos da identificação que mudaram (só os nomes, nunca o valor novo). */
+  identityChanged: string[];
+  /** O que entrou depois da emissão. */
+  added: { documents: number; equipment: number; transfers: number };
+}
+
 export type PublicDossier =
   | { status: 'revoked'; code: string; createdAt: string; revokedAt: string }
   | { status: 'expired'; code: string; createdAt: string; expiredAt: string }
@@ -340,4 +392,6 @@ export type PublicDossier =
       expiresAt: string | null;
       /** Vazio quando o dono não liberou os arquivos. */
       files: PublicDossierFile[];
+      /** Null nos dossiês emitidos antes da fotografia existir. */
+      content: PublicDossierContent | null;
     };

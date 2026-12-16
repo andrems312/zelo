@@ -91,6 +91,25 @@ export const propertyIdentityShape = {
 export type PropertyIdentityKey = keyof typeof propertyIdentityShape;
 export const PROPERTY_IDENTITY_KEYS = Object.keys(propertyIdentityShape) as PropertyIdentityKey[];
 
+/** Nomes dos campos de identificação, para dizer o que mudou sem mostrar o valor novo. */
+export const PROPERTY_IDENTITY_LABELS: Record<PropertyIdentityKey, string> = {
+  street: 'Rua',
+  streetNumber: 'Número',
+  complement: 'Complemento',
+  neighborhood: 'Bairro',
+  postalCode: 'CEP',
+  registryNumber: 'Matrícula',
+  registryOffice: 'Cartório',
+  municipalTaxId: 'Inscrição imobiliária',
+  privateAreaM2: 'Área privativa ou construída',
+  landAreaM2: 'Área do terreno',
+  bedrooms: 'Quartos',
+  bathrooms: 'Banheiros',
+  parkingSpaces: 'Vagas',
+  builderName: 'Construtora',
+  developmentName: 'Condomínio ou empreendimento',
+};
+
 export interface PropertyIdentity {
   street: string | null;
   streetNumber: string | null;
