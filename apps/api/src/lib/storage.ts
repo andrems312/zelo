@@ -26,6 +26,11 @@ export class FileTooLargeError extends Error {}
 
 const KEY_RE = /^[a-z0-9-]+(\/[a-z0-9-]+)*$/;
 
+/** As chaves são geradas pelo servidor; qualquer outra coisa é um erro de programação. */
+export function assertValidKey(key: string) {
+  if (!KEY_RE.test(key)) throw new Error(`Chave de armazenamento inválida: ${key}`);
+}
+
 export class LocalStorage implements Storage {
   private readonly root: string;
 
@@ -34,7 +39,7 @@ export class LocalStorage implements Storage {
   }
 
   private pathFor(key: string) {
-    if (!KEY_RE.test(key)) throw new Error(`Chave de armazenamento inválida: ${key}`);
+    assertValidKey(key);
     return path.join(this.root, ...key.split('/'));
   }
 
@@ -93,6 +98,45 @@ export class LocalStorage implements Storage {
   async deletePrefix(prefix: string) {
     await rm(this.pathFor(prefix), { recursive: true, force: true });
   }
+}
+
+/**
+ * Guarda por um tempo o resultado de `hash()`. As chaves nunca são reaproveitadas e os
+ * arquivos não são sobrescritos, então reler um arquivo remoto a cada verificação do
+ * histórico só gastaria tráfego. Adulterações no armazenamento continuam sendo detectadas,
+ * no máximo `ttlMs` depois (e o backup diário confere o SHA-256 de cada arquivo que copia).
+ */
+export function withHashCache(storage: Storage, ttlMs: number, now = () => Date.now()): Storage {
+  if (ttlMs <= 0) return storage;
+  const cache = new Map<string, { hash: string; at: number }>();
+  const MAX_ENTRIES = 50_000;
+  return {
+    put: (key, data, maxBytes) => {
+      cache.delete(key);
+      return storage.put(key, data, maxBytes);
+    },
+    get: (key) => storage.get(key),
+    async hash(key) {
+      const hit = cache.get(key);
+      if (hit && now() - hit.at < ttlMs) return hit.hash;
+      const hash = await storage.hash(key);
+      // Arquivo ausente nunca fica em cache: o relatório mostra o problema na hora.
+      if (hash === null) cache.delete(key);
+      else {
+        if (cache.size >= MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+        cache.set(key, { hash, at: now() });
+      }
+      return hash;
+    },
+    async delete(key) {
+      cache.delete(key);
+      await storage.delete(key);
+    },
+    async deletePrefix(prefix) {
+      for (const key of cache.keys()) if (key.startsWith(`${prefix}/`)) cache.delete(key);
+      await storage.deletePrefix(prefix);
+    },
+  };
 }
 
 /** Identifica o tipo pelo conteúdo (assinatura no início do arquivo), não pela extensão. */

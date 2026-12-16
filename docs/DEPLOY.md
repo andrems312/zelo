@@ -1,6 +1,6 @@
 # Colocando o Zelo no ar
 
-Este guia descreve como publicar o Zelo num servidor próprio ou numa plataforma de contêineres. Ele não depende de nenhum provedor específico: os nomes citados são exemplos, e a escolha de hospedagem, e-mail e armazenamento ainda precisa ser decidida.
+Este guia descreve como publicar o Zelo num servidor próprio ou numa plataforma de contêineres. Ele não depende de nenhum provedor específico: os nomes citados são exemplos. O plano escolhido para o beta é a AWS em São Paulo (Lightsail para servidor, banco e bucket; SES para e-mail).
 
 ## Visão geral
 
@@ -10,7 +10,8 @@ O Zelo roda como **um único contêiner**. A API serve o frontend compilado na m
 |---|---|---|
 | Contêiner `zelo` (Node.js 22) | API, frontend e fila de jobs | Sim |
 | PostgreSQL 16 | Dados, sessões e a fila de jobs (pg-boss) | Sim |
-| Disco persistente | Fotos, documentos e PDFs de dossiê (`/data/uploads`) | Sim |
+| Armazenamento de arquivos | Fotos, documentos e PDFs de dossiê: um bucket S3 (`STORAGE_DRIVER=s3`) ou um disco persistente em `/data/uploads` | Sim |
+| Bucket de backup em outra conta | Backup diário cifrado do banco e cópia dos arquivos ([BACKUP.md](BACKUP.md)) | Sim, em produção |
 | Servidor SMTP | Confirmação de e-mail, senha, lembretes, convites | Sim, em produção |
 | Proxy reverso com HTTPS | TLS, HTTP/2, compressão | Sim, em produção |
 
@@ -53,7 +54,14 @@ As migrações rodam a cada início do contêiner. Com várias réplicas subindo
 | `SMTP_HOST`, `SMTP_PORT` | `smtp.exemplo.com`, `587` | Porta 465 usa TLS direto; as demais usam STARTTLS. |
 | `SMTP_USER`, `SMTP_PASSWORD` | | Guarde como segredo da plataforma, nunca no repositório. |
 | `MAIL_FROM` | `Zelo <nao-responda@exemplo.com.br>` | Configure SPF, DKIM e DMARC no domínio do remetente. |
-| `STORAGE_DIR` | `/data/uploads` | Já vem definido na imagem. Monte um volume em `/data`. |
+| `STORAGE_DRIVER` | `s3` | `local` (padrão) guarda em `STORAGE_DIR`; `s3` guarda num bucket. |
+| `STORAGE_DIR` | `/data/uploads` | Só com `local`. Já vem definido na imagem. Monte um volume em `/data`. |
+| `S3_BUCKET`, `S3_REGION` | `zelo-anexos`, `sa-east-1` | Obrigatórios com `s3`. |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | | Segredos. Sem eles, vale a credencial da própria máquina. |
+| `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` | | Só para serviços compatíveis com S3 fora da AWS. |
+| `S3_PURGE_VERSIONS` | `true` | Excluir apaga todas as versões do arquivo (LGPD). Deixe ligado. |
+| `FILE_CHECK_CACHE_HOURS` | `24` | Prazo em que a verificação do histórico reaproveita o hash de cada arquivo. Padrão 24 com `s3`, 0 com `local`. |
+| `BACKUP_ENABLED` e `BACKUP_*` | | Backup independente. Veja [BACKUP.md](BACKUP.md). |
 | `JOBS_ENABLED` | `true` | Lembretes diários, selagem de registros e limpeza de sessões. |
 | `LOG_LEVEL` | `info` | |
 
@@ -96,34 +104,24 @@ Pontos de atenção:
 
 ## 6. Saúde e monitoramento
 
-- `GET /api/health` responde `{"status":"ok"}`. Use como verificação de prontidão e de vida.
+- `GET /api/health` consulta o banco (até 3 s) e responde `{"status":"ok"}`, ou **503** `{"status":"unavailable","checks":{"database":"down"}}` se o banco não responder. Use como verificação de prontidão e no monitor externo (UptimeRobot ou similar).
 - Os logs saem em JSON, um por linha, na saída padrão. Cookies, o cabeçalho `Authorization` e tokens em URLs de convite, de redefinição e de verificação do dossiê aparecem como `[oculto]`.
-- Vale alertar sobre: respostas 5xx, `Erro na fila de jobs` e `E-mail não enviado`.
+- Vale alertar sobre: respostas 5xx, `Erro na fila de jobs`, `E-mail não enviado`, `Backup com falhas` e `BACKUP_ENABLED desligado`.
 
 ## 7. Backups
 
-Há **duas** coisas para guardar, e uma não serve sem a outra:
+Há **duas** coisas para guardar, e uma não serve sem a outra: **o banco** e **os arquivos**.
 
-1. **O banco.** Por exemplo, um dump diário:
+Com `BACKUP_ENABLED=true`, o próprio Zelo faz isso todo dia às 3h41 (horário de Brasília): um `pg_dump` cifrado com a sua chave pública e a cópia dos arquivos novos para um bucket **em outra conta**. O passo a passo, a geração da chave e a restauração estão em [BACKUP.md](BACKUP.md).
 
-   ```bash
-   pg_dump --format=custom --file=zelo-$(date +%F).dump "$DATABASE_URL"
-   ```
-
-2. **Os arquivos** em `/data/uploads`: fotos, documentos e PDFs. Copie o volume no mesmo horário do dump.
+O backup do provedor do banco (snapshots do Lightsail ou similar) continua valendo como primeira linha; o do Zelo cobre o caso de perder a conta principal.
 
 O selo de integridade guarda o hash de cada anexo. Se o banco e os arquivos forem restaurados de momentos diferentes, a verificação do histórico vai apontar os anexos que faltam. Isso é proposital: a corrupção não passa em silêncio.
-
-**Teste a restauração** periodicamente num ambiente separado:
-
-```bash
-pg_restore --clean --no-owner -d "$RESTORE_DATABASE_URL" zelo-AAAA-MM-DD.dump
-```
 
 ## 8. Escalando
 
 - **Várias réplicas:** funcionam para a API e para os jobs, porque a fila do pg-boss evita execuções duplicadas. Duas limitações hoje:
-  - **Arquivos:** o armazenamento é em disco local, então todas as réplicas precisam do mesmo volume (um disco de rede compartilhado). A interface `Storage` (`apps/api/src/lib/storage.ts`) foi feita para receber um adaptador de armazenamento de objetos (como S3 ou R2) quando isso for autorizado.
+  - **Arquivos:** use `STORAGE_DRIVER=s3`. Com `local`, todas as réplicas precisariam do mesmo volume.
   - **Limites de tentativas:** ficam na memória de cada réplica. Com N réplicas, o limite efetivo por IP fica até N vezes maior. Os bloqueios de login por conta ficam no banco e continuam valendo entre réplicas.
 - **Jobs em processo separado:** suba as réplicas da API com `JOBS_ENABLED=false` e uma instância extra com `JOBS_ENABLED=true`.
 - **Banco:** o pool usa até 10 conexões por réplica. Ajuste o `max_connections` do Postgres, ou use um PgBouncer em modo *session*.
@@ -131,7 +129,7 @@ pg_restore --clean --no-owner -d "$RESTORE_DATABASE_URL" zelo-AAAA-MM-DD.dump
 ## 9. Atualizando
 
 1. Gere a nova imagem.
-2. Faça um backup (seção 7).
+2. Faça um backup (seção 7): `node dist/tools/backup.js run` dentro do contêiner.
 3. Troque o contêiner. As migrações rodam sozinhas no início.
 
 As migrações são aditivas sempre que possível. Se uma versão exigir uma etapa manual, as notas da versão vão avisar.
@@ -143,8 +141,9 @@ As migrações são aditivas sempre que possível. Se uma versão exigir uma eta
 - [ ] `TRUST_PROXY=true` atrás do proxy
 - [ ] SMTP configurado e testado (crie uma conta e confirme o e-mail)
 - [ ] SPF, DKIM e DMARC no domínio do remetente
-- [ ] Volume persistente em `/data`
-- [ ] Backup do banco **e** dos arquivos, com uma restauração testada
+- [ ] Anexos num bucket S3 (`STORAGE_DRIVER=s3`), ou volume persistente em `/data`
+- [ ] `BACKUP_ENABLED=true` com bucket em outra conta, regras de expiração e uma restauração testada ([BACKUP.md](BACKUP.md))
+- [ ] Monitor externo em `/api/health`
 - [ ] Alertas para 5xx e falhas de e-mail
 - [ ] Termos de uso e política de privacidade revisados por um advogado
 - [ ] Um canal de contato para relatos de segurança (veja `SECURITY.md`)

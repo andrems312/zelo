@@ -33,7 +33,7 @@ const app = await buildApp({
   },
 });
 
-const boss = config.JOBS_ENABLED ? await startJobs({ config, db, mailer: app.mailer, log: app.log }) : null;
+const boss = config.JOBS_ENABLED ? await startJobs({ config, db, mailer: app.mailer, storage: app.storage, log: app.log }) : null;
 
 async function shutdown(signal: string) {
   app.log.info(`Recebido ${signal}, encerrando...`);

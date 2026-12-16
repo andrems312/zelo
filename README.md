@@ -145,7 +145,7 @@ Cobrem o cadastro com os primeiros passos, a conclusão de uma manutenção com 
 
 ## Produção
 
-O guia completo está em [`docs/DEPLOY.md`](docs/DEPLOY.md). Ele cobre variáveis, proxy com HTTPS, backups, escala e um checklist antes de abrir ao público. O modelo de ameaças e como relatar falhas estão em [`SECURITY.md`](SECURITY.md).
+O guia completo está em [`docs/DEPLOY.md`](docs/DEPLOY.md). Ele cobre variáveis, proxy com HTTPS, armazenamento S3, backups ([`docs/BACKUP.md`](docs/BACKUP.md)), escala e um checklist antes de abrir ao público. O modelo de ameaças e como relatar falhas estão em [`SECURITY.md`](SECURITY.md).
 
 Variáveis essenciais (veja `apps/api/.env.example`):
 

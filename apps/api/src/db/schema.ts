@@ -430,3 +430,18 @@ export const dossiers = pgTable(
 
 export type PropertyInviteRow = typeof propertyInvites.$inferSelect;
 export type DossierRow = typeof dossiers.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Backup independente
+// ---------------------------------------------------------------------------
+
+/**
+ * Arquivos (anexos e PDFs de dossiê) já copiados para o bucket de backup.
+ * Sem chave estrangeira de propósito: quando o arquivo some do Zelo, a linha fica até o
+ * job de backup tirar a cópia do bucket de backup também (exclusão de dados, LGPD).
+ */
+export const backupCopies = pgTable('backup_copies', {
+  storageKey: text().primaryKey(),
+  sizeBytes: bigint({ mode: 'number' }).notNull(),
+  copiedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});

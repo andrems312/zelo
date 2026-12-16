@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import Fastify, { type FastifyError, type FastifyServerOptions } from 'fastify';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -11,7 +12,8 @@ import type { Db } from './db/client';
 import { AppError } from './lib/errors';
 import { createMailer, type Mailer } from './lib/mailer';
 import { stripNul } from './lib/sanitize';
-import { LocalStorage, type Storage } from './lib/storage';
+import type { Storage } from './lib/storage';
+import { createStorage } from './lib/storage-factory';
 import { authPlugin } from './plugins/auth';
 import { securityPlugin } from './plugins/security';
 import { authRoutes } from './modules/auth/routes';
@@ -36,6 +38,14 @@ declare module 'fastify' {
     mailer: Mailer;
     storage: Storage;
   }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number) {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Tempo esgotado (${ms} ms)`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 export interface BuildAppOptions {
@@ -69,7 +79,7 @@ export async function buildApp(opts: BuildAppOptions) {
   app.decorate('config', config);
   app.decorate('db', opts.db);
   app.decorate('mailer', opts.mailer ?? createMailer(config, app.log));
-  app.decorate('storage', opts.storage ?? new LocalStorage(config.STORAGE_DIR));
+  app.decorate('storage', opts.storage ?? createStorage(config));
 
   app.setErrorHandler<FastifyError>((err, req, reply) => {
     let body: ApiErrorBody;
@@ -121,7 +131,16 @@ export async function buildApp(opts: BuildAppOptions) {
 
   await app.register(
     async (api) => {
-      api.get('/health', async () => ({ status: 'ok' }));
+      // Confere também o banco: sem ele o Zelo não funciona, e o monitoramento precisa saber.
+      api.get('/health', async (req, reply) => {
+        try {
+          await withTimeout(opts.db.execute(sql`select 1`), 3000);
+          return { status: 'ok' };
+        } catch (err) {
+          req.log.error({ err }, 'Verificação de saúde: banco indisponível');
+          return reply.status(503).send({ status: 'unavailable', checks: { database: 'down' } });
+        }
+      });
       await api.register(authRoutes, { prefix: '/auth' });
       await api.register(accountRoutes, { prefix: '/account' });
       await api.register(propertyRoutes, { prefix: '/properties' });

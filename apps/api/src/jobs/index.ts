@@ -4,6 +4,9 @@ import { DEFAULT_TIMEZONE, SEAL_AFTER_HOURS } from '@zelo/shared';
 import type { Config } from '../config';
 import type { Db } from '../db/client';
 import type { Mailer } from '../lib/mailer';
+import type { Storage } from '../lib/storage';
+import { createBackupClient } from '../lib/storage-factory';
+import { runBackup } from '../modules/backup/run';
 import { pruneAuditEvents } from '../lib/audit';
 import { deleteExpiredSessions } from '../modules/auth/sessions';
 import { runReminderScan } from '../modules/notifications/reminders';
@@ -14,13 +17,19 @@ import { sealPendingRecords } from '../modules/records/seal';
  * outro serviço. Com várias instâncias da API, cada job agendado roda uma única vez.
  * O processo de jobs pode ser separado da API no futuro sem mudar este código.
  */
-export async function startJobs(deps: { config: Config; db: Db; mailer: Mailer; log: FastifyBaseLogger }) {
+export async function startJobs(deps: {
+  config: Config;
+  db: Db;
+  mailer: Mailer;
+  storage: Storage;
+  log: FastifyBaseLogger;
+}) {
   const { config, log } = deps;
   const boss = new PgBoss({ connectionString: config.DATABASE_URL, schema: 'pgboss' });
   boss.on('error', (err) => log.error({ err }, 'Erro na fila de jobs'));
   await boss.start();
 
-  const jobs: { name: string; cron: string; run: () => Promise<unknown> }[] = [
+  const jobs: { name: string; cron: string; expireInSeconds?: number; run: () => Promise<unknown> }[] = [
     // 7h55 no horário de Brasília: os lembretes chegam no começo do dia.
     { name: 'reminders-daily', cron: '55 7 * * *', run: () => runReminderScan(deps) },
     {
@@ -35,8 +44,24 @@ export async function startJobs(deps: { config: Config; db: Db; mailer: Mailer; 
     { name: 'records-seal', cron: '23 * * * *', run: () => sealPendingRecords(deps.db, SEAL_AFTER_HOURS) },
   ];
 
+  if (config.BACKUP_ENABLED) {
+    const backup = createBackupClient(config);
+    // 3h41 no horário de Brasília, fora do horário de uso. Pode levar mais tempo que os outros.
+    jobs.push({
+      name: 'backup-daily',
+      cron: '41 3 * * *',
+      expireInSeconds: 3 * 60 * 60,
+      run: async () => {
+        const { failures, ...summary } = await runBackup({ ...deps, backup });
+        return { ...summary, failures: failures.length };
+      },
+    });
+  } else if (config.isProduction) {
+    log.warn('BACKUP_ENABLED desligado: nenhum backup independente está sendo feito.');
+  }
+
   for (const job of jobs) {
-    await boss.createQueue(job.name);
+    await boss.createQueue(job.name, job.expireInSeconds ? { expireInSeconds: job.expireInSeconds } : undefined);
     await boss.schedule(job.name, job.cron, null, { tz: DEFAULT_TIMEZONE });
     await boss.work(job.name, async () => {
       const result = await job.run();

@@ -23,12 +23,13 @@ O Zelo guarda informações sensíveis sobre a casa das pessoas: endereço, roti
 | Arquivo malicioso | HTML disfarçado de foto, *path traversal* | Tipo checado pelo conteúdo (*magic bytes*), nome do arquivo nunca vira caminho, download com `nosniff` e CSP em *sandbox*. |
 | Adulteração do histórico | Apagar um conserto mal feito antes de vender a casa | Cadeia de selos SHA-256. A página pública de verificação mostra se a cadeia está íntegra. |
 | Vazamento por link | Token de convite ou de redefinição parando em log | Tokens de uso único, com validade e guardados só como hash. URLs com token aparecem como `[oculto]` nos logs. |
+| Perda da conta de hospedagem | Conta invadida ou apagada leva banco e snapshots | Backup diário num bucket de outra conta, com o dump cifrado por chave pública (a privada não fica no servidor) e credencial que só grava. Veja `docs/BACKUP.md`. |
 | Fórmula em CSV | `=HYPERLINK(...)` executado ao abrir a planilha | Células que começam com `= + - @` ganham um apóstrofo na exportação. |
 
 ### Fora do escopo, por ora
 
 - **Prova de data contra o próprio servidor.** O selo prova que o histórico não mudou depois de selado, mas quem controla o banco poderia recriar a cadeia inteira. Ancorar o hash da cadeia num serviço externo de carimbo de tempo, como o OpenTimestamps, fecharia essa brecha. Isso depende de autorização para usar um serviço externo.
-- **Criptografia dos arquivos em repouso** fica a cargo do disco ou do provedor de armazenamento.
+- **Criptografia dos arquivos em repouso** fica a cargo do disco ou do provedor de armazenamento (no S3, ligada por padrão). Os dumps do banco no backup são cifrados pelo próprio Zelo.
 - **Autenticação em dois fatores** ainda não existe.
 
 ## Como a revisão é feita
@@ -49,5 +50,7 @@ O Zelo guarda informações sensíveis sobre a casa das pessoas: endereço, roti
   - tentativas de login falhas somem em 30 dias;
   - IP e navegador são apagados depois de 180 dias;
   - na exclusão da conta, os eventos perdem o vínculo com a pessoa, além do IP, do navegador e do e-mail.
+- Com armazenamento S3, excluir um arquivo apaga também as versões antigas dele (`S3_PURGE_VERSIONS`).
+- Dados excluídos ainda existem no backup pelo prazo das regras de expiração (até 180 dias para o banco, 35 para os arquivos). A política de privacidade precisa dizer isso.
 - A página pública do dossiê nunca mostra valores pagos, e pode ser revogada a qualquer momento.
 - Em produção, os e-mails não são gravados em log.
