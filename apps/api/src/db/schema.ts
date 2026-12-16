@@ -244,6 +244,34 @@ export const equipment = pgTable(
 );
 
 /**
+ * Documentos do próprio imóvel (escritura, habite-se, manual, plantas, laudos...).
+ * Os arquivos ficam em `attachments`, como os de serviços e equipamentos: o mesmo envio,
+ * a mesma checagem de tipo, a mesma exclusão e o mesmo backup.
+ * Passado o prazo de correção, o documento não é apagado, só arquivado.
+ */
+export const propertyDocuments = pgTable(
+  'property_documents',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    type: text().notNull(),
+    title: text().notNull(),
+    issuedOn: date({ mode: 'string' }),
+    expiresOn: date({ mode: 'string' }),
+    notes: text(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    archivedAt: timestamp({ withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index('property_documents_property_idx').on(t.propertyId),
+    index('property_documents_expires_idx').on(t.expiresOn).where(sql`${t.archivedAt} is null`),
+  ],
+);
+
+/**
  * O histórico do imóvel: cada serviço feito, com provas.
  *
  * Depois de selado, o conteúdo não muda mais. O selo (`sealHash`) é o SHA-256 do conteúdo,
@@ -305,6 +333,7 @@ export const attachments = pgTable(
       .references(() => properties.id, { onDelete: 'cascade' }),
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'cascade' }),
     equipmentId: uuid().references(() => equipment.id, { onDelete: 'cascade' }),
+    documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'cascade' }),
     filename: text().notNull(),
     mimeType: text().notNull(),
     sizeBytes: integer().notNull(),
@@ -317,8 +346,9 @@ export const attachments = pgTable(
   (t) => [
     index('attachments_record_idx').on(t.recordId),
     index('attachments_equipment_idx').on(t.equipmentId),
+    index('attachments_document_idx').on(t.documentId),
     index('attachments_property_idx').on(t.propertyId),
-    check('attachments_single_owner', sql`num_nonnulls(${t.recordId}, ${t.equipmentId}) = 1`),
+    check('attachments_single_owner', sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}) = 1`),
   ],
 );
 
@@ -360,6 +390,7 @@ export type ProviderRow = typeof providers.$inferSelect;
 export type EquipmentRow = typeof equipment.$inferSelect;
 export type ServiceRecordRow = typeof serviceRecords.$inferSelect;
 export type AttachmentRow = typeof attachments.$inferSelect;
+export type PropertyDocumentRow = typeof propertyDocuments.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // Compartilhamento, transferência e dossiês

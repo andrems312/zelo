@@ -1,6 +1,7 @@
 export * from './auth';
 export * from './catalog';
 export * from './dates';
+export * from './documents';
 export * from './errors';
 export * from './plan';
 export * from './properties';

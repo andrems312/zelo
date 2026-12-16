@@ -10,6 +10,7 @@ import {
   PROPERTY_STORAGE_QUOTA_BYTES,
 } from '@zelo/shared';
 import { attachments, equipment, serviceRecords } from '../../db/schema';
+import { assertWithinUndoWindow, requireOpenDocument } from '../documents/routes';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { cleanFilename, FileTooLargeError, sniffMimeType } from '../../lib/storage';
@@ -20,7 +21,7 @@ import { assertNotSealed, toAttachment } from '../records/service';
 const idParams = z.object({ id: z.uuid() });
 const MB = 1024 * 1024;
 
-/** Fotos e documentos de registros de serviço e de equipamentos. */
+/** Fotos e documentos de registros de serviço, de equipamentos e dos documentos do imóvel. */
 export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
@@ -35,9 +36,9 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         params: idParams,
         querystring: z
-          .object({ recordId: z.uuid().optional(), equipmentId: z.uuid().optional() })
-          .refine((q) => Boolean(q.recordId) !== Boolean(q.equipmentId), {
-            error: 'Informe o registro ou o equipamento.',
+          .object({ recordId: z.uuid().optional(), equipmentId: z.uuid().optional(), documentId: z.uuid().optional() })
+          .refine((q) => [q.recordId, q.equipmentId, q.documentId].filter(Boolean).length === 1, {
+            error: 'Informe o registro, o equipamento ou o documento.',
           }),
       },
       config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
@@ -46,7 +47,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
       await requirePropertyRole(db, user.id, propertyId, 'editor');
-      const { recordId, equipmentId } = req.query;
+      const { recordId, equipmentId, documentId } = req.query;
 
       if (recordId) {
         const record = await db.query.serviceRecords.findFirst({
@@ -54,6 +55,8 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
         });
         if (!record) throw errors.notFound('Registro não encontrado.');
         assertNotSealed(record);
+      } else if (documentId) {
+        await requireOpenDocument(db, propertyId, documentId);
       } else {
         const item = await db.query.equipment.findFirst({
           where: and(eq(equipment.id, equipmentId!), eq(equipment.propertyId, propertyId)),
@@ -61,7 +64,11 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!item) throw errors.notFound('Equipamento não encontrado.');
       }
 
-      const owner = recordId ? eq(attachments.recordId, recordId) : eq(attachments.equipmentId, equipmentId!);
+      const owner = recordId
+        ? eq(attachments.recordId, recordId)
+        : documentId
+          ? eq(attachments.documentId, documentId)
+          : eq(attachments.equipmentId, equipmentId!);
       if ((await db.$count(attachments, owner)) >= MAX_ATTACHMENTS_PER_ITEM) {
         throw new AppError('VALIDATION_ERROR', `Cada item aceita até ${MAX_ATTACHMENTS_PER_ITEM} arquivos.`);
       }
@@ -119,6 +126,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
           propertyId,
           recordId: recordId ?? null,
           equipmentId: equipmentId ?? null,
+          documentId: documentId ?? null,
           filename: cleanFilename(file.filename, mimeType),
           mimeType,
           sizeBytes: stored.sizeBytes,
@@ -176,6 +184,8 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
       const record = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, item.recordId) });
       if (record) assertNotSealed(record);
     }
+    // Arquivo de documento: só no prazo de correção. Depois, faz parte da memória do imóvel.
+    if (item.documentId) assertWithinUndoWindow(item.createdAt, 'Este arquivo');
     await db.delete(attachments).where(eq(attachments.id, item.id));
     await storage.delete(item.storageKey);
     return reply.status(204).send();
