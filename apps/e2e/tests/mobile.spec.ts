@@ -11,7 +11,7 @@ test('no celular, as telas principais cabem na largura e a navegação funciona'
   const propertyId = await createProperty(page);
   await expectNoHorizontalScroll(page);
 
-  for (const aba of ['plano', 'historico', 'gastos', 'equipamentos', 'prestadores', 'sobre']) {
+  for (const aba of ['plano', 'historico', 'documentos', 'gastos', 'equipamentos', 'prestadores', 'sobre']) {
     await page.goto(`/app/imoveis/${propertyId}?aba=${aba}`);
     await expect(page.getByRole('heading', { name: 'Casa da Serra' })).toBeVisible();
     await expectNoHorizontalScroll(page);

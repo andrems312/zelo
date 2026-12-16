@@ -1,11 +1,13 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
   Attachment,
+  DocumentInput,
   Equipment,
   EquipmentInput,
   IntegrityReport,
   MemberRole,
   Provider,
+  PropertyDocument,
   ProviderInput,
   RecordInput,
   ServiceRecord,
@@ -49,6 +51,7 @@ function useInvalidateProof() {
         'records',
         'providers',
         'equipment',
+        'documents',
         'tasks',
         'overview',
         'notifications',
@@ -116,7 +119,7 @@ export function useDeleteAttachment() {
   return useMutation({ mutationFn: (id: string) => api('DELETE', `/attachments/${id}`), onSuccess: invalidate });
 }
 
-export type UploadTarget = { recordId: string } | { equipmentId: string };
+export type UploadTarget = { recordId: string } | { equipmentId: string } | { documentId: string };
 
 export function uploadAttachment(
   propertyId: string,
@@ -125,7 +128,12 @@ export function uploadAttachment(
   name: string,
   onProgress?: (fraction: number) => void,
 ) {
-  const query = 'recordId' in target ? `recordId=${target.recordId}` : `equipmentId=${target.equipmentId}`;
+  const query =
+    'recordId' in target
+      ? `recordId=${target.recordId}`
+      : 'documentId' in target
+        ? `documentId=${target.documentId}`
+        : `equipmentId=${target.equipmentId}`;
   return uploadFile<{ attachment: Attachment }>(`/properties/${propertyId}/attachments?${query}`, blob, name, onProgress).then(
     (r) => r.attachment,
   );
@@ -167,4 +175,40 @@ export function useSaveEquipment(propertyId: string, id?: string) {
 export function useDeleteEquipment() {
   const invalidate = useInvalidateProof();
   return useMutation({ mutationFn: (id: string) => api('DELETE', `/equipment/${id}`), onSuccess: invalidate });
+}
+
+// ---------------------------------------------------------------------------
+// Documentos do imóvel
+// ---------------------------------------------------------------------------
+
+export const documentsQuery = (propertyId: string) =>
+  queryOptions({
+    queryKey: ['documents', { propertyId }],
+    queryFn: () => api<{ documents: PropertyDocument[] }>('GET', `/properties/${propertyId}/documents`).then((r) => r.documents),
+  });
+
+export function useSaveDocument(propertyId: string, id?: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: (input: DocumentInput) =>
+      (id
+        ? api<{ document: PropertyDocument }>('PATCH', `/documents/${id}`, input)
+        : api<{ document: PropertyDocument }>('POST', `/properties/${propertyId}/documents`, input)
+      ).then((r) => r.document),
+    onSuccess: invalidate,
+  });
+}
+
+export function useArchiveDocument() {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) =>
+      api<{ document: PropertyDocument }>('POST', `/documents/${id}/${archived ? 'archive' : 'unarchive'}`).then((r) => r.document),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteDocument() {
+  const invalidate = useInvalidateProof();
+  return useMutation({ mutationFn: (id: string) => api('DELETE', `/documents/${id}`), onSuccess: invalidate });
 }

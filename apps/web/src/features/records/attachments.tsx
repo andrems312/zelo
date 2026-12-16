@@ -29,6 +29,7 @@ export interface PendingFile {
 export function usePendingFiles(existingCount = 0) {
   const [files, setFiles] = useState<PendingFile[]>([]);
   const toast = useToast();
+  const invalidate = useInvalidateAfterUpload();
   const filesRef = useRef(files);
   filesRef.current = files;
 
@@ -64,20 +65,26 @@ export function usePendingFiles(existingCount = 0) {
     setFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...data } : f)));
   }
 
-  /** Envia um por vez (celular com rede fraca agradece). Devolve quantos falharam. */
+  /**
+   * Envia um por vez (celular com rede fraca agradece). Devolve quantos falharam.
+   * Ao final, atualiza as listas: o item já foi salvo antes dos arquivos, sem eles.
+   */
   async function uploadAll(propertyId: string, target: UploadTarget) {
     let failed = 0;
+    let sent = 0;
     for (const f of filesRef.current.filter((x) => x.status !== 'done')) {
       patch(f.id, { status: 'uploading', progress: 0, error: undefined });
       try {
         const { blob, name } = await prepareFile(f.file);
         await uploadAttachment(propertyId, target, blob, name, (p) => patch(f.id, { progress: p }));
         patch(f.id, { status: 'done', progress: 1 });
+        sent++;
       } catch (err) {
         failed++;
         patch(f.id, { status: 'error', error: err instanceof FileRejected ? err.message : errorMessage(err) });
       }
     }
+    if (sent) await invalidate();
     return failed;
   }
 
@@ -101,10 +108,12 @@ export function FilePicker({
   pending,
   disabled,
   label = 'Adicionar fotos ou PDF',
+  hint = 'Fotos de antes e depois, nota fiscal, laudo.',
 }: {
   pending: ReturnType<typeof usePendingFiles>;
   disabled?: boolean;
   label?: string;
+  hint?: string;
 }) {
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -170,16 +179,25 @@ export function FilePicker({
         <ImagePlus className="size-4" aria-hidden /> {label}
       </button>
       <p className="text-xs text-stone-500">
-        Fotos de antes e depois, nota fiscal, laudo. As fotos são reduzidas no seu aparelho e a localização é removida.
+        {hint} As fotos são reduzidas no seu aparelho e a localização é removida.
       </p>
     </div>
   );
 }
 
 /** Seletor que envia na hora (para itens que já existem). */
-export function InstantUpload({ propertyId, target, existingCount }: { propertyId: string; target: UploadTarget; existingCount: number }) {
+export function InstantUpload({
+  propertyId,
+  target,
+  existingCount,
+  hint,
+}: {
+  propertyId: string;
+  target: UploadTarget;
+  existingCount: number;
+  hint?: string;
+}) {
   const pending = usePendingFiles(existingCount);
-  const invalidate = useInvalidateAfterUpload();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const waiting = pending.files.filter((f) => f.status === 'waiting').length;
@@ -187,8 +205,7 @@ export function InstantUpload({ propertyId, target, existingCount }: { propertyI
   useEffect(() => {
     if (waiting === 0 || busy) return;
     setBusy(true);
-    void pending.uploadAll(propertyId, target).then(async (failed) => {
-      await invalidate();
+    void pending.uploadAll(propertyId, target).then((failed) => {
       setBusy(false);
       if (failed) toast.error(failed === 1 ? 'Um arquivo não foi enviado.' : `${failed} arquivos não foram enviados.`);
       else toast.success('Arquivos adicionados.');
@@ -199,7 +216,7 @@ export function InstantUpload({ propertyId, target, existingCount }: { propertyI
   const failed = pending.files.filter((f) => f.status === 'error');
   return (
     <div className="space-y-2">
-      <FilePicker pending={pending} disabled={busy} />
+      <FilePicker pending={pending} disabled={busy} hint={hint} />
       {failed.length > 0 && !busy && (
         <button
           type="button"
@@ -217,7 +234,15 @@ export function InstantUpload({ propertyId, target, existingCount }: { propertyI
 // Galeria
 // ---------------------------------------------------------------------------
 
-export function AttachmentGallery({ attachments, canDelete }: { attachments: Attachment[]; canDelete: boolean }) {
+export function AttachmentGallery({
+  attachments,
+  canDelete,
+}: {
+  attachments: Attachment[];
+  /** Pode ser por arquivo: o arquivo de um documento só sai no prazo de correção. */
+  canDelete: boolean | ((a: Attachment) => boolean);
+}) {
+  const deletable = (a: Attachment) => (typeof canDelete === 'function' ? canDelete(a) : canDelete);
   const [viewing, setViewing] = useState<number | null>(null);
   const remove = useDeleteAttachment();
   const toast = useToast();
@@ -250,7 +275,7 @@ export function AttachmentGallery({ attachments, canDelete }: { attachments: Att
               >
                 <img src={attachmentUrl(a)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
               </button>
-              {canDelete && (
+              {deletable(a) && (
                 <button
                   type="button"
                   onClick={() => handleDelete(a)}
@@ -285,7 +310,7 @@ export function AttachmentGallery({ attachments, canDelete }: { attachments: Att
               >
                 <Download className="size-4" />
               </a>
-              {canDelete && (
+              {deletable(a) && (
                 <button
                   type="button"
                   onClick={() => handleDelete(a)}

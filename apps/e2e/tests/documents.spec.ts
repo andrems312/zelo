@@ -1,0 +1,45 @@
+import { expect, test } from '@playwright/test';
+import { createProperty, register, uniqueEmail } from './helpers';
+
+const PDF = Buffer.from('%PDF-1.4\n%escritura de teste\n');
+
+test('documentos: guardar com arquivo, ver a validade e arquivar', async ({ page }) => {
+  await register(page, 'Ana', uniqueEmail('documentos'));
+  const propertyId = await createProperty(page);
+  await page.goto(`/app/imoveis/${propertyId}`);
+  await page.getByRole('link', { name: 'Documentos' }).click();
+  await expect(page.getByText('A pasta do imóvel, sempre à mão')).toBeVisible();
+
+  // A sugestão já abre o formulário com o tipo e o nome preenchidos.
+  await page.getByRole('button', { name: 'Escritura' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Nome')).toHaveValue('Escritura');
+  await dialog.getByLabel('Nome').fill('Escritura de compra e venda');
+  await dialog.getByLabel('Emitido em (opcional)').fill('2020-03-10');
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'escritura.pdf', mimeType: 'application/pdf', buffer: PDF });
+  await dialog.getByRole('button', { name: 'Guardar' }).click();
+  await expect(page.getByText('Documento guardado.')).toBeVisible();
+
+  const row = page.getByRole('button', { name: /Escritura de compra e venda/ });
+  await expect(row).toContainText('emitido em 10 mar 2020');
+  await expect(row.getByLabel('Arquivos:')).toBeVisible();
+  await expect(row).toContainText(/2020\s*1$/);
+
+  // Documento com vencimento próximo mostra o aviso.
+  await page.getByRole('button', { name: 'Adicionar documento' }).click();
+  await dialog.getByLabel('Tipo').selectOption('insurance');
+  await expect(dialog.getByLabel('Nome')).toHaveValue('Apólice de seguro');
+  const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  await dialog.getByLabel('Vence em (opcional)').fill(soon);
+  await dialog.getByRole('button', { name: 'Guardar' }).click();
+  await expect(page.getByRole('button', { name: /Apólice de seguro/ })).toContainText(/Vence em 10 dias/);
+
+  // O arquivo abre a partir do documento.
+  await row.click();
+  await expect(dialog.getByRole('link', { name: 'escritura.pdf', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Arquivar' }).click();
+  await expect(page.getByText('Documento arquivado.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Escritura de compra e venda/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Arquivados (1)' }).click();
+  await expect(page.getByRole('button', { name: /Escritura de compra e venda/ })).toBeVisible();
+});

@@ -30,6 +30,7 @@ import {
 } from '@/features/properties/queries';
 import { TaskDialog, TaskFormFields, useTaskForm } from '@/features/properties/task-dialog';
 import { CategoryIcon, DueBadge, EmptyState, HealthRing, healthPercent } from '@/features/properties/ui';
+import { DocumentsTab } from '@/features/documents/documents-tab';
 import { EquipmentTab } from '@/features/records/equipment-tab';
 import { HistoryTab } from '@/features/records/history-tab';
 import { ProvidersTab } from '@/features/records/providers-tab';
@@ -135,6 +136,7 @@ export function PropertyDetailPage() {
           [
             ['plano', 'Plano'],
             ['historico', 'Histórico'],
+            ['documentos', 'Documentos'],
             ['gastos', 'Gastos'],
             ['equipamentos', 'Equipamentos'],
             ['prestadores', 'Prestadores'],
@@ -160,6 +162,7 @@ export function PropertyDetailPage() {
 
       {tab === 'plano' && <PlanTab property={p} canEdit={canEdit} />}
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={canEdit} />}
+      {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={canEdit} />}
       {tab === 'gastos' && <FinanceTab propertyId={p.id} />}
       {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'prestadores' && <ProvidersTab propertyId={p.id} canEdit={canEdit} />}
