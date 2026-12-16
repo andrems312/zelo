@@ -92,6 +92,13 @@
       "when": 1797442726099,
       "tag": "0012_property_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797443189942,
+      "tag": "0013_dossier_manifest",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, Clock, LogOut, Mail, Send, Trash2, UserPlus } from 'lucide-react';
+import { ArrowRightLeft, Clock, Home, KeyRound, LogOut, Mail, Send, Trash2, UserPlus } from 'lucide-react';
 import {
   createInviteInput,
   createTransferInput,
@@ -20,11 +20,12 @@ import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { formatRelative } from '@/lib/format';
+import { formatDate, formatRelative } from '@/lib/format';
 import { useForm } from '@/lib/use-form';
 import {
   invitesQuery,
   membersQuery,
+  ownershipQuery,
   useChangeRole,
   useInvite,
   useRemoveMember,
@@ -295,6 +296,56 @@ export function PeopleDialog({
         }
       />
     </>
+  );
+}
+
+/**
+ * As passagens de dono no Zelo, como as averbações de uma matrícula: o cadastro e cada
+ * transferência aceita. Só datas: quem foi dono antes não aparece para quem veio depois.
+ */
+export function OwnershipCard({ property }: { property: PropertySummary }) {
+  const history = useQuery(ownershipQuery(property.id));
+  if (!history.isSuccess || history.data.length === 0) return null;
+  const owners = history.data.length;
+
+  return (
+    <Card>
+      <CardHeader
+        title="Histórico de proprietários"
+        description={
+          owners === 1
+            ? 'O imóvel está com o mesmo proprietário desde o cadastro no Zelo.'
+            : `O histórico passou por ${owners} proprietários no Zelo, sempre com os selos intactos.`
+        }
+      />
+      <ol className="space-y-3 px-5 py-4 sm:px-6" aria-label="Passagens de proprietário">
+        {history.data.map((event, i) => {
+          const Icon = event.kind === 'registered' ? Home : KeyRound;
+          const current = i === owners - 1;
+          return (
+            <li key={`${event.kind}-${event.at}`} className="flex items-center gap-3 text-sm">
+              <span
+                className={cn(
+                  'grid size-8 shrink-0 place-items-center rounded-full',
+                  current ? 'bg-brand-50 text-brand-700' : 'bg-stone-100 text-stone-500',
+                )}
+              >
+                <Icon className="size-4" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-stone-900">
+                  {event.kind === 'registered' ? 'Cadastrado no Zelo' : `Transferido ao ${i + 1}º proprietário`}
+                </span>
+                <span className="block text-[13px] text-stone-500">
+                  {formatDate(event.at)}
+                  {current && ' · proprietário atual'}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </Card>
   );
 }
 

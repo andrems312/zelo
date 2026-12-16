@@ -43,7 +43,7 @@ import { ProvidersTab } from '@/features/records/providers-tab';
 import { meQuery } from '@/features/auth/queries';
 import { DossierDialog } from '@/features/sharing/dossier';
 import { FinanceTab } from '@/features/sharing/finance-tab';
-import { LeaveCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
+import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { usePageTitle } from '@/lib/page-title';
@@ -446,6 +446,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
         )}
       </form>
 
+      <OwnershipCard property={property} />
       {property.role === 'owner' && <TransferCard property={property} />}
       {property.role !== 'owner' && me.data && <LeaveCard property={property} userId={me.data.id} />}
 

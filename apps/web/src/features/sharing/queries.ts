@@ -7,6 +7,7 @@ import type {
   FinanceSummary,
   InvitePreview,
   InviteRole,
+  OwnershipEvent,
   PendingInvite,
   PropertyMember,
   PublicDossier,
@@ -23,6 +24,13 @@ export const invitesQuery = (propertyId: string) =>
   queryOptions({
     queryKey: ['invites', { propertyId }],
     queryFn: () => api<{ invites: PendingInvite[] }>('GET', `/properties/${propertyId}/invites`).then((r) => r.invites),
+  });
+
+export const ownershipQuery = (propertyId: string) =>
+  queryOptions({
+    queryKey: ['ownership', { propertyId }],
+    queryFn: () =>
+      api<{ history: OwnershipEvent[] }>('GET', `/properties/${propertyId}/ownership`).then((r) => r.history),
   });
 
 export const invitePreviewQuery = (token: string) =>

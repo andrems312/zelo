@@ -35,6 +35,7 @@ import {
 } from '../../lib/email-templates';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
+import { ownershipHistory } from './ownership';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -194,6 +195,13 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         isYou: r.userId === user.id,
       }));
       return { members };
+    });
+
+    /** Cadastro e transferências do imóvel, só com as datas: qualquer pessoa com acesso pode ver. */
+    scoped.get('/properties/:id/ownership', { schema: { params: idParams } }, async (req) => {
+      const { user } = currentAuth(req);
+      await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+      return { history: await ownershipHistory(db, req.params.id) };
     });
 
     scoped.get('/properties/:id/invites', { schema: { params: idParams } }, async (req) => {

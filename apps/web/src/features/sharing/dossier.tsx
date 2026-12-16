@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Copy, Download, FileCheck2, FileText, Lock } from 'lucide-react';
-import { formatDossierCode, type Dossier, type PropertySummary } from '@zelo/shared';
+import { Copy, Download, FileCheck2, FileText, Fingerprint, Lock } from 'lucide-react';
+import { formatDossierCode, type Dossier, type DossierManifestSummary, type PropertySummary } from '@zelo/shared';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Checkbox } from '@/components/ui/field';
@@ -17,6 +17,36 @@ import { dossierPdfUrl, dossiersQuery, useCreateDossier, useRevokeDossier } from
 
 export function verifyUrl(code: string) {
   return `${window.location.origin}/verificar/${formatDossierCode(code)}`;
+}
+
+function plural(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** O que a fotografia da emissão guardou, com o começo da impressão digital para conferir. */
+function ManifestLine({ summary }: { summary: DossierManifestSummary }) {
+  const parts = [
+    plural(summary.documents, 'documento', 'documentos'),
+    plural(summary.equipment, 'equipamento', 'equipamentos'),
+    plural(summary.files, 'arquivo', 'arquivos'),
+  ];
+  if (summary.transfers > 0) parts.push(plural(summary.transfers, 'transferência', 'transferências'));
+  return (
+    <span className="mt-0.5 flex items-center gap-1 text-xs text-stone-500">
+      <Fingerprint className="size-3.5 shrink-0 text-brand-700" aria-hidden />
+      <span>
+        Fotografia:{' '}
+        {parts.map((part) => (
+          <span key={part} className="whitespace-nowrap">
+            {part} ·{' '}
+          </span>
+        ))}
+        <span className="font-mono whitespace-nowrap" title={`Impressão digital (SHA-256): ${summary.hash}`}>
+          {summary.hash.slice(0, 12)}
+        </span>
+      </span>
+    </span>
+  );
 }
 
 function DossierRow({ dossier }: { dossier: Dossier }) {
@@ -44,6 +74,7 @@ function DossierRow({ dossier }: { dossier: Dossier }) {
           {formatBytes(dossier.sizeBytes)}
           {revoked && ' · revogado'}
         </span>
+        {dossier.manifest && <ManifestLine summary={dossier.manifest} />}
       </span>
       <span className="flex gap-1">
         <a

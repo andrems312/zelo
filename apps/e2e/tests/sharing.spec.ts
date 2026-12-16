@@ -47,6 +47,7 @@ test('transferência: o comprador vira proprietário e o vendedor fica só com l
   await page.getByLabel(/Continuar vendo o histórico/).check();
   await page.getByRole('button', { name: 'Enviar pedido de transferência' }).click();
   await expect(page.getByText('Transferência aguardando aceite')).toBeVisible();
+  await expect(page.getByText('O imóvel está com o mesmo proprietário desde o cadastro no Zelo.')).toBeVisible();
 
   const buyer = await (await browser.newContext()).newPage();
   await register(buyer, 'Compradora', buyerEmail);
@@ -58,4 +59,11 @@ test('transferência: o comprador vira proprietário e o vendedor fica só com l
   await page.reload();
   await expect(page.getByText(/Compartilhado com você · acesso só de leitura/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Transferir imóvel' })).toHaveCount(0);
+
+  // O histórico de proprietários registra a passagem, só com as datas.
+  await page.goto(`/app/imoveis/${propertyId}?aba=sobre`);
+  const owners = page.getByRole('list', { name: 'Passagens de proprietário' });
+  await expect(owners.getByRole('listitem')).toHaveCount(2);
+  await expect(owners.getByText('Transferido ao 2º proprietário')).toBeVisible();
+  await expect(owners).not.toContainText(buyerEmail);
 });

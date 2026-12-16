@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { emailSchema } from './auth';
 import type { Category } from './catalog';
 import type { IsoDate } from './dates';
+import type { DocumentType } from './documents';
 import type { MemberRole } from './properties';
 
 // ---------------------------------------------------------------------------
@@ -139,6 +140,113 @@ export function normalizeDossierCode(input: string): string | null {
   return code;
 }
 
+// ---------------------------------------------------------------------------
+// Histórico de proprietários
+// ---------------------------------------------------------------------------
+
+/**
+ * Uma passagem de mão do imóvel no Zelo: o cadastro e cada transferência aceita.
+ * Só datas, de propósito: nomes e e-mails de donos anteriores não aparecem para os seguintes.
+ */
+export interface OwnershipEvent {
+  kind: 'registered' | 'transferred';
+  /** Momento do cadastro ou do aceite da transferência (ISO 8601). */
+  at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Fotografia do dossiê (manifesto)
+// ---------------------------------------------------------------------------
+
+export const DOSSIER_MANIFEST_VERSION = 1;
+
+/** Um arquivo como estava na emissão: a impressão digital (SHA-256) prova se mudou depois. */
+export interface ManifestFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export interface ManifestDocument {
+  id: string;
+  type: DocumentType;
+  title: string;
+  issuedOn: IsoDate | null;
+  expiresOn: IsoDate | null;
+  files: ManifestFile[];
+}
+
+export interface ManifestEquipment {
+  id: string;
+  name: string;
+  category: Category;
+  brand: string | null;
+  model: string | null;
+  location: string | null;
+  installedOn: IsoDate | null;
+  warrantyUntil: IsoDate | null;
+  retiredOn: IsoDate | null;
+  files: ManifestFile[];
+}
+
+/**
+ * O que o dossiê continha no momento da emissão, além dos serviços (que já têm a corrente de selos):
+ * documentos em vigor, equipamentos com seus arquivos, as fotos impressas e as passagens de dono.
+ * A impressão digital do manifesto é o SHA-256 de `canonicalJson(manifesto)`.
+ */
+export interface DossierManifest {
+  version: number;
+  issuedAt: string;
+  records: { count: number; headHash: string | null };
+  documents: ManifestDocument[];
+  equipment: ManifestEquipment[];
+  photos: (ManifestFile & { recordId: string })[];
+  ownership: OwnershipEvent[];
+}
+
+/** Resumo da fotografia para a lista de dossiês; null nos dossiês emitidos antes dela existir. */
+export interface DossierManifestSummary {
+  hash: string;
+  documents: number;
+  equipment: number;
+  files: number;
+  transfers: number;
+}
+
+export function summarizeManifest(manifest: DossierManifest, hash: string): DossierManifestSummary {
+  const files =
+    manifest.photos.length +
+    manifest.documents.reduce((n, d) => n + d.files.length, 0) +
+    manifest.equipment.reduce((n, e) => n + e.files.length, 0);
+  return {
+    hash,
+    documents: manifest.documents.length,
+    equipment: manifest.equipment.length,
+    files,
+    transfers: manifest.ownership.filter((o) => o.kind === 'transferred').length,
+  };
+}
+
+/**
+ * JSON com as chaves em ordem alfabética e sem espaços: o mesmo conteúdo dá sempre o mesmo texto,
+ * e portanto a mesma impressão digital, mesmo depois de passar pelo banco (que reordena as chaves).
+ * A ordem das listas é preservada: ela faz parte do conteúdo.
+ */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('Número inválido no manifesto.');
+    return JSON.stringify(value) ?? 'null';
+  }
+  if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? 'null' : canonicalJson(v))).join(',')}]`;
+  const entries = Object.keys(value)
+    .filter((k) => (value as Record<string, unknown>)[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`);
+  return `{${entries.join(',')}}`;
+}
+
 export interface Dossier {
   id: string;
   code: string;
@@ -150,6 +258,7 @@ export interface Dossier {
   createdAt: string;
   createdByName: string | null;
   revokedAt: string | null;
+  manifest: DossierManifestSummary | null;
 }
 
 export interface PublicDossierRecord {

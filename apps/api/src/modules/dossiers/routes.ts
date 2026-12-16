@@ -9,6 +9,7 @@ import {
   DOSSIER_CODE_LENGTH,
   DOSSIERS_PER_HOUR,
   normalizeDossierCode,
+  summarizeManifest,
   todayIn,
   type Category,
   type Dossier,
@@ -22,6 +23,7 @@ import {
   properties,
   serviceRecords,
   users,
+  type AttachmentRow,
   type DossierRow,
 } from '../../db/schema';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
@@ -30,6 +32,7 @@ import { errors } from '../../lib/errors';
 import type { Storage } from '../../lib/storage';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { verifyProperty } from '../records/seal';
+import { buildManifest, manifestHash } from './manifest';
 import { renderDossierPdf } from './pdf';
 
 const idParams = z.object({ id: z.uuid() });
@@ -54,6 +57,7 @@ function toDossier(row: DossierRow & { createdByName: string | null }): Dossier 
     createdAt: row.createdAt.toISOString(),
     createdByName: row.createdByName,
     revokedAt: row.revokedAt?.toISOString() ?? null,
+    manifest: row.manifest && row.manifestHash ? summarizeManifest(row.manifest, row.manifestHash) : null,
   };
 }
 
@@ -138,6 +142,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         for (const f of files) fileCount.set(f.recordId!, (fileCount.get(f.recordId!) ?? 0) + 1);
 
         const photos: { data: Buffer; caption: string }[] = [];
+        const photoFiles: (AttachmentRow & { recordId: string })[] = [];
         if (includePhotos) {
           const byId = new Map(sealed.map((r) => [r.id, r]));
           const candidates = files
@@ -147,7 +152,10 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
             const data = await readAll(storage, f.storageKey, 16 * 1024 * 1024);
             const r = byId.get(f.recordId!)!;
             const [y, m, d] = r.performedOn.split('-');
-            if (data) photos.push({ data, caption: `${d}/${m}/${y} · ${r.title}` });
+            if (data) {
+              photos.push({ data, caption: `${d}/${m}/${y} · ${r.title}` });
+              photoFiles.push({ ...f, recordId: f.recordId! });
+            }
           }
         }
 
@@ -170,6 +178,12 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           headHash: head?.sealHash ?? null,
         });
 
+        const manifest = await buildManifest(db, propertyId, {
+          issuedAt: createdAt,
+          records: { count: head?.sealSeq ?? 0, headHash: head?.sealHash ?? null },
+          photos: photoFiles,
+        });
+
         const id = randomUUID();
         const storageKey = `properties/${propertyId}/dossiers/${id}`;
         const stored = await storage.put(storageKey, Readable.from(pdf), MAX_DOSSIER_BYTES);
@@ -185,6 +199,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
             includePhotos,
             storageKey,
             sizeBytes: stored.sizeBytes,
+            manifest,
+            manifestHash: manifestHash(manifest),
             createdById: user.id,
             createdAt,
           })
@@ -212,6 +228,20 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         .header('cache-control', 'private, no-store')
         .header('x-content-type-options', 'nosniff')
         .send(storage.get(item.storageKey));
+    });
+
+    /**
+     * A fotografia completa da emissão. `intact` recalcula a impressão digital a partir do que
+     * está guardado: se alguém mexesse no manifesto direto no banco, apareceria aqui.
+     */
+    scoped.get('/dossiers/:id/manifest', { schema: { params: idParams } }, async (req) => {
+      const { user } = currentAuth(req);
+      const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
+      const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
+      if (!item.manifest || !item.manifestHash) {
+        throw errors.notFound('Este dossiê foi emitido antes da fotografia do conteúdo existir.');
+      }
+      return { manifest: item.manifest, hash: item.manifestHash, intact: manifestHash(item.manifest) === item.manifestHash };
     });
 
     /** Revogar não apaga o PDF de quem já recebeu, mas a página de verificação passa a dizer que foi revogado. */

@@ -1,17 +1,21 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import {
   addDays,
+  canonicalJson,
   defaultFeatures,
   todayIn,
   type FinanceSummary,
+  type DossierManifest,
   type InvitePreview,
+  type OwnershipEvent,
   type PendingInvite,
   type PropertyMember,
   type PublicDossier,
   type ServiceRecord,
 } from '@zelo/shared';
-import { notifications, propertyInvites, serviceRecords } from '../src/db/schema';
+import { dossiers, notifications, propertyInvites, serviceRecords } from '../src/db/schema';
 import { csvCell } from '../src/modules/finance/routes';
 import { pdfText } from '../src/modules/dossiers/pdf';
 import { sealPendingRecords } from '../src/modules/records/seal';
@@ -19,6 +23,13 @@ import { runReminderScan } from '../src/modules/notifications/reminders';
 import { setupTestApp, tokenFromEmail, validUser } from './helpers';
 
 const t = setupTestApp();
+const PDF = new TextEncoder().encode('%PDF-1.4\n%manual de teste\n');
+// PNG real de 1×1 pixel: o PDF do dossiê precisa conseguir desenhar a foto.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+const sha256 = (data: Uint8Array | string) => createHash('sha256').update(data).digest('hex');
 const today = todayIn('America/Sao_Paulo');
 type Client = Awaited<ReturnType<typeof t.client>>;
 
@@ -221,6 +232,40 @@ describe('transferência', () => {
     expect((await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'x@exemplo.com' })).statusCode).toBe(403);
   });
 
+  it('o histórico de proprietários mostra o cadastro e cada transferência, só com as datas', async () => {
+    const { owner, propertyId } = await setup();
+    const before = (await owner.get(`/api/properties/${propertyId}/ownership`)).json().history as OwnershipEvent[];
+    expect(before.map((e) => e.kind)).toEqual(['registered']);
+
+    // Uma transferência cancelada e outra ainda pendente não contam.
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'desistiu@exemplo.com' });
+    const cancelled = (await owner.get(`/api/properties/${propertyId}/invites`)).json().invites as PendingInvite[];
+    await owner.delete(`/api/invites/${cancelled[0]!.id}`);
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com', keepAccess: true });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    expect((await owner.get(`/api/properties/${propertyId}/ownership`)).json().history).toHaveLength(1);
+
+    const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
+    expect((await buyer.post('/api/invites/accept', { token })).statusCode).toBe(200);
+    const res = await buyer.get(`/api/properties/${propertyId}/ownership`);
+    expect(res.statusCode).toBe(200);
+    const history = res.json().history as OwnershipEvent[];
+    expect(history.map((e) => e.kind)).toEqual(['registered', 'transferred']);
+    expect(history[0]).toEqual(before[0]);
+    expect(history[1]!.at >= history[0]!.at).toBe(true);
+    // Sem nomes nem e-mails de quem foi dono.
+    expect(JSON.stringify(history)).not.toMatch(/@|Ana|Carlos/);
+
+    // O vendedor, que ficou como leitor, também vê; quem não tem acesso, não.
+    expect((await owner.get(`/api/properties/${propertyId}/ownership`)).statusCode).toBe(200);
+    const stranger = await account('estranho@exemplo.com');
+    expect((await stranger.get(`/api/properties/${propertyId}/ownership`)).statusCode).toBe(404);
+
+    // O dossiê emitido pelo novo dono registra a passagem.
+    const dossier = (await buyer.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier;
+    expect(dossier.manifest).toMatchObject({ transfers: 1 });
+  });
+
   it('sem manter acesso, o vendedor sai; uma nova transferência substitui a anterior', async () => {
     const { owner, propertyId } = await setup();
     await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'a@exemplo.com' });
@@ -378,6 +423,81 @@ describe('dossiê', () => {
     expect((await stranger.get('/api/public/dossiers/nada')).statusCode).toBe(404);
     const list = (await owner.get(`/api/properties/${propertyId}/dossiers`)).json().dossiers;
     expect(list).toHaveLength(1);
+  });
+
+  it('guarda a fotografia do conteúdo com o SHA-256 de cada arquivo', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const doc = (await owner.post(`${p}/documents`, { type: 'owner_manual', title: 'Manual do proprietário', issuedOn: '2020-03-01' }))
+      .json().document;
+    expect((await owner.upload(`${p}/attachments?documentId=${doc.id}`, PDF, 'manual.pdf')).statusCode).toBe(201);
+    const old = (await owner.post(`${p}/documents`, { type: 'other', title: 'Laudo antigo' })).json().document;
+    await owner.post(`/api/documents/${old.id}/archive`);
+    const eq1 = (await owner.post(`${p}/equipment`, { name: 'Aquecedor', category: 'hydraulic', brand: 'Rinnai' })).json()
+      .equipment;
+    expect((await owner.upload(`${p}/attachments?equipmentId=${eq1.id}`, PDF, 'nota-aquecedor.pdf')).statusCode).toBe(201);
+    const rec = (await owner.post(`${p}/records`, { title: 'Troca do sifão', category: 'hydraulic', performedOn: today })).json()
+      .record as ServiceRecord;
+    expect((await owner.upload(`${p}/attachments?recordId=${rec.id}`, PNG, 'sifao.png')).statusCode).toBe(201);
+    await sealPendingRecords(t.db, 0);
+
+    const res = await owner.post(`${p}/dossiers`, {});
+    expect(res.statusCode).toBe(201);
+    const dossier = res.json().dossier;
+    expect(dossier.manifest).toMatchObject({ documents: 1, equipment: 1, files: 3, transfers: 0 });
+
+    const got = await owner.get(`/api/dossiers/${dossier.id}/manifest`);
+    expect(got.statusCode).toBe(200);
+    const { manifest, hash, intact } = got.json() as { manifest: DossierManifest; hash: string; intact: boolean };
+    expect(intact).toBe(true);
+    expect(hash).toBe(dossier.manifest.hash);
+    // Qualquer pessoa com o manifesto recalcula a mesma impressão digital.
+    expect(sha256(canonicalJson(manifest))).toBe(hash);
+    expect(manifest).toMatchObject({
+      version: 1,
+      issuedAt: dossier.createdAt,
+      records: { count: 1, headHash: dossier.headHash },
+      ownership: [{ kind: 'registered' }],
+    });
+    // O documento arquivado fica de fora; o arquivo vem com a impressão digital dos bytes.
+    expect(manifest.documents).toEqual([
+      {
+        id: doc.id,
+        type: 'owner_manual',
+        title: 'Manual do proprietário',
+        issuedOn: '2020-03-01',
+        expiresOn: null,
+        files: [expect.objectContaining({ name: 'manual.pdf', mimeType: 'application/pdf', sha256: sha256(PDF) })],
+      },
+    ]);
+    expect(manifest.equipment[0]).toMatchObject({ id: eq1.id, name: 'Aquecedor', brand: 'Rinnai', retiredOn: null });
+    expect(manifest.equipment[0]!.files[0]).toMatchObject({ name: 'nota-aquecedor.pdf', sha256: sha256(PDF) });
+    expect(manifest.photos).toEqual([expect.objectContaining({ recordId: rec.id, mimeType: 'image/png', sha256: sha256(PNG) })]);
+
+    // Sem fotos, a lista de fotos do manifesto fica vazia.
+    const noPhotos = (await owner.post(`${p}/dossiers`, { includePhotos: false })).json().dossier;
+    expect(noPhotos.manifest).toMatchObject({ files: 2 });
+
+    // Mexer no manifesto guardado (direto no banco) é detectado.
+    await t.db
+      .update(dossiers)
+      .set({ manifest: { ...manifest, documents: [{ ...manifest.documents[0]!, title: 'Outro' }] } })
+      .where(eq(dossiers.id, dossier.id));
+    expect((await owner.get(`/api/dossiers/${dossier.id}/manifest`)).json().intact).toBe(false);
+
+    // Dossiês anteriores à fotografia continuam funcionando, sem resumo.
+    await t.db.update(dossiers).set({ manifest: null, manifestHash: null }).where(eq(dossiers.id, noPhotos.id));
+    const list = (await owner.get(`${p}/dossiers`)).json().dossiers;
+    expect(list.find((d: { id: string }) => d.id === noPhotos.id).manifest).toBeNull();
+    expect((await owner.get(`/api/dossiers/${noPhotos.id}/manifest`)).statusCode).toBe(404);
+
+    // Só o dono vê a fotografia.
+    const { token } = await invite(owner, propertyId, 'editor@exemplo.com', 'editor');
+    const editor = await account('editor@exemplo.com');
+    await editor.post('/api/invites/accept', { token });
+    expect((await editor.get(`/api/dossiers/${dossier.id}/manifest`)).statusCode).toBe(403);
+    const stranger = await account('estranho@exemplo.com');
+    expect((await stranger.get(`/api/dossiers/${dossier.id}/manifest`)).statusCode).toBe(404);
   });
 
   it('limita a geração a 10 por hora por imóvel', async () => {

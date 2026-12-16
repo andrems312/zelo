@@ -24,6 +24,10 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Baixar PDF' }).click()]);
   expect(readFileSync((await download.path())!).subarray(0, 5).toString()).toBe('%PDF-');
 
+  // A lista guarda a fotografia da emissão, com a impressão digital.
+  await page.getByRole('button', { name: 'Voltar' }).click();
+  await expect(page.getByText(/Fotografia: 0 documentos · 0 equipamentos · 0 arquivos/)).toBeVisible();
+
   // Página pública, sem login.
   const visitor = await (await browser.newContext()).newPage();
   await visitor.goto('/verificar');
@@ -33,7 +37,6 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
   await expect(visitor.getByText('Troca do chuveiro')).toBeVisible();
 
   // Revogado, a página avisa.
-  await page.getByRole('button', { name: 'Voltar' }).click();
   await page.getByRole('button', { name: 'Revogar' }).click();
   await page.getByRole('dialog', { name: 'Revogar este dossiê?' }).getByRole('button', { name: 'Revogar' }).click();
   await expect(page.getByText('Dossiê revogado.')).toBeVisible();

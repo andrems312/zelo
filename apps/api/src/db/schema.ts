@@ -18,6 +18,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import type { DossierManifest } from '@zelo/shared';
 
 const timestamps = {
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -515,6 +516,12 @@ export const dossiers = pgTable(
     includePhotos: boolean().notNull(),
     storageKey: text().notNull(),
     sizeBytes: integer().notNull(),
+    /**
+     * Fotografia do conteúdo na emissão (documentos, equipamentos, fotos e passagens de dono,
+     * com o SHA-256 de cada arquivo) e a impressão digital dela. Null nos dossiês anteriores.
+     */
+    manifest: jsonb().$type<DossierManifest>(),
+    manifestHash: text(),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     revokedAt: timestamp({ withTimezone: true }),
