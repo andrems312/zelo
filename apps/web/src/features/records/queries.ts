@@ -3,6 +3,7 @@ import type {
   Attachment,
   DocumentInput,
   Equipment,
+  EquipmentEvent,
   EquipmentInput,
   IntegrityReport,
   MemberRole,
@@ -10,6 +11,7 @@ import type {
   PropertyDocument,
   ProviderInput,
   RecordInput,
+  RetireEquipmentInput,
   ServiceRecord,
 } from '@zelo/shared';
 import { api, uploadFile } from '@/lib/api';
@@ -168,6 +170,31 @@ export function useSaveEquipment(propertyId: string, id?: string) {
         ? api<{ equipment: Equipment }>('PATCH', `/equipment/${id}`, input)
         : api<{ equipment: Equipment }>('POST', `/properties/${propertyId}/equipment`, input)
       ).then((r) => r.equipment),
+    onSuccess: invalidate,
+  });
+}
+
+/** Ficha do equipamento: dados, serviços feitos nele e registro de alterações. */
+export interface EquipmentDetail {
+  equipment: Equipment;
+  records: ServiceRecord[];
+  events: EquipmentEvent[];
+  role: MemberRole;
+}
+
+export const equipmentDetailQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['equipment', 'detail', id],
+    queryFn: () => api<EquipmentDetail>('GET', `/equipment/${id}`),
+  });
+
+export function useRetireEquipment(id: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: (input: RetireEquipmentInput | null) =>
+      api<{ equipment: Equipment }>('POST', `/equipment/${id}/${input ? 'retire' : 'reactivate'}`, input ?? undefined).then(
+        (r) => r.equipment,
+      ),
     onSuccess: invalidate,
   });
 }

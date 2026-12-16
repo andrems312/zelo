@@ -148,7 +148,7 @@ async function expiringWarranties(db: Db, userId: string, today: IsoDate): Promi
     .from(equipment)
     .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, equipment.propertyId), eq(propertyMembers.userId, userId)))
     .innerJoin(properties, eq(properties.id, equipment.propertyId))
-    .where(and(gte(equipment.warrantyUntil, today), lte(equipment.warrantyUntil, until)));
+    .where(and(gte(equipment.warrantyUntil, today), lte(equipment.warrantyUntil, until), isNull(equipment.retiredOn)));
   const services = await db
     .select({
       id: serviceRecords.id,

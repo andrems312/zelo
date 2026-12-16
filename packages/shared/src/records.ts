@@ -116,6 +116,50 @@ export const equipmentInput = z.object({
 export type EquipmentInput = z.input<typeof equipmentInput>;
 export const updateEquipmentInput = patchSchema(equipmentInput);
 
+/** Prazo para excluir um equipamento cadastrado por engano. Depois, só tirar de uso. */
+export const EQUIPMENT_UNDO_HOURS = 48;
+
+export const RETIRE_REASONS = {
+  replaced: 'Substituído por outro',
+  broken: 'Quebrou e não teve conserto',
+  removed: 'Retirado do imóvel',
+  other: 'Outro motivo',
+} as const;
+export type RetireReason = keyof typeof RETIRE_REASONS;
+
+export const retireEquipmentInput = z.object({
+  retiredOn: isoDateSchema,
+  reason: z.enum(Object.keys(RETIRE_REASONS) as [RetireReason, ...RetireReason[]], { error: 'Escolha o motivo.' }),
+  replacedById: z.uuid().nullable().optional(),
+  note: optionalText(500, 'Observação longa demais.'),
+});
+export type RetireEquipmentInput = z.input<typeof retireEquipmentInput>;
+
+export type EquipmentEventAction = 'created' | 'updated' | 'retired' | 'reactivated' | 'file_added' | 'file_removed';
+
+/** Uma linha do registro de alterações. Em "updated", `changes` traz o antes e o depois de cada campo. */
+export interface EquipmentEvent {
+  id: string;
+  action: EquipmentEventAction;
+  changes: Record<string, { from: unknown; to: unknown }> | { filename?: string; reason?: string } | null;
+  userName: string | null;
+  createdAt: string;
+}
+
+/** Nomes dos campos de equipamento, para o registro de alterações. */
+export const EQUIPMENT_FIELD_LABELS: Record<string, string> = {
+  name: 'Nome',
+  category: 'Categoria',
+  brand: 'Marca',
+  model: 'Modelo',
+  serialNumber: 'Nº de série',
+  location: 'Onde fica',
+  installedOn: 'Comprado/instalado em',
+  warrantyUntil: 'Garantia até',
+  providerName: 'Loja ou instalador',
+  notes: 'Observações',
+};
+
 export interface Equipment {
   id: string;
   propertyId: string;
@@ -132,6 +176,20 @@ export interface Equipment {
   providerName: string | null;
   notes: string | null;
   attachments: Attachment[];
+  createdAt: string;
+  /** Ainda dentro do prazo de exclusão (48h). */
+  deletable: boolean;
+  retired: {
+    on: IsoDate;
+    reason: RetireReason;
+    note: string | null;
+    replacedById: string | null;
+    replacedByName: string | null;
+  } | null;
+  /** O equipamento que este substituiu, se houver. */
+  replaces: { id: string; name: string } | null;
+  /** Serviços não anulados ligados ao equipamento. */
+  services: { count: number; lastOn: IsoDate | null; totalCents: number };
 }
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import {
   todayIn,
   voidRecordInput,
   warrantyStatus,
+  type Category,
   type RecordKind,
   type ServiceRecord,
 } from '@zelo/shared';
@@ -323,11 +324,14 @@ const formSchema = recordInput.extend({
 export function RecordForm({
   record,
   propertyId,
+  defaults,
   onDone,
   onCancel,
 }: {
   record?: ServiceRecord;
   propertyId: string;
+  /** Valores iniciais de um serviço novo (ex.: aberto a partir da ficha de um equipamento). */
+  defaults?: { equipmentId?: string; category?: Category };
   onDone: (record: ServiceRecord) => void;
   onCancel: () => void;
 }) {
@@ -343,10 +347,10 @@ export function RecordForm({
     initial: {
       title: record?.title ?? '',
       performedOn: record?.performedOn ?? today,
-      category: record?.category ?? 'other',
+      category: record?.category ?? defaults?.category ?? 'other',
       // Serviço avulso novo: quase sempre um conserto. Registros antigos sem tipo continuam sem tipo.
       kind: record ? (record.kind ?? '') : 'repair',
-      equipmentId: record?.equipmentId ?? '',
+      equipmentId: record?.equipmentId ?? defaults?.equipmentId ?? '',
       providerId: record?.providerId ?? '',
       costCents: centsToText(record?.costCents ?? null),
       warrantyMode: record?.warrantyUntil ? 'date' : 'none',
@@ -446,7 +450,17 @@ export function RecordForm({
   );
 }
 
-export function NewRecordDialog({ propertyId, open, onClose }: { propertyId: string; open: boolean; onClose: () => void }) {
+export function NewRecordDialog({
+  propertyId,
+  open,
+  onClose,
+  defaults,
+}: {
+  propertyId: string;
+  open: boolean;
+  onClose: () => void;
+  defaults?: { equipmentId?: string; category?: Category };
+}) {
   // Remonta o formulário a cada abertura: começa sempre limpo.
   const [key, setKey] = useState(0);
   return (
@@ -460,6 +474,7 @@ export function NewRecordDialog({ propertyId, open, onClose }: { propertyId: str
       <RecordForm
         key={key}
         propertyId={propertyId}
+        defaults={defaults}
         onDone={() => {
           setKey((k) => k + 1);
           onClose();

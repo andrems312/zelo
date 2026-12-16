@@ -17,6 +17,7 @@ import { cleanFilename, FileTooLargeError, sniffMimeType } from '../../lib/stora
 import { queryBoolean } from '../../lib/sanitize';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertNotSealed, toAttachment } from '../records/service';
+import { logEquipmentEvent } from '../equipment/routes';
 
 const idParams = z.object({ id: z.uuid() });
 const MB = 1024 * 1024;
@@ -135,6 +136,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
           uploadedById: user.id,
         })
             .returning();
+          if (equipmentId) await logEquipmentEvent(tx, equipmentId, user.id, 'file_added', { filename: inserted!.filename });
           return inserted!;
         })
         .catch(async (err: unknown) => {
@@ -186,7 +188,10 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     // Arquivo de documento: só no prazo de correção. Depois, faz parte da memória do imóvel.
     if (item.documentId) assertWithinUndoWindow(item.createdAt, 'Este arquivo');
-    await db.delete(attachments).where(eq(attachments.id, item.id));
+    await db.transaction(async (tx) => {
+      await tx.delete(attachments).where(eq(attachments.id, item.id));
+      if (item.equipmentId) await logEquipmentEvent(tx, item.equipmentId, user.id, 'file_removed', { filename: item.filename });
+    });
     await storage.delete(item.storageKey);
     return reply.status(204).send();
   });

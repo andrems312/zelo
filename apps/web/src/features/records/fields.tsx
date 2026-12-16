@@ -330,7 +330,9 @@ export function EquipmentSelect({
   onChange: (id: string, category: Category | null) => void;
   error?: string;
 }) {
-  const list = useQuery(equipmentQuery(propertyId));
+  const all = useQuery(equipmentQuery(propertyId));
+  // Fora de uso não entra em serviços novos, mas continua visível no registro que já aponta para ele.
+  const list = { data: all.data?.filter((i) => !i.retired || i.id === value) };
   if (!list.data || (list.data.length === 0 && !value)) return null;
   return (
     <SelectField
@@ -339,13 +341,14 @@ export function EquipmentSelect({
       value={value}
       error={error}
       hint="O serviço entra na história do equipamento."
-      onChange={(e) => onChange(e.target.value, list.data.find((i) => i.id === e.target.value)?.category ?? null)}
+      onChange={(e) => onChange(e.target.value, list.data!.find((i) => i.id === e.target.value)?.category ?? null)}
     >
       <option value="">Nenhum em especial</option>
       {list.data.map((i) => (
         <option key={i.id} value={i.id}>
           {i.name}
           {i.location ? ` · ${i.location}` : ''}
+          {i.retired ? ' (fora de uso)' : ''}
         </option>
       ))}
     </SelectField>

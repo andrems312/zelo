@@ -14,6 +14,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 
 const timestamps = {
@@ -238,9 +239,39 @@ export const equipment = pgTable(
     warrantyUntil: date({ mode: 'string' }),
     providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
     notes: text(),
+    /**
+     * Fora de uso: o equipamento sai da lista ativa, mas a história dele (serviços,
+     * arquivos, alterações) continua no imóvel. Depois de 48h, é o único jeito de tirá-lo.
+     */
+    retiredOn: date({ mode: 'string' }),
+    retiredReason: text(),
+    retiredNote: text(),
+    /** O equipamento que entrou no lugar deste, quando foi uma substituição. */
+    replacedById: uuid().references((): AnyPgColumn => equipment.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (t) => [index('equipment_property_id_idx').on(t.propertyId), index('equipment_warranty_idx').on(t.warrantyUntil)],
+);
+
+/**
+ * Registro de alterações de cada equipamento: quem criou, editou (com o antes e o depois
+ * de cada campo), anexou ou removeu arquivos e tirou de uso. Só se acrescenta: nunca é
+ * editado nem apagado pela aplicação (some apenas junto com o equipamento ou o imóvel).
+ */
+export const equipmentEvents = pgTable(
+  'equipment_events',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    equipmentId: uuid()
+      .notNull()
+      .references(() => equipment.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    action: text().notNull(),
+    /** Campo → { from, to }, para "updated"; nome do arquivo etc. para as outras ações. */
+    changes: jsonb().$type<Record<string, unknown>>(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('equipment_events_equipment_idx').on(t.equipmentId, t.createdAt)],
 );
 
 /**

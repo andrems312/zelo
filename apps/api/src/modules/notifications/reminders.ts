@@ -102,7 +102,7 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
     .from(equipment)
     .innerJoin(propertyMembers, eq(propertyMembers.propertyId, equipment.propertyId))
     .innerJoin(users, eq(users.id, propertyMembers.userId))
-    .where(range(equipment.warrantyUntil));
+    .where(and(range(equipment.warrantyUntil), isNull(equipment.retiredOn)));
   const services = await db
     .select({ userId: users.id, timezone: users.timezone, subjectId: serviceRecords.id, until: serviceRecords.warrantyUntil })
     .from(serviceRecords)
