@@ -2,13 +2,22 @@ import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import {
   CATEGORIES,
+  DOCUMENT_TYPES,
+  documentValidity,
+  formatAddress,
   formatDossierCode,
   formatInterval,
   formatMoney,
   PROPERTY_KIND_LABEL,
+  RECORD_KINDS,
+  RETIRE_REASONS,
   taskStatus,
   type Category,
+  type DossierManifest,
   type IsoDate,
+  type PropertyIdentity,
+  type RecordKind,
+  type RetireReason,
 } from '@zelo/shared';
 import type { EquipmentRow, MaintenanceTaskRow, Property, ServiceRecordRow } from '../../db/schema';
 
@@ -21,12 +30,46 @@ export interface DossierData {
   today: IsoDate;
   tasks: MaintenanceTaskRow[];
   /** Registros selados, em ordem de selo. */
-  records: (ServiceRecordRow & { attachmentCount: number })[];
+  records: (ServiceRecordRow & { attachmentCount: number; equipmentName: string | null })[];
   unsealedCount: number;
   equipment: EquipmentRow[];
   photos: { data: Buffer; caption: string }[];
   includeCosts: boolean;
   headHash: string | null;
+  /** A fotografia da emissão: documentos, passagens de dono e, se pedida, a identificação. */
+  manifest: DossierManifest;
+  manifestHash: string;
+}
+
+/** Os tipos de serviço que mudam o imóvel: o que um comprador mais quer saber. */
+export const INTERVENTION_KINDS: readonly RecordKind[] = ['renovation', 'installation', 'replacement'];
+
+const fmtNumber = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+
+/** Linhas "rótulo · valor" da identificação, só com o que foi preenchido. */
+export function identityRows(i: PropertyIdentity, kind: string, place: string): [string, string][] {
+  const address = formatAddress(i);
+  const rows: [string, string | null][] = [
+    ['Endereço', address ? [address, place, i.postalCode ? `CEP ${i.postalCode}` : null].filter(Boolean).join(' · ') : null],
+    ['Matrícula', i.registryNumber],
+    ['Cartório de registro', i.registryOffice],
+    ['Inscrição imobiliária (IPTU)', i.municipalTaxId],
+    [kind === 'apartment' ? 'Área privativa' : 'Área construída', i.privateAreaM2 !== null ? `${fmtNumber(i.privateAreaM2)} m²` : null],
+    ['Área do terreno', i.landAreaM2 !== null ? `${fmtNumber(i.landAreaM2)} m²` : null],
+    [
+      'Cômodos',
+      [
+        i.bedrooms !== null ? `${i.bedrooms} ${i.bedrooms === 1 ? 'quarto' : 'quartos'}` : null,
+        i.bathrooms !== null ? `${i.bathrooms} ${i.bathrooms === 1 ? 'banheiro' : 'banheiros'}` : null,
+        i.parkingSpaces !== null ? `${i.parkingSpaces} ${i.parkingSpaces === 1 ? 'vaga' : 'vagas'}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ') || null,
+    ],
+    ['Construtora', i.builderName],
+    [kind === 'apartment' ? 'Condomínio' : 'Condomínio ou loteamento', i.developmentName],
+  ];
+  return rows.filter((r): r is [string, string] => Boolean(r[1]));
 }
 
 const BRAND = '#1a5c4c';
@@ -178,7 +221,7 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   const overdue = active.filter((t) => taskStatus(t.nextDueDate, d.today) === 'overdue').length;
   const valid = d.records.filter((r) => !r.voidedAt);
   const warranties = [
-    ...d.equipment.filter((e) => e.warrantyUntil && e.warrantyUntil >= d.today),
+    ...d.equipment.filter((e) => !e.retiredOn && e.warrantyUntil && e.warrantyUntil >= d.today),
     ...valid.filter((r) => r.warrantyUntil && r.warrantyUntil >= d.today),
   ].length;
   const stats: [string, string][] = [
@@ -243,9 +286,89 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
     .text(text(`Emitido em ${brDateTime(d.createdAt)} por ${d.generatedByName}.`), MARGIN, vY - 22, { width: pageWidth });
 
   // -------------------------------------------------------------------------
-  // Plano de manutenção
+  // Imóvel e proprietários
   // -------------------------------------------------------------------------
   doc.addPage();
+  heading('O imóvel e seus proprietários');
+  const identity = d.manifest.identity ? identityRows(d.manifest.identity, d.property.kind, place) : [];
+  if (identity.length) {
+    table(
+      [
+        { title: 'Identificação', width: pageWidth * 0.32 },
+        { title: '', width: pageWidth * 0.68 },
+      ],
+      identity,
+    );
+  } else {
+    doc
+      .font('Helvetica')
+      .fontSize(9.5)
+      .fillColor(MUTED)
+      .text(
+        text(
+          d.manifest.identity
+            ? 'Os dados de identificação (endereço, matrícula, áreas) ainda não foram preenchidos.'
+            : 'O endereço e os dados de registro não foram incluídos nesta emissão. Peça ao proprietário se precisar deles.',
+        ),
+        { width: pageWidth },
+      );
+    doc.moveDown(0.8);
+  }
+  const owners = d.manifest.ownership;
+  table(
+    [
+      { title: 'Passagem de proprietário', width: pageWidth * 0.68 },
+      { title: 'Data', width: pageWidth * 0.32 },
+    ],
+    owners.map((o, i) => [
+      o.kind === 'registered' ? 'Cadastro no Zelo' : `Transferência ao ${i + 1}º proprietário`,
+      brDate(o.at.slice(0, 10)),
+    ]),
+  );
+  doc
+    .font('Helvetica')
+    .fontSize(8.5)
+    .fillColor(MUTED)
+    .text(
+      text(
+        `${owners.length === 1 ? 'O imóvel está com o mesmo proprietário desde o cadastro.' : `O histórico passou por ${owners.length} proprietários, sempre com os selos intactos.`} As transferências são feitas dentro do Zelo, de conta para conta; o dossiê mostra só as datas, sem identificar os proprietários anteriores. Não substitui a matrícula do cartório.`,
+      ),
+      { width: pageWidth },
+    );
+  doc.moveDown(0.5);
+
+  // -------------------------------------------------------------------------
+  // Documentos
+  // -------------------------------------------------------------------------
+  if (d.manifest.documents.length) {
+    heading(
+      'Documentos do imóvel',
+      'Documentos guardados no Zelo na data da emissão. A impressão digital de cada arquivo permite conferir se é o mesmo que estava aqui.',
+    );
+    table(
+      [
+        { title: 'Documento', width: pageWidth * 0.36 },
+        { title: 'Emissão', width: pageWidth * 0.14 },
+        { title: 'Validade', width: pageWidth * 0.18 },
+        { title: 'Arquivos', width: pageWidth * 0.32 },
+      ],
+      d.manifest.documents.map((doc_) => {
+        const validity = documentValidity(doc_.expiresOn, d.today);
+        return [
+          `${doc_.title}\n${DOCUMENT_TYPES[doc_.type] ?? doc_.type}`,
+          brDate(doc_.issuedOn),
+          doc_.expiresOn
+            ? `${brDate(doc_.expiresOn)}${validity === 'expired' ? ' (vencido)' : validity === 'expiring' ? ' (vence em breve)' : ''}`
+            : 'sem vencimento',
+          doc_.files.length ? doc_.files.map((f) => `${f.name}\nsha ${f.sha256.slice(0, 16)}`).join('\n') : 'nenhum arquivo',
+        ];
+      }),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Plano de manutenção
+  // -------------------------------------------------------------------------
   heading(
     'Plano de manutenção',
     'Manutenções periódicas acompanhadas no Zelo, com base nas normas de manutenção de edificações e nos manuais dos sistemas do imóvel.',
@@ -272,6 +395,33 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   }
 
   // -------------------------------------------------------------------------
+  // Reformas e intervenções
+  // -------------------------------------------------------------------------
+  const interventions = valid.filter((r) => r.kind && INTERVENTION_KINDS.includes(r.kind as RecordKind));
+  if (interventions.length) {
+    heading(
+      'Reformas, instalações e trocas',
+      'Os serviços que mudaram o imóvel, separados da manutenção de rotina. Os detalhes de cada um estão no histórico, pelo número do selo.',
+    );
+    table(
+      [
+        { title: 'Data', width: pageWidth * 0.14 },
+        { title: 'Serviço', width: pageWidth * 0.5 },
+        { title: 'Prestador', width: pageWidth * 0.26 },
+        { title: 'Selo', width: pageWidth * 0.1, align: 'right' },
+      ],
+      [...interventions]
+        .sort((a, b) => b.performedOn.localeCompare(a.performedOn))
+        .map((r) => [
+          brDate(r.performedOn),
+          `${r.title}\n${[RECORD_KINDS[r.kind as RecordKind], r.equipmentName ?? category(r.category)].join(' · ')}`,
+          r.providerName ?? '—',
+          `#${r.sealSeq}`,
+        ]),
+    );
+  }
+
+  // -------------------------------------------------------------------------
   // Histórico selado
   // -------------------------------------------------------------------------
   heading(
@@ -287,7 +437,9 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   }
   for (const r of d.records) {
     const meta = [
+      r.kind ? RECORD_KINDS[r.kind as RecordKind] : null,
       category(r.category),
+      r.equipmentName,
       r.providerName,
       d.includeCosts && r.costCents !== null ? formatMoney(r.costCents) : null,
       r.warrantyUntil ? `garantia até ${brDate(r.warrantyUntil)}` : null,
@@ -335,6 +487,7 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   // Equipamentos e garantias
   // -------------------------------------------------------------------------
   if (d.equipment.length) {
+    const equipmentName = new Map(d.equipment.map((e) => [e.id, e.name]));
     heading('Equipamentos e garantias');
     table(
       [
@@ -343,11 +496,25 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
         { title: 'Instalado em', width: pageWidth * 0.18 },
         { title: 'Garantia até', width: pageWidth * 0.2 },
       ],
-      d.equipment.map((e) => [
-        `${e.name}${e.location ? `\n${e.location}` : ''}`,
+      [...d.equipment.filter((e) => !e.retiredOn), ...d.equipment.filter((e) => e.retiredOn)].map((e) => [
+        `${e.name}${e.location ? `\n${e.location}` : ''}${
+          e.retiredOn
+            ? `\nFora de uso desde ${brDate(e.retiredOn)}${
+                e.replacedById && equipmentName.has(e.replacedById)
+                  ? ` · substituído por ${equipmentName.get(e.replacedById)}`
+                  : e.retiredReason
+                    ? ` · ${RETIRE_REASONS[e.retiredReason as RetireReason] ?? ''}`
+                    : ''
+              }`
+            : ''
+        }`,
         [e.brand, e.model].filter(Boolean).join(' ') || '—',
         brDate(e.installedOn),
-        e.warrantyUntil ? `${brDate(e.warrantyUntil)}${e.warrantyUntil < d.today ? ' (vencida)' : ''}` : '—',
+        e.retiredOn
+          ? '—'
+          : e.warrantyUntil
+            ? `${brDate(e.warrantyUntil)}${e.warrantyUntil < d.today ? ' (vencida)' : ''}`
+            : '—',
       ]),
     );
   }
@@ -407,6 +574,19 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   doc.moveDown(0.6);
   doc.font('Helvetica-Bold').fontSize(9).fillColor(INK).text('Selo do último registro deste dossiê:');
   doc.font('Courier').fontSize(8).fillColor(MUTED).text(d.headHash ?? '(nenhum registro selado)', { width: pageWidth });
+  doc.moveDown(0.6);
+  doc
+    .font('Helvetica')
+    .fontSize(9.5)
+    .fillColor(INK)
+    .text(
+      text(
+        'Documentos, equipamentos, fotos e passagens de proprietário não têm selo próprio. Por isso, na emissão, o Zelo guardou uma fotografia deles, com a impressão digital SHA-256 de cada arquivo, e calculou a impressão digital da fotografia inteira:',
+      ),
+      { width: pageWidth },
+    );
+  doc.moveDown(0.3);
+  doc.font('Courier').fontSize(8).fillColor(MUTED).text(d.manifestHash, { width: pageWidth });
   doc.moveDown(0.6);
   doc
     .font('Helvetica')

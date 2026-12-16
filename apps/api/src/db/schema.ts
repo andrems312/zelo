@@ -514,6 +514,7 @@ export const dossiers = pgTable(
     recordsCount: integer().notNull(),
     includeCosts: boolean().notNull(),
     includePhotos: boolean().notNull(),
+    includeIdentity: boolean().notNull().default(false),
     storageKey: text().notNull(),
     sizeBytes: integer().notNull(),
     /**

@@ -137,6 +137,11 @@ export async function listPropertiesForUser(
   return rows.map((r) => toSummary(r.property, r.role, r));
 }
 
+/** Os dados de identificação do imóvel (endereço, registro, características, origem). */
+export function propertyIdentity(p: Property): PropertyIdentity {
+  return Object.fromEntries(PROPERTY_IDENTITY_KEYS.map((k) => [k, p[k] ?? null])) as unknown as PropertyIdentity;
+}
+
 export function toSummary(
   p: Property,
   role: MemberRole,
@@ -151,7 +156,7 @@ export function toSummary(
     builtYear: p.builtYear,
     handoverDate: p.handoverDate,
     features: p.features,
-    identity: Object.fromEntries(PROPERTY_IDENTITY_KEYS.map((k) => [k, p[k] ?? null])) as unknown as PropertyIdentity,
+    identity: propertyIdentity(p),
     role,
     memberCount: stats.memberCount ?? 1,
     createdAt: p.createdAt.toISOString(),

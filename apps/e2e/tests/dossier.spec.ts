@@ -17,6 +17,8 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
   await page.goto(`/app/imoveis/${propertyId}`);
   await page.getByRole('button', { name: 'Dossiê PDF' }).click();
   await expect(page.getByText('2 serviços selados entram no dossiê.')).toBeVisible();
+  await expect(page.getByLabel(/Incluir endereço, matrícula e áreas/)).not.toBeChecked();
+  await page.getByLabel(/Incluir endereço, matrícula e áreas/).check();
   await page.getByRole('button', { name: 'Gerar dossiê' }).click();
   await expect(page.getByText('Dossiê pronto')).toBeVisible();
   const code = (await page.getByRole('dialog').locator('.font-mono').first().textContent())!.trim();
@@ -26,6 +28,7 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
 
   // A lista guarda a fotografia da emissão, com a impressão digital.
   await page.getByRole('button', { name: 'Voltar' }).click();
+  await expect(page.getByText(/· com endereço/)).toBeVisible();
   await expect(page.getByText(/Fotografia: 0 documentos · 0 equipamentos · 0 arquivos/)).toBeVisible();
 
   // Página pública, sem login.

@@ -31,6 +31,7 @@ import { audit } from '../../lib/audit';
 import { errors } from '../../lib/errors';
 import type { Storage } from '../../lib/storage';
 import { currentAuth, requireAuth } from '../../plugins/auth';
+import { propertyIdentity } from '../properties/service';
 import { verifyProperty } from '../records/seal';
 import { buildManifest, manifestHash } from './manifest';
 import { renderDossierPdf } from './pdf';
@@ -53,6 +54,7 @@ function toDossier(row: DossierRow & { createdByName: string | null }): Dossier 
     headHash: row.headHash,
     includeCosts: row.includeCosts,
     includePhotos: row.includePhotos,
+    includeIdentity: row.includeIdentity,
     sizeBytes: row.sizeBytes,
     createdAt: row.createdAt.toISOString(),
     createdByName: row.createdByName,
@@ -104,7 +106,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const { user } = currentAuth(req);
         const propertyId = req.params.id;
         await requirePropertyRole(db, user.id, propertyId, 'owner');
-        const { includeCosts, includePhotos } = req.body;
+        const { includeCosts, includePhotos, includeIdentity } = req.body;
 
         const recent = await db.$count(
           dossiers,
@@ -162,6 +164,14 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const head = sealed.at(-1);
         const code = generateDossierCode();
         const createdAt = new Date();
+        const manifest = await buildManifest(db, propertyId, {
+          issuedAt: createdAt,
+          records: { count: head?.sealSeq ?? 0, headHash: head?.sealHash ?? null },
+          photos: photoFiles,
+          identity: includeIdentity ? propertyIdentity(property) : undefined,
+        });
+        const fingerprint = manifestHash(manifest);
+        const equipmentNames = new Map(equipmentRows.map((e) => [e.id, e.name]));
         const pdf = await renderDossierPdf({
           code,
           createdAt,
@@ -170,18 +180,18 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           property,
           today,
           tasks,
-          records: sealed.map((r) => ({ ...r, attachmentCount: fileCount.get(r.id) ?? 0 })),
+          records: sealed.map((r) => ({
+            ...r,
+            attachmentCount: fileCount.get(r.id) ?? 0,
+            equipmentName: r.equipmentId ? (equipmentNames.get(r.equipmentId) ?? null) : null,
+          })),
           unsealedCount,
           equipment: equipmentRows,
           photos,
           includeCosts,
           headHash: head?.sealHash ?? null,
-        });
-
-        const manifest = await buildManifest(db, propertyId, {
-          issuedAt: createdAt,
-          records: { count: head?.sealSeq ?? 0, headHash: head?.sealHash ?? null },
-          photos: photoFiles,
+          manifest,
+          manifestHash: fingerprint,
         });
 
         const id = randomUUID();
@@ -197,10 +207,11 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
             recordsCount: head?.sealSeq ?? 0,
             includeCosts,
             includePhotos,
+            includeIdentity,
             storageKey,
             sizeBytes: stored.sizeBytes,
             manifest,
-            manifestHash: manifestHash(manifest),
+            manifestHash: fingerprint,
             createdById: user.id,
             createdAt,
           })

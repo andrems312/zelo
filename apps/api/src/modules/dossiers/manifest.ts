@@ -7,6 +7,7 @@ import {
   type DocumentType,
   type DossierManifest,
   type ManifestFile,
+  type PropertyIdentity,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, equipment, propertyDocuments, type AttachmentRow } from '../../db/schema';
@@ -44,6 +45,7 @@ export async function buildManifest(
     issuedAt: Date;
     records: { count: number; headHash: string | null };
     photos: (AttachmentRow & { recordId: string })[];
+    identity?: PropertyIdentity;
   },
 ): Promise<DossierManifest> {
   const [documents, equipmentRows, ownership] = await Promise.all([
@@ -100,5 +102,6 @@ export async function buildManifest(
     })),
     photos: input.photos.map((p) => ({ ...toFile(p), recordId: p.recordId })),
     ownership,
+    ...(input.identity ? { identity: input.identity } : {}),
   };
 }

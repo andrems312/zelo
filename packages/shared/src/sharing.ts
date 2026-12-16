@@ -3,7 +3,7 @@ import { emailSchema } from './auth';
 import type { Category } from './catalog';
 import type { IsoDate } from './dates';
 import type { DocumentType } from './documents';
-import type { MemberRole } from './properties';
+import type { MemberRole, PropertyIdentity } from './properties';
 
 // ---------------------------------------------------------------------------
 // Compartilhamento e transferência
@@ -120,6 +120,8 @@ export const DOSSIERS_PER_HOUR = 10;
 export const createDossierInput = z.object({
   includeCosts: z.boolean().default(false),
   includePhotos: z.boolean().default(true),
+  /** Endereço, matrícula, inscrição e áreas: dados sensíveis, só entram se o dono pedir. */
+  includeIdentity: z.boolean().default(false),
 });
 export type CreateDossierInput = z.input<typeof createDossierInput>;
 
@@ -204,6 +206,8 @@ export interface DossierManifest {
   equipment: ManifestEquipment[];
   photos: (ManifestFile & { recordId: string })[];
   ownership: OwnershipEvent[];
+  /** Só quando o dono escolheu incluir a identificação no dossiê. */
+  identity?: PropertyIdentity;
 }
 
 /** Resumo da fotografia para a lista de dossiês; null nos dossiês emitidos antes dela existir. */
@@ -254,6 +258,7 @@ export interface Dossier {
   headHash: string | null;
   includeCosts: boolean;
   includePhotos: boolean;
+  includeIdentity: boolean;
   sizeBytes: number;
   createdAt: string;
   createdByName: string | null;

@@ -21,6 +21,7 @@ import { pdfText } from '../src/modules/dossiers/pdf';
 import { sealPendingRecords } from '../src/modules/records/seal';
 import { runReminderScan } from '../src/modules/notifications/reminders';
 import { setupTestApp, tokenFromEmail, validUser } from './helpers';
+import { pdfPlainText } from './pdf-text';
 
 const t = setupTestApp();
 const PDF = new TextEncoder().encode('%PDF-1.4\n%manual de teste\n');
@@ -498,6 +499,82 @@ describe('dossiê', () => {
     expect((await editor.get(`/api/dossiers/${dossier.id}/manifest`)).statusCode).toBe(403);
     const stranger = await account('estranho@exemplo.com');
     expect((await stranger.get(`/api/dossiers/${dossier.id}/manifest`)).statusCode).toBe(404);
+  });
+
+  it('o PDF traz proprietários, documentos, reformas e equipamentos fora de uso; a identificação só se pedida', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    await owner.patch(p, {
+      street: 'Rua das Hortênsias',
+      streetNumber: '45',
+      neighborhood: 'Capivari',
+      postalCode: '12460000',
+      registryNumber: '78.910',
+      privateAreaM2: 180.5,
+      bedrooms: 3,
+    });
+    const doc = (await owner.post(`${p}/documents`, { type: 'occupancy', title: 'Habite-se da prefeitura', expiresOn: '2020-01-01' }))
+      .json().document;
+    await owner.upload(`${p}/attachments?documentId=${doc.id}`, PDF, 'habite-se.pdf');
+    const old = (await owner.post(`${p}/equipment`, { name: 'Boiler antigo', category: 'hydraulic' })).json().equipment;
+    const neu = (await owner.post(`${p}/equipment`, { name: 'Aquecedor a gás', category: 'gas' })).json().equipment;
+    expect(
+      (await owner.post(`/api/equipment/${old.id}/retire`, { retiredOn: today, reason: 'replaced', replacedById: neu.id })).statusCode,
+    ).toBe(200);
+    await owner.post(`${p}/records`, {
+      title: 'Troca do boiler pelo aquecedor',
+      category: 'gas',
+      kind: 'replacement',
+      equipmentId: neu.id,
+      performedOn: today,
+      providerName: 'Gás & Cia',
+    });
+    await owner.post(`${p}/records`, { title: 'Reforma da cozinha', category: 'finishes', kind: 'renovation', performedOn: '2025-05-10' });
+    await owner.post(`${p}/records`, { title: 'Limpeza de calhas', category: 'structure', kind: 'maintenance', performedOn: today });
+    await sealPendingRecords(t.db, 0);
+
+    // Sem a identificação: aparecem as seções novas, mas não o endereço nem a matrícula.
+    const plain = (await owner.post(`${p}/dossiers`, { includePhotos: false })).json().dossier;
+    expect(plain.includeIdentity).toBe(false);
+    const text = pdfPlainText((await owner.get(`/api/dossiers/${plain.id}/pdf`)).rawPayload);
+    for (const expected of [
+      'O imóvel e seus proprietários',
+      'Cadastro no Zelo',
+      'Documentos do imóvel',
+      'Habite-se da prefeitura',
+      '(vencido)',
+      `sha ${sha256(PDF).slice(0, 16)}`,
+      'Reformas, instalações e trocas',
+      'Troca do boiler pelo aquecedor',
+      'Reforma da cozinha',
+      'Fora de uso desde',
+      'substituído por Aquecedor a gás',
+      plain.manifest.hash,
+      'não foram incluídos nesta emissão',
+    ]) {
+      expect(text, expected).toContain(expected);
+    }
+    // A manutenção de rotina fica só no histórico, não na lista de reformas.
+    const reformas = text.slice(text.indexOf('Reformas, instalações e trocas'), text.indexOf('Histórico de serviços'));
+    expect(reformas).toContain('Reforma da cozinha');
+    expect(reformas).not.toContain('Limpeza de calhas');
+    expect(text).not.toContain('Hortênsias');
+    expect(text).not.toContain('78.910');
+    const manifest = (await owner.get(`/api/dossiers/${plain.id}/manifest`)).json().manifest as DossierManifest;
+    expect(manifest.identity).toBeUndefined();
+
+    // Com a identificação, o endereço e a matrícula entram no PDF e na fotografia.
+    const full = (await owner.post(`${p}/dossiers`, { includePhotos: false, includeIdentity: true })).json().dossier;
+    expect(full.includeIdentity).toBe(true);
+    const fullText = pdfPlainText((await owner.get(`/api/dossiers/${full.id}/pdf`)).rawPayload);
+    expect(fullText).toContain('Rua das Hortênsias, 45 · Capivari');
+    expect(fullText).toContain('CEP 12460-000');
+    expect(fullText).toContain('78.910');
+    expect(fullText).toContain('180,5 m²');
+    expect(fullText).toContain('3 quartos');
+    const fullManifest = (await owner.get(`/api/dossiers/${full.id}/manifest`)).json();
+    expect(fullManifest.intact).toBe(true);
+    expect(fullManifest.manifest.identity).toMatchObject({ registryNumber: '78.910', postalCode: '12460-000' });
   });
 
   it('limita a geração a 10 por hora por imóvel', async () => {

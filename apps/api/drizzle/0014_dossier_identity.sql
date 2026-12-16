@@ -1,0 +1,1 @@
+ALTER TABLE "dossiers" ADD COLUMN "include_identity" boolean DEFAULT false NOT NULL;

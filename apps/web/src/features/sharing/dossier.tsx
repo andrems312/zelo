@@ -72,6 +72,7 @@ function DossierRow({ dossier }: { dossier: Dossier }) {
         <span className="block text-[13px] text-stone-500">
           {formatDate(dossier.createdAt)} · {dossier.recordsCount} {dossier.recordsCount === 1 ? 'serviço' : 'serviços'} ·{' '}
           {formatBytes(dossier.sizeBytes)}
+          {dossier.includeIdentity && ' · com endereço'}
           {revoked && ' · revogado'}
         </span>
         {dossier.manifest && <ManifestLine summary={dossier.manifest} />}
@@ -152,6 +153,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
   const create = useCreateDossier(property.id);
   const [includeCosts, setIncludeCosts] = useState(false);
   const [includePhotos, setIncludePhotos] = useState(true);
+  const [includeIdentity, setIncludeIdentity] = useState(false);
   const [created, setCreated] = useState<Dossier | null>(null);
 
   const sealed = records.data?.filter((r) => r.seal).length ?? 0;
@@ -159,7 +161,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
 
   async function generate() {
     try {
-      const dossier = await create.mutateAsync({ includeCosts, includePhotos });
+      const dossier = await create.mutateAsync({ includeCosts, includePhotos, includeIdentity });
       setCreated(dossier);
       toast.success('Dossiê gerado.');
     } catch (err) {
@@ -178,7 +180,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
       }}
       size="lg"
       title="Dossiê do imóvel"
-      description="Um PDF com o plano de manutenção, o histórico selado, os equipamentos e as fotos, com um código para qualquer pessoa conferir que nada foi alterado. Útil para vender, alugar ou mostrar ao seguro."
+      description="Um PDF com os proprietários, os documentos, as reformas, o plano de manutenção, o histórico selado, os equipamentos e as fotos, com um código para qualquer pessoa conferir que nada foi alterado. Útil para vender, alugar ou mostrar ao seguro."
     >
       {created ? (
         <div className="rounded-xl bg-brand-50 p-5 text-center ring-1 ring-brand-200">
@@ -220,6 +222,18 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
               label="Incluir valores gastos"
               checked={includeCosts}
               onChange={(e) => setIncludeCosts(e.target.checked)}
+            />
+            <Checkbox
+              label={
+                <>
+                  <span className="block">Incluir endereço, matrícula e áreas</span>
+                  <span className="block text-[13px] text-stone-500">
+                    Só para quem precisa desses dados, como um comprador ou o cartório.
+                  </span>
+                </>
+              }
+              checked={includeIdentity}
+              onChange={(e) => setIncludeIdentity(e.target.checked)}
             />
           </div>
           <div className="flex justify-end">
