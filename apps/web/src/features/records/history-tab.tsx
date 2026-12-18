@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Camera, FileClock, Plus, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { Paperclip, FileClock, Plus, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { RECORD_KINDS, formatMoney, type IntegrityReport, type ServiceRecord } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/misc';
@@ -164,7 +164,7 @@ export function HistoryTab({ propertyId, canEdit }: { propertyId: string; canEdi
                               .join(' · ')}
                             {r.attachments.length > 0 && (
                               <span className="ml-1.5 inline-flex items-center gap-0.5 whitespace-nowrap">
-                                <Camera className="size-3.5" aria-label="Arquivos:" /> {r.attachments.length}
+                                <Paperclip className="size-3.5" aria-label="Arquivos:" /> {r.attachments.length}
                               </span>
                             )}
                           </span>

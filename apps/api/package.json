@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts"
+    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
+    "demo": "tsx --env-file-if-exists=.env src/tools/demo.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1191.0",

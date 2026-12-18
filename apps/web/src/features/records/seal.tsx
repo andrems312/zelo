@@ -33,9 +33,9 @@ export function SealBadge({ record, className, compact }: { record: ServiceRecor
   ) : (
     <span
       className={cn(badge, 'bg-amber-50 text-amber-900 ring-amber-200', compact && 'max-sm:p-1.5', className)}
-      title="Aberto para correções"
+      title="Ainda pode ser corrigido; o selo vem em até 48 horas"
     >
-      <Hourglass className="size-3" aria-hidden /> {label('Em aberto')}
+      <Hourglass className="size-3" aria-hidden /> {label('Em correção')}
     </span>
   );
 }

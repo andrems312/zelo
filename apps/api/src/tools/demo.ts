@@ -1,0 +1,256 @@
+/**
+ * Dados de demonstração: uma conta com um apartamento já "vivido", para avaliar o Zelo
+ * sem precisar cadastrar tudo à mão.
+ *
+ *   pnpm demo                      (no desenvolvimento, usa apps/api/.env)
+ *   node dist/tools/demo.js        (na imagem Docker ou com a API compilada)
+ *
+ * Tudo passa pela própria API (as mesmas regras e validações de quem usa o app), então os
+ * dados saem coerentes: selos encadeados, plano recalculado, avisos e passaporte. Rodar de
+ * novo apaga a conta de demonstração e cria outra do zero. Recusa rodar em produção.
+ */
+import PDFDocument from 'pdfkit';
+import { eq } from 'drizzle-orm';
+import { addDays, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, todayIn } from '@zelo/shared';
+import { buildApp } from '../app';
+import { loadConfig } from '../config';
+import { createDb } from '../db/client';
+import { users } from '../db/schema';
+import { MemoryMailer } from '../lib/mailer';
+
+export const DEMO_EMAIL = 'demo@zelo.local';
+export const DEMO_PASSWORD = 'casa-azul-2026!';
+
+const config = loadConfig();
+if (config.isProduction) {
+  console.error('Os dados de demonstração não podem ser criados em produção.');
+  process.exit(2);
+}
+
+const { db, sql } = createDb(config.DATABASE_URL);
+const app = await buildApp({ config, db, mailer: new MemoryMailer(), rateLimit: false });
+let cookie = '';
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function call(method: Method, url: string, body?: unknown): Promise<any> {
+  const res = await app.inject({
+    method,
+    url: `/api${url}`,
+    payload: body as never,
+    headers: {
+      ...(cookie && { cookie }),
+      ...(method !== 'GET' && { [CSRF_HEADER]: CSRF_HEADER_VALUE, origin: config.APP_URL }),
+    },
+  });
+  const set = res.cookies.find((c) => c.name.endsWith('zelo_session'));
+  if (set) cookie = set.value ? `${set.name}=${set.value}` : '';
+  if (res.statusCode >= 400) throw new Error(`${method} ${url} → ${res.statusCode}: ${res.body}`);
+  return res.body ? res.json() : null;
+}
+
+/** PDF de uma página, para os anexos parecerem documentos de verdade quando abertos. */
+function pdf(title: string, lines: string[]): Promise<Uint8Array> {
+  return new Promise((resolve) => {
+    const doc = new PDFDocument({ size: 'A4', margin: 56 });
+    const chunks: Buffer[] = [];
+    doc.on('data', (c: Buffer) => chunks.push(c));
+    doc.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
+    doc.fontSize(9).fillColor('#a8a29e').text('DOCUMENTO FICTÍCIO · DADOS DE DEMONSTRAÇÃO DO ZELO');
+    doc.moveDown(1.5).fontSize(18).fillColor('#1c1917').text(title);
+    doc.moveDown().fontSize(11).fillColor('#44403c');
+    for (const line of lines) doc.text(line).moveDown(0.4);
+    doc.end();
+  });
+}
+
+async function upload(propertyId: string, target: string, filename: string, bytes: Uint8Array) {
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: 'application/pdf' }), filename);
+  return call('POST', `/properties/${propertyId}/attachments?${target}`, form);
+}
+
+try {
+  // Recomeçar do zero: a exclusão da conta leva junto o imóvel e os arquivos.
+  const existing = await db.query.users.findFirst({ where: eq(users.email, DEMO_EMAIL) });
+  if (existing) {
+    await call('POST', '/auth/login', { email: DEMO_EMAIL, password: DEMO_PASSWORD });
+    await call('POST', '/account/delete', { password: DEMO_PASSWORD });
+    cookie = '';
+  }
+
+  await call('POST', '/auth/register', { name: 'Ana Ribeiro', email: DEMO_EMAIL, password: DEMO_PASSWORD, acceptTerms: true });
+  await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.email, DEMO_EMAIL));
+
+  const today = todayIn('America/Sao_Paulo');
+  const ago = (days: number) => addDays(today, -days);
+  const ahead = (days: number) => addDays(today, days);
+
+  const { property } = await call('POST', '/properties', {
+    name: 'Apartamento Pinheiros',
+    kind: 'apartment',
+    city: 'São Paulo',
+    state: 'SP',
+    builtYear: 2019,
+    handoverDate: '2019-08-15',
+    features: [...defaultFeatures('apartment'), 'air_conditioning', 'gas_heater', 'water_filter'],
+    street: 'Rua dos Pinheiros',
+    streetNumber: '1200',
+    complement: 'Apto 84',
+    neighborhood: 'Pinheiros',
+    postalCode: '05422-001',
+    registryNumber: '123.456',
+    registryOffice: '10º Cartório de Registro de Imóveis de São Paulo',
+    privateAreaM2: 78,
+    bedrooms: 2,
+    bathrooms: 2,
+    parkingSpaces: 1,
+    builderName: 'Construtora Exemplo',
+    developmentName: 'Residencial Jardim das Árvores',
+  });
+  const pid: string = property.id;
+
+  // Prestadores
+  const provider = async (name: string, specialty: string, phone: string, rating: number) =>
+    (await call('POST', `/properties/${pid}/providers`, { name, specialty, phone, rating })).provider.id as string;
+  const eletricista = await provider('João Eletricista', 'electrical', '(11) 98888-1111', 5);
+  const hidraulica = await provider('Hidro Serviços Ltda.', 'hydraulic', '(11) 3333-2222', 4);
+  const clima = await provider('Clima Ar Refrigeração', 'climate', '(11) 97777-3333', 5);
+
+  // Equipamentos
+  const equip = async (body: Record<string, unknown>) => (await call('POST', `/properties/${pid}/equipment`, body)).equipment.id as string;
+  const split = await equip({
+    name: 'Ar-condicionado da sala',
+    category: 'climate',
+    brand: 'Marca Exemplo',
+    model: 'Split Inverter 12.000 BTU',
+    location: 'Sala',
+    installedOn: ago(300),
+    warrantyUntil: ahead(430),
+    providerId: clima,
+  });
+  await upload(pid, `equipmentId=${split}`, 'nota-fiscal-ar-condicionado.pdf', await pdf('Nota fiscal · Ar-condicionado', [
+    'Split Inverter 12.000 BTU, instalação inclusa.',
+    'Garantia do fabricante: 24 meses a partir da instalação.',
+  ]));
+  const heater = await equip({
+    name: 'Aquecedor a gás',
+    category: 'gas',
+    brand: 'Marca Exemplo',
+    model: 'Passagem 20 L/min',
+    location: 'Área de serviço',
+    installedOn: '2019-08-15',
+    warrantyUntil: '2021-08-15',
+  });
+  await equip({ name: 'Purificador de água', category: 'hydraulic', location: 'Cozinha', installedOn: ago(500) });
+
+  // Documentos
+  const doc = async (body: Record<string, unknown>) => (await call('POST', `/properties/${pid}/documents`, body)).document.id as string;
+  const registry = await doc({ type: 'registry', title: 'Matrícula atualizada', issuedOn: ago(200) });
+  await upload(pid, `documentId=${registry}`, 'matricula.pdf', await pdf('Certidão de matrícula', [
+    'Matrícula nº 123.456 · 10º Cartório de Registro de Imóveis de São Paulo.',
+    'Documento fictício, apenas para demonstração.',
+  ]));
+  const manual = await doc({ type: 'owner_manual', title: 'Manual do proprietário da construtora', issuedOn: '2019-08-15' });
+  await upload(pid, `documentId=${manual}`, 'manual-do-proprietario.pdf', await pdf('Manual de uso, operação e manutenção', [
+    'Prazos de garantia por sistema e rotinas de manutenção recomendadas.',
+  ]));
+  await doc({ type: 'condominium', title: 'Convenção do condomínio' });
+  await doc({ type: 'insurance', title: 'Seguro residencial', issuedOn: ago(325), expiresOn: ahead(40), notes: 'Renovar com a corretora.' });
+  await doc({ type: 'property_tax', title: 'IPTU 2026', issuedOn: ago(330) });
+
+  // Serviços já feitos (a maior parte vai ser selada logo abaixo)
+  const record = async (body: Record<string, unknown>) => (await call('POST', `/properties/${pid}/records`, body)).record.id as string;
+  const sealed: string[] = [];
+  const instalacao = await record({
+    title: 'Instalação do ar-condicionado da sala',
+    category: 'climate',
+    kind: 'installation',
+    performedOn: ago(300),
+    providerId: clima,
+    equipmentId: split,
+    costCents: 120000,
+    warrantyUntil: ahead(65),
+    description: 'Instalação com suporte, dreno e ponto elétrico dedicado. Garantia do serviço: 12 meses.',
+  });
+  sealed.push(instalacao);
+  sealed.push(
+    await record({
+      title: 'Troca do disjuntor geral',
+      category: 'electrical',
+      kind: 'replacement',
+      performedOn: ago(210),
+      providerId: eletricista,
+      costCents: 38000,
+      warrantyUntil: ahead(155),
+      description: 'Disjuntor geral desarmando com o chuveiro e o forno ligados. Trocado por um de 50 A.',
+    }),
+  );
+  const vazamento = await record({
+    title: 'Conserto de vazamento sob a pia da cozinha',
+    category: 'hydraulic',
+    kind: 'repair',
+    performedOn: ago(150),
+    providerId: hidraulica,
+    costCents: 25000,
+  });
+  await upload(pid, `recordId=${vazamento}`, 'recibo-vazamento.pdf', await pdf('Recibo · Hidro Serviços', [
+    'Troca do sifão e da vedação da válvula da pia. Valor: R$ 250,00.',
+  ]));
+  sealed.push(vazamento);
+  // Manutenções do plano já feitas: concluir a tarefa cria o registro e empurra a próxima data.
+  const { tasks } = await call('GET', `/properties/${pid}/tasks`);
+  const task = (title: string) => (tasks as { id: string; title: string }[]).find((t) => t.title === title)?.id;
+  const done = async (title: string, body: Record<string, unknown>) => {
+    const id = task(title);
+    if (!id) throw new Error(`Tarefa do catálogo não encontrada: ${title}`);
+    return (await call('POST', `/tasks/${id}/complete`, body)).recordId as string;
+  };
+  sealed.push(
+    await done('Revisão do aquecedor a gás', {
+      doneOn: ago(90),
+      equipmentId: heater,
+      costCents: 18000,
+      notes: 'Limpeza do queimador e teste de estanqueidade.',
+    }),
+  );
+  for (const id of sealed) await call('POST', `/records/${id}/seal`);
+  // A nota da instalação chegou depois do selo: vira comprovante complementar.
+  await upload(pid, `recordId=${instalacao}`, 'nota-instalacao.pdf', await pdf('Nota fiscal de serviço · Instalação', [
+    'Instalação de ar-condicionado split. Valor: R$ 1.200,00.',
+  ]));
+  // Um registro recente, ainda no prazo de correção (sem selo).
+  await record({ title: 'Rejunte do box do banheiro', category: 'finishes', kind: 'repair', performedOn: ago(1), costCents: 15000 });
+
+  await done('Limpar ralos, sifões e caixas sifonadas', { doneOn: ago(20) });
+  await done('Trocar o refil do filtro de água', { doneOn: ago(20), costCents: 9500 });
+
+  // Pendências em andamento
+  await call('POST', `/properties/${pid}/issues`, {
+    title: 'Mancha de infiltração no teto do banheiro',
+    category: 'hydraulic',
+    description: 'Provavelmente vem do apartamento de cima. Avisar o síndico.',
+    quoteCents: 85000,
+    providerId: hidraulica,
+  });
+  await call('POST', `/properties/${pid}/issues`, {
+    title: 'Tomada da cozinha esquentando',
+    category: 'electrical',
+    scheduledOn: ahead(5),
+    providerId: eletricista,
+  });
+  const { issue } = await call('POST', `/properties/${pid}/issues`, { title: 'Porta do quarto raspando no piso', category: 'finishes' });
+  await call('POST', `/issues/${issue.id}/resolve`, { performedOn: today, kind: 'repair', costCents: 9000, notes: 'Dobradiças ajustadas.' });
+
+  // Um dossiê já emitido, para ver a página pública de verificação.
+  const { dossier } = await call('POST', `/properties/${pid}/dossiers`, { includePhotos: false });
+
+  console.log('\nDados de demonstração criados.\n');
+  console.log(`  Endereço:  ${config.APP_URL}`);
+  console.log(`  E-mail:    ${DEMO_EMAIL}`);
+  console.log(`  Senha:     ${DEMO_PASSWORD}`);
+  console.log(`  Dossiê:    ${config.APP_URL}/verificar/${dossier.code}\n`);
+} finally {
+  await app.close();
+  await sql.end();
+}

@@ -7,7 +7,7 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
 const external = Object.keys(pkg.dependencies ?? {}).filter((name) => !name.startsWith('@zelo/'));
 
 await build({
-  entryPoints: ['src/server.ts', 'src/db/migrate.ts', 'src/tools/backup.ts'],
+  entryPoints: ['src/server.ts', 'src/db/migrate.ts', 'src/tools/backup.ts', 'src/tools/demo.ts'],
   outdir: 'dist',
   bundle: true,
   platform: 'node',

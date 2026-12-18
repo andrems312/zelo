@@ -2,57 +2,102 @@
 
 O Zelo é a caderneta de revisões que a casa nunca teve. Ele monta o plano de manutenção do imóvel, avisa na hora certa, guarda garantias e notas fiscais e registra cada serviço com provas. Com isso, o proprietário evita gastos com manutenção esquecida, preserva garantias e tem um histórico que valoriza o imóvel na venda ou no aluguel.
 
-## Status
+## Experimente em 5 minutos
 
-| Fase | Conteúdo | Situação |
-|---|---|---|
-| 1. Fundação | Monorepo, banco, autenticação completa, design system, layout responsivo, CI, Docker | ✅ Concluída |
-| 2. Núcleo | Imóveis, catálogo e geração do plano de manutenção, calendário, lembretes (fila de jobs) | ✅ Concluída |
-| 3. Provas | Registro de serviços, anexos, selo de integridade, equipamentos e garantias, prestadores | ✅ Concluída |
-| 4. Valor | Finanças, dossiê em PDF, compartilhamento por papéis, transferência do imóvel | ✅ Concluída |
-| 5. Acabamento | Onboarding guiado, testes de ponta a ponta, revisão de segurança, documentação de deploy | ✅ Concluída |
+Com Docker instalado, na pasta do projeto:
 
-## Arquitetura
+```bash
+docker compose up --build -d
+```
+
+```bash
+docker compose exec app node dist/tools/demo.js
+```
+
+Abra http://localhost:3333 e entre com `demo@zelo.local` e a senha `casa-azul-2026!`. A conta de demonstração já tem um apartamento com plano de manutenção, serviços selados, documentos, equipamentos, garantias, pendências, gastos e um dossiê emitido. Rodar o comando de novo recria a conta do zero. Os e-mails que o app enviar aparecem no Mailpit, em http://localhost:8025.
+
+Sem Docker, veja [Rodando localmente](#rodando-localmente).
+
+## O que o Zelo faz
+
+| Área | O que tem |
+|---|---|
+| **Plano de manutenção** | Montado a partir do que existe no imóvel, com 57 manutenções do catálogo (inspiradas nas ABNT NBR 5674 e NBR 14037). Tarefas personalizadas, pausa, conclusão com valor, prestador e garantia. |
+| **Lembretes** | Avisos no app e um e-mail-resumo diário: tarefa chegando e atrasada, garantia acabando, documento vencendo. |
+| **Histórico com provas** | Cada serviço vira um registro com tipo, equipamento, prestador, valor, garantia, fotos e notas. Depois de 48 horas, ele é selado numa corrente de hashes verificável. |
+| **Pendências** | Problemas fora do plano (vazamento, tomada solta): aberta, orçada, agendada. Ao resolver, viram um serviço no histórico. |
+| **Equipamentos** | Marca, modelo, série, local, nota, manual e garantia. Cada um tem a linha do tempo dos serviços que recebeu e pode ser tirado de uso sem perder o histórico. |
+| **Documentos** | Matrícula, escritura, habite-se, manual, ART, laudos, AVCB, seguro, IPTU. Validade com aviso antes de vencer. |
+| **Passaporte do imóvel** | Mostra quanto da documentação e da história já está guardado, item por item, com atalho para completar. É separado de "em dia", que olha só o plano. |
+| **Gastos** | Por ano, por tipo e por prestador, separando preventiva e corretiva. Exporta CSV para o Excel. |
+| **Agenda** | Manutenções, pendências agendadas, garantias e documentos de todos os imóveis numa lista só. |
+| **Compartilhamento e transferência** | Convite como editor ou leitor. Transferência para o comprador com todo o histórico e os selos válidos. |
+| **Dossiê em PDF** | O "laudo" do imóvel para vender, alugar ou mostrar ao seguro. Tem código, QR e página pública de verificação, com prazo, revogação e liberação opcional dos arquivos. |
+
+## Como funciona por dentro
 
 ```
 zelo/
 ├── apps/
 │   ├── api/        API REST · Node.js + Fastify + Drizzle ORM (PostgreSQL)
-│   │   ├── src/modules/   Um módulo por domínio (auth, properties, records, equipment...): cada um tem suas rotas
+│   │   ├── src/modules/   Um módulo por domínio (auth, properties, records, issues, dossiers...)
 │   │   ├── src/plugins/   Segurança (headers, CSRF) e sessão
 │   │   ├── src/db/        Esquema e migrações
+│   │   ├── src/tools/     Ferramentas de linha de comando (backup, dados de demonstração)
 │   │   └── test/          Testes de integração contra um banco real
 │   ├── web/        Frontend · React + Vite + TanStack Router/Query + Tailwind (PWA)
 │   └── e2e/        Testes de ponta a ponta no navegador (Playwright)
 └── packages/
-    └── shared/     Esquemas de validação (Zod) e tipos usados pelos dois lados
+    └── shared/     Esquemas de validação (Zod), tipos, catálogo e regras usadas pelos dois lados
 ```
 
 **Monólito modular:** uma única aplicação com módulos bem separados por domínio. É simples de operar no começo, e cada módulo pode virar um serviço próprio se crescer. Em produção, a API também serve o frontend compilado, então tudo roda na mesma origem, com um contêiner só.
 
-**Plano de manutenção:** o catálogo em `packages/shared/src/catalog.ts` reúne cerca de 36 manutenções recorrentes, inspiradas nas recomendações das normas ABNT NBR 5674 e NBR 14037. O plano de cada imóvel é montado a partir do que existe nele (caixa d'água, piscina, gás...). Quando o imóvel acabou de ser entregue, as datas seguem a entrega. Para um imóvel antigo, as primeiras datas são espalhadas pelas próximas semanas para não acumular tudo de uma vez.
+**Plano de manutenção:** o catálogo em `packages/shared/src/catalog.ts` reúne 57 manutenções recorrentes, inspiradas nas recomendações das normas ABNT NBR 5674 e NBR 14037. O plano de cada imóvel é montado a partir do que existe nele (caixa d'água, piscina, gás...). Quando o imóvel acabou de ser entregue, as datas seguem a entrega. Para um imóvel antigo, as primeiras datas são espalhadas pelas próximas semanas, para não acumular tudo de uma vez.
 
-**Lembretes:** uma fila de jobs no próprio PostgreSQL ([pg-boss](https://github.com/timgit/pg-boss)) roda todo dia às 7h55 (horário de Brasília). Ela gera avisos no app 7 dias antes do vencimento e quando a tarefa atrasa, e manda um único e-mail-resumo por pessoa. Cada aviso é criado uma vez só, mesmo que o job rode duas vezes. O e-mail só vai para contas confirmadas e pode ser desligado nas configurações.
+**Lembretes:** uma fila de jobs no próprio PostgreSQL ([pg-boss](https://github.com/timgit/pg-boss)) roda todo dia às 7h55 (horário de Brasília). Ela gera avisos no app 7 dias antes do vencimento e quando a tarefa atrasa, 30 dias antes de uma garantia acabar e 60 dias antes de um documento vencer. Também manda um único e-mail-resumo por pessoa. Cada aviso é criado uma vez só, mesmo que o job rode duas vezes. O e-mail só vai para contas confirmadas e pode ser desligado nas configurações.
 
-**Histórico com provas:** cada manutenção concluída vira um registro de serviço, e também dá para registrar consertos avulsos. Cada registro guarda prestador, valor, garantia, fotos e documentos (nota fiscal, laudo). Os equipamentos do imóvel guardam marca, modelo, nota, manual e o prazo de garantia. O job diário avisa 30 dias antes de uma garantia acabar.
+**Histórico com provas:** cada manutenção concluída vira um registro de serviço, e também dá para registrar consertos avulsos ou resolver uma pendência. Cada registro guarda tipo (manutenção, conserto, troca...), equipamento atendido, prestador, valor, garantia, fotos e documentos (nota fiscal, laudo).
 
-**Selo de integridade:** funciona como o livro de um cartório, com páginas numeradas em que cada página carrega a impressão digital da anterior. Durante 48 horas o registro fica aberto para correções. Depois disso (ou antes, se a pessoa pedir), ele é selado com o SHA-256 de uma versão canônica do conteúdo, dos hashes dos arquivos e do selo do registro anterior do mesmo imóvel. Alterar, trocar um arquivo ou apagar um registro antigo quebra a corrente, e o botão "Verificar integridade" refaz todas as contas e aponta onde. Um registro selado não pode ser editado nem apagado, só anulado, com o motivo, sem sair da corrente. Quem esqueceu a nota pode juntá-la depois, como comprovante complementar: ele fica marcado e datado, fora da conta do selo (como um envelope grampeado do lado de fora do lacre), e só pode ser removido nas primeiras 48 horas. Limite conhecido: quem controla o servidor e o banco poderia recalcular a corrente inteira. Para fechar essa porta, um próximo passo é ancorar a impressão digital do histórico num serviço externo de carimbo de tempo.
+**Selo de integridade:** funciona como o livro de um cartório, com páginas numeradas em que cada página carrega a impressão digital da anterior.
+- Durante 48 horas, o registro fica aberto para correções.
+- Depois disso (ou antes, se a pessoa pedir), ele é selado com o SHA-256 de uma versão canônica do conteúdo, dos hashes dos arquivos e do selo do registro anterior do mesmo imóvel.
+- Alterar o registro, trocar um arquivo ou apagar um registro antigo quebra a corrente. O botão "Verificar integridade" refaz todas as contas e aponta onde.
+- Um registro selado não pode ser editado nem apagado, só anulado, com o motivo, sem sair da corrente. A classificação (tipo e equipamento) continua ajustável, porque não faz parte do selo.
+- Quem esqueceu a nota pode juntá-la depois, como comprovante complementar. Ele fica marcado e datado, fora da conta do selo, como um envelope grampeado do lado de fora do lacre, e só pode ser removido nas primeiras 48 horas.
+- Limite conhecido: quem controla o servidor e o banco poderia recalcular a corrente inteira. Para fechar essa porta, um próximo passo é ancorar a impressão digital do histórico num serviço externo de carimbo de tempo.
 
-**Arquivos:** as fotos são reduzidas no próprio aparelho (lado maior de 2048 px, JPEG), o que deixa o envio de 10 a 20 vezes menor e remove os metadados EXIF, inclusive a localização GPS. O servidor identifica o tipo pelo conteúdo do arquivo (só aceita JPEG, PNG, WebP e PDF), limita a 15 MB por arquivo, 20 por item e 1 GB por imóvel, e serve cada arquivo apenas para quem tem acesso ao imóvel, com `nosniff` e CSP restritiva. O armazenamento fica atrás de uma interface pequena (`apps/api/src/lib/storage.ts`): hoje grava em disco (`STORAGE_DIR`) e pode passar a usar um armazenamento de objetos (S3, R2) sem mudar o resto.
+**Passaporte do imóvel:** soma sete itens: endereço e área, matrícula e cartório, três documentos essenciais (para casa: matrícula ou escritura, habite-se e planta; para apartamento: matrícula ou escritura, manual do proprietário e convenção), equipamentos com nota ou manual e serviços com comprovante. Um documento cadastrado sem arquivo vale metade.
 
-**Compartilhamento:** o proprietário convida outras pessoas por e-mail como *editor* (registra serviços e fotos) ou *leitor* (só acompanha). O convite vale 7 dias, é de uso único e só pode ser aceito por uma conta com aquele mesmo e-mail. Há limites de 10 pessoas por imóvel e 20 convites pendentes. Quem sai ou é removido deixa de ver o imóvel e os avisos dele.
+**Arquivos:** as fotos são reduzidas no próprio aparelho (lado maior de 2048 px, JPEG), o que deixa o envio de 10 a 20 vezes menor e remove os metadados EXIF, inclusive a localização GPS. O servidor identifica o tipo pelo conteúdo do arquivo e só aceita JPEG, PNG, WebP e PDF. Os limites são 15 MB por arquivo, 20 por item e 1 GB por imóvel. Cada arquivo é servido apenas para quem tem acesso ao imóvel, com `nosniff` e CSP restritiva. O armazenamento fica atrás de uma interface pequena (`apps/api/src/lib/storage.ts`): grava em disco (`STORAGE_DIR`) ou num armazenamento de objetos compatível com S3 (`STORAGE_DRIVER=s3`).
 
-**Transferência:** funciona como a passagem de escritura do histórico. O vendedor envia um pedido ao comprador, que aceita com a própria conta e vira proprietário, com o plano, o histórico, as fotos e as garantias. A corrente de selos continua a mesma, então o histórico segue comprovável. As demais pessoas perdem o acesso, e o vendedor pode continuar como leitor se escolher. O banco garante um único proprietário por imóvel.
+**Compartilhamento:** o proprietário convida outras pessoas por e-mail como *editor* (registra serviços e fotos) ou *leitor* (só acompanha). O convite vale 7 dias, é de uso único e só pode ser aceito por uma conta com aquele mesmo e-mail. Os limites são 10 pessoas por imóvel e 20 convites pendentes. Quem sai ou é removido deixa de ver o imóvel e os avisos dele.
+
+**Transferência:** funciona como a passagem de escritura do histórico. O vendedor envia um pedido ao comprador, que aceita com a própria conta e vira proprietário, com o plano, o histórico, as fotos, os documentos e as garantias. A corrente de selos continua a mesma, então o histórico segue comprovável, e o histórico de proprietários registra a passagem. As demais pessoas perdem o acesso, e o vendedor pode continuar como leitor se escolher. O banco garante um único proprietário por imóvel.
 
 **Gastos:** totais por ano e por mês, por tipo de serviço e por prestador. Também mostra a parte preventiva (o que estava no plano) e a corretiva (reparos avulsos). A planilha CSV sai no formato do Excel em português, e células que começam com `=`, `+`, `-` ou `@` são neutralizadas para evitar injeção de fórmulas.
 
-**Dossiê em PDF:** é o "laudo" do imóvel para vender, alugar ou mostrar ao seguro. Traz o plano, os serviços selados com o número e o selo de cada um, os equipamentos, as garantias e até 12 fotos. O PDF é gerado no servidor (pdfkit) e guardado como foi emitido. Ele leva um código e um QR que abrem `/verificar/<código>`, uma página pública que refaz a verificação da corrente e confirma se o que está no PDF continua igual. Essa página nunca mostra valores. O proprietário pode revogar um dossiê, e a geração é limitada a 10 por hora por imóvel.
+**Dossiê em PDF:** é o "laudo" do imóvel para vender, alugar ou mostrar ao seguro.
+- **Conteúdo:** o plano, os serviços selados com o número e o selo de cada um, os equipamentos, os documentos, as garantias, o histórico de proprietários e até 12 fotos.
+- **Opcionais:** valores pagos e dados de identificação (endereço, matrícula e áreas) só entram se o proprietário escolher.
+- **Emissão:** o PDF é gerado no servidor (pdfkit) e guardado como foi emitido. Ele leva um código e um QR que abrem `/verificar/<código>`, uma página pública que refaz a verificação da corrente e mostra o que mudou desde a emissão.
+- **Validade:** o link vale 30, 90 ou 365 dias e pode ser prorrogado ou revogado. O proprietário também pode liberar os arquivos (notas, manuais, documentos) para quem tem o link.
+- **Limite:** a geração é limitada a 10 por hora por imóvel.
 
-**Primeiros passos:** uma conta nova encontra, no início, um roteiro de seis etapas com barra de progresso: cadastrar o imóvel, confirmar o e-mail, registrar uma manutenção, cadastrar um equipamento, convidar alguém e gerar o dossiê. Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcula, então vale em qualquer aparelho), e cada uma leva direto à tela certa. O roteiro pode ser ocultado.
+**Primeiros passos:** uma conta nova encontra, no início, um roteiro de sete etapas com barra de progresso:
+1. cadastrar o imóvel;
+2. confirmar o e-mail;
+3. guardar um documento;
+4. registrar um serviço já feito;
+5. guardar uma garantia;
+6. convidar alguém;
+7. gerar o dossiê.
+
+Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcula, então vale em qualquer aparelho), e leva direto à tela certa. O roteiro pode ser ocultado.
 
 **Excluir a conta:** antes de confirmar, o Zelo lista os imóveis que serão apagados junto e destaca os compartilhados com outras pessoas, com um atalho para transferi-los primeiro.
 
-**Validação única:** as regras (e-mail válido, força da senha...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
+**Validação única:** as regras (e-mail válido, força da senha, datas, valores...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
 
 ## Segurança
 
@@ -101,13 +146,19 @@ Requisitos: Node.js 22.12 ou mais recente, pnpm 10 e PostgreSQL 16.
    pnpm db:migrate
    ```
 
-5. Suba a API (porta 3333) e o frontend (porta 5173):
+5. (Opcional) Crie a conta de demonstração, com um imóvel já preenchido:
+
+   ```bash
+   pnpm demo
+   ```
+
+6. Suba a API (porta 3333) e o frontend (porta 5173):
 
    ```bash
    pnpm dev
    ```
 
-Abra http://localhost:5173. Sem SMTP configurado, os e-mails (confirmação e redefinição de senha) aparecem no terminal da API, com o link clicável.
+Abra http://localhost:5173. Se rodou o passo 5, entre com `demo@zelo.local` e a senha `casa-azul-2026!`. Sem SMTP configurado, os e-mails (confirmação e redefinição de senha) aparecem no terminal da API, com o link clicável.
 
 ### Com Docker
 
@@ -115,7 +166,7 @@ Abra http://localhost:5173. Sem SMTP configurado, os e-mails (confirmação e re
 docker compose up --build
 ```
 
-O app abre em http://localhost:3333, e os e-mails de teste podem ser vistos no Mailpit, em http://localhost:8025.
+O app abre em http://localhost:3333, e os e-mails de teste podem ser vistos no Mailpit, em http://localhost:8025. Para a conta de demonstração, rode `docker compose exec app node dist/tools/demo.js`. Para apagar tudo e recomeçar, use `docker compose down -v`.
 
 ## Scripts
 
@@ -128,6 +179,7 @@ O app abre em http://localhost:3333, e os e-mails de teste podem ser vistos no M
 | `pnpm start` | Sobe a API compilada (serve também o frontend se `WEB_DIST_DIR` estiver definido) |
 | `pnpm db:generate` | Gera uma migração a partir de mudanças em `apps/api/src/db/schema.ts` |
 | `pnpm db:migrate` | Aplica as migrações pendentes |
+| `pnpm demo` | Cria (ou recria) a conta de demonstração `demo@zelo.local` com um imóvel preenchido. Não roda em produção |
 | `pnpm e2e` | Testes de ponta a ponta no navegador (veja abaixo) |
 
 ### Testes de ponta a ponta
@@ -141,7 +193,7 @@ pnpm --filter @zelo/e2e exec playwright install chromium
 pnpm e2e
 ```
 
-Cobrem o cadastro com os primeiros passos, a conclusão de uma manutenção com valor, o convite, a transferência, o dossiê com a verificação pública e o layout no celular. Rodam também no CI, a cada push.
+Cobrem o cadastro com os primeiros passos, a conclusão de uma manutenção com valor, o selo e o comprovante complementar, documentos, equipamentos, pendências, a identificação do imóvel, o convite, a transferência, o dossiê com a verificação pública e o layout no celular. Rodam também no CI, a cada push.
 
 ## Produção
 

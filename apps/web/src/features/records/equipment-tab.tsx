@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Camera, ChevronDown, History, Pencil, Plus, Power, PowerOff, Refrigerator, Trash2, Wrench } from 'lucide-react';
+import { Paperclip, ChevronDown, History, Pencil, Plus, Power, PowerOff, Refrigerator, Trash2, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
   CATEGORIES,
@@ -171,7 +171,7 @@ function EquipmentList({ items, today, onOpen }: { items: Equipment[]; today: Is
                       .join(' · ')}
                 {e.attachments.length > 0 && (
                   <span className="ml-1.5 inline-flex items-center gap-0.5 whitespace-nowrap">
-                    <Camera className="size-3.5" aria-label="Arquivos:" /> {e.attachments.length}
+                    <Paperclip className="size-3.5" aria-label="Arquivos:" /> {e.attachments.length}
                   </span>
                 )}
               </span>

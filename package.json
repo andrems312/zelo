@@ -13,6 +13,7 @@
     "typecheck": "pnpm -r typecheck",
     "db:generate": "pnpm --filter @zelo/api db:generate",
     "db:migrate": "pnpm --filter @zelo/api db:migrate",
+    "demo": "pnpm --filter @zelo/api demo",
     "e2e": "pnpm --filter @zelo/e2e e2e"
   }
 }

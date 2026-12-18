@@ -42,6 +42,13 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://zelo:zelo@localhost:5432/zelo_test
       - run: pnpm build
+      # A conta de demonstração passa por toda a API: se uma regra mudar, ela quebra aqui, não na mão de quem avalia.
+      - name: Dados de demonstração
+        run: node apps/api/dist/tools/demo.js && node apps/api/dist/tools/demo.js
+        env:
+          DATABASE_URL: postgres://zelo:zelo@localhost:5432/zelo_test
+          APP_URL: http://localhost:3333
+          STORAGE_DIR: /tmp/zelo-demo
 
   e2e:
     name: Ponta a ponta (navegador)

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Camera, ChevronRight, History, Lock, Pause, Pencil, Play, Trash2, Undo2, User, Wrench } from 'lucide-react';
+import { Paperclip, ArrowLeft, ChevronRight, History, Lock, Pause, Pencil, Play, Trash2, Undo2, User, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
   addInterval,
@@ -243,7 +243,7 @@ function TaskDetails({
                         .join(' · ')}
                       {h.record.attachmentCount > 0 && (
                         <span className="inline-flex items-center gap-0.5 text-stone-500">
-                          <Camera className="size-3.5" aria-hidden /> {h.record.attachmentCount}
+                          <Paperclip className="size-3.5" aria-hidden /> {h.record.attachmentCount}
                         </span>
                       )}
                     </p>

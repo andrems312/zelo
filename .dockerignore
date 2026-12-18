@@ -1,6 +1,11 @@
 **/node_modules
 **/dist
 **/.env
+**/.env.*
+!**/.env.example
+# Fotos e documentos enviados no desenvolvimento (STORAGE_DIR=./data/uploads): nunca vão para a imagem.
+apps/api/data
+**/*.log
 .git
 coverage
 storage
