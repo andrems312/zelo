@@ -63,7 +63,7 @@ export function PassportDialog({
               </span>
               {item.missing && <span className="mt-0.5 block text-[13px] leading-snug text-stone-500">{item.missing}</span>}
             </span>
-            {item.missing && item.actionable && canEdit && (
+            {item.missing && canEdit && (
               <Link
                 to="/app/imoveis/$propertyId"
                 params={{ propertyId: property.id }}

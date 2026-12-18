@@ -141,7 +141,9 @@ export async function verifyProperty(
       problems.push({ recordId: r.id, seq, issue: 'chain_broken' });
     }
     const recFiles = filesByRecord.get(r.id) ?? [];
-    const hash = computeSealHash(r, recFiles, { seq, prevHash: r.sealPrevHash, sealedAt: r.sealedAt! });
+    // Comprovantes complementares ficam fora da conta do selo, mas o arquivo é conferido igual.
+    const sealedFiles = recFiles.filter((f) => !f.addedAfterSeal);
+    const hash = computeSealHash(r, sealedFiles, { seq, prevHash: r.sealPrevHash, sealedAt: r.sealedAt! });
     if (hash !== r.sealHash) problems.push({ recordId: r.id, seq, issue: 'content_changed' });
 
     for (const f of checkFiles ? recFiles : []) {

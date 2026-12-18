@@ -398,6 +398,11 @@ export const attachments = pgTable(
     /** Caminho no armazenamento, gerado pelo servidor (nunca vem do usuário). */
     storageKey: text().notNull(),
     uploadedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /**
+     * Comprovante juntado a um registro já selado. Fica fora da conta do selo, como um
+     * envelope grampeado do lado de fora do lacre: visível e datado, sem mexer no que foi selado.
+     */
+    addedAfterSeal: boolean().notNull().default(false),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

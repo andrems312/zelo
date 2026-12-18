@@ -169,7 +169,7 @@ describe('selo de integridade', () => {
 
     expect((await c.patch(`/api/records/${first.id}`, { title: 'Outra coisa' })).statusCode).toBe(409);
     expect((await c.delete(`/api/records/${first.id}`)).statusCode).toBe(409);
-    expect((await c.upload(`/api/properties/${propertyId}/attachments?recordId=${first.id}`, JPEG, 'depois.jpg')).statusCode).toBe(409);
+    // O arquivo que entrou no selo não sai.
     expect((await c.delete(`/api/attachments/${s1.attachments[0]!.id}`)).statusCode).toBe(409);
 
     // Conclusão de tarefa selada não pode ser desfeita.
@@ -217,6 +217,59 @@ describe('selo de integridade', () => {
     expect((await sealPendingRecords(t.db, 48, later)).sealed).toBe(1);
     const sealed = (await c.get(`/api/records/${record.id}`)).json().record as ServiceRecord;
     expect(sealed.seal?.seq).toBe(1);
+  });
+
+  it('comprovante complementar entra depois do selo sem mexer nele', async () => {
+    const { c, propertyId } = await setup();
+    const record = await newRecord(c, propertyId);
+    await c.upload(`/api/properties/${propertyId}/attachments?recordId=${record.id}`, JPEG, 'antes.jpg');
+    const sealed = (await c.post(`/api/records/${record.id}/seal`)).json().record as ServiceRecord;
+
+    const res = await c.upload(`/api/properties/${propertyId}/attachments?recordId=${record.id}`, PDF, 'recibo.pdf');
+    expect(res.statusCode, res.body).toBe(201);
+    const extra = res.json().attachment;
+    expect(extra).toMatchObject({ filename: 'recibo.pdf', addedAfterSeal: true });
+
+    const after = (await c.get(`/api/records/${record.id}`)).json().record as ServiceRecord;
+    expect(after.seal).toEqual(sealed.seal);
+    expect(after.attachments.map((a) => [a.filename, a.addedAfterSeal])).toEqual([
+      ['antes.jpg', false],
+      ['recibo.pdf', true],
+    ]);
+    // O selo continua batendo, e o arquivo complementar também é conferido no armazenamento.
+    expect(await verify(c, propertyId)).toMatchObject({ ok: true, records: 1, files: 2, problems: [] });
+    const [row] = await t.db.select().from(attachments).where(eq(attachments.id, extra.id));
+    writeFileSync(path.join(t.storageDir, ...row!.storageKey.split('/')), Buffer.from('%PDF-trocado'));
+    expect((await verify(c, propertyId)).problems).toEqual([
+      expect.objectContaining({ recordId: record.id, issue: 'file_changed', detail: 'recibo.pdf' }),
+    ]);
+
+    // Se for engano, sai no prazo de correção; depois disso, fica.
+    expect((await c.delete(`/api/attachments/${extra.id}`)).statusCode).toBe(204);
+    const late = (await c.upload(`/api/properties/${propertyId}/attachments?recordId=${record.id}`, PDF, 'nota.pdf')).json().attachment;
+    await t.db
+      .update(attachments)
+      .set({ createdAt: new Date(Date.now() - 49 * 3600_000) })
+      .where(eq(attachments.id, late.id));
+    const blocked = await c.delete(`/api/attachments/${late.id}`);
+    expect(blocked.statusCode).toBe(400);
+    expect(blocked.json().error.message).toMatch(/fora do selo/);
+
+    // Quem não participa do imóvel não junta comprovante.
+    const stranger = await owner('visita@exemplo.com');
+    expect(
+      (await stranger.upload(`/api/properties/${propertyId}/attachments?recordId=${record.id}`, PDF, 'x.pdf')).statusCode,
+    ).toBe(404);
+  });
+
+  it('registro anulado não recebe arquivo novo', async () => {
+    const { c, propertyId } = await setup();
+    const record = await newRecord(c, propertyId);
+    await c.post(`/api/records/${record.id}/seal`);
+    await c.post(`/api/records/${record.id}/void`, { reason: 'Lançado no imóvel errado' });
+    const res = await c.upload(`/api/properties/${propertyId}/attachments?recordId=${record.id}`, PDF, 'recibo.pdf');
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.message).toMatch(/anulado/);
   });
 
   it('anula registro selado sem quebrar a corrente', async () => {

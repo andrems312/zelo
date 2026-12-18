@@ -26,12 +26,13 @@ export function withinUndoWindow(createdAt: Date, now = new Date()) {
   return now.getTime() - createdAt.getTime() < UNDO_MS;
 }
 
-export function assertWithinUndoWindow(createdAt: Date, what: string) {
+export function assertWithinUndoWindow(
+  createdAt: Date,
+  what: string,
+  hint = 'Arquive o documento se ele não vale mais.',
+) {
   if (!withinUndoWindow(createdAt)) {
-    throw new AppError(
-      'VALIDATION_ERROR',
-      `${what} já faz parte da memória do imóvel e não pode mais ser excluído. Arquive o documento se ele não vale mais.`,
-    );
+    throw new AppError('VALIDATION_ERROR', `${what} já faz parte da memória do imóvel e não pode mais ser excluído. ${hint}`);
   }
 }
 

@@ -197,7 +197,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
             const r = byId.get(f.recordId!)!;
             const [y, m, d] = r.performedOn.split('-');
             if (data) {
-              photos.push({ data, caption: `${d}/${m}/${y} · ${r.title}` });
+              const late = f.addedAfterSeal ? ' · juntada depois do selo' : '';
+              photos.push({ data, caption: `${d}/${m}/${y} · ${r.title}${late}` });
               photoFiles.push({ ...f, recordId: f.recordId! });
             }
           }

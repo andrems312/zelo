@@ -59,20 +59,6 @@ describe('passportScore', () => {
     expect(byKey.records!.missing).toBeNull();
   });
 
-  it('comprovante de serviço já selado não é prometido como "completar"', () => {
-    const sealed = passportScore({ ...empty, records: { total: 5, withFiles: 0, sealedWithoutFiles: 5 } });
-    const onlySealed = sealed.items.find((i) => i.key === 'records')!;
-    expect(onlySealed).toMatchObject({ score: 0, actionable: false });
-    expect(onlySealed.missing).toBe('5 serviços já selados sem comprovante. Nos próximos, anexe a nota ou o recibo ao registrar.');
-
-    const mixed = passportScore({ ...empty, records: { total: 4, withFiles: 1, sealedWithoutFiles: 2 } }).items.find(
-      (i) => i.key === 'records',
-    )!;
-    expect(mixed).toMatchObject({ actionable: true, missing: '3 serviços sem comprovante; 1 ainda aceita o arquivo.' });
-    // Sem nenhum serviço, a ação é registrar o primeiro.
-    expect(passportScore(empty).items.every((i) => i.actionable)).toBe(true);
-  });
-
   it('tudo completo dá 100%', () => {
     const p = passportScore({
       kind: 'house',

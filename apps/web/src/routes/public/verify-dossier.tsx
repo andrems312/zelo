@@ -318,7 +318,7 @@ export function VerifyDossierPage() {
         <p className="mt-2">
           Cada serviço registrado no Zelo é selado cerca de 48 horas depois: calculamos uma impressão digital (SHA-256) do
           conteúdo, das fotos e notas anexadas e do selo do serviço anterior. Se qualquer coisa mudar, os selos deixam de
-          conferir. O selo comprova que o registro não foi alterado; para confirmar a execução do serviço, peça as notas
+          conferir. Nota ou recibo juntado depois do selo aparece marcado como complementar e não entra nessa conta. O selo comprova que o registro não foi alterado; para confirmar a execução do serviço, peça as notas
           fiscais e o contato dos prestadores.
         </p>
         <p className="mt-2">

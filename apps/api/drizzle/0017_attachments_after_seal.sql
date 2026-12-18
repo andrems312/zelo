@@ -1,0 +1,1 @@
+ALTER TABLE "attachments" ADD COLUMN "added_after_seal" boolean DEFAULT false NOT NULL;

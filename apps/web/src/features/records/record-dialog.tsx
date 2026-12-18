@@ -4,6 +4,7 @@ import { Ban, CalendarDays, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wre
 import { z } from 'zod';
 import {
   CATEGORIES,
+  DOCUMENT_UNDO_HOURS,
   RECORD_KINDS,
   formatMoney,
   isoDateSchema,
@@ -38,6 +39,11 @@ import {
 import { recordQuery, useCreateRecord, useDeleteRecord, useUpdateRecord, useVoidRecord } from './queries';
 import { SealBadge, SealPanel } from './seal';
 import { WarrantyBadge } from './warranty';
+
+/** Comprovante complementar ainda no prazo de correção. */
+function withinUndo(createdAt: string) {
+  return Date.now() - new Date(createdAt).getTime() < DOCUMENT_UNDO_HOURS * 3600_000;
+}
 
 type Mode = 'view' | 'edit' | 'void' | 'classify';
 
@@ -108,6 +114,9 @@ export function RecordDetails({
   const today = todayIn();
   const open = !record.seal;
   const editable = canEdit && open;
+  const sealedFiles = record.attachments.filter((a) => !a.addedAfterSeal);
+  const extraFiles = record.attachments.filter((a) => a.addedAfterSeal);
+  const canAddExtra = canEdit && !open && !record.voided;
 
   return (
     <div className="space-y-5">
@@ -171,10 +180,32 @@ export function RecordDetails({
 
       <section className="space-y-2">
         <h3 className="text-sm font-semibold text-stone-900">Fotos e documentos</h3>
-        {record.attachments.length === 0 && !editable && <p className="text-sm text-stone-500">Nenhum arquivo.</p>}
-        <AttachmentGallery attachments={record.attachments} canDelete={editable} />
+        {sealedFiles.length === 0 && !editable && (
+          <p className="text-sm text-stone-500">{record.seal ? 'Nenhum arquivo entrou no selo.' : 'Nenhum arquivo.'}</p>
+        )}
+        <AttachmentGallery attachments={sealedFiles} canDelete={editable} />
         {editable && <InstantUpload propertyId={record.propertyId} target={{ recordId: record.id }} existingCount={record.attachments.length} />}
       </section>
+
+      {record.seal && (extraFiles.length > 0 || canAddExtra) && (
+        <section className="space-y-2 rounded-xl border border-dashed border-stone-300 p-3" aria-labelledby="extra-files">
+          <h3 id="extra-files" className="text-sm font-semibold text-stone-900">
+            Comprovantes adicionados depois do selo
+          </h3>
+          <p className="text-sm text-stone-600">
+            Ficam junto do registro, mas fora do selo: o que foi selado não muda. Cada um mostra o dia em que chegou.
+          </p>
+          <AttachmentGallery attachments={extraFiles} canDelete={(a) => canAddExtra && withinUndo(a.createdAt)} showDate />
+          {canAddExtra && (
+            <InstantUpload
+              propertyId={record.propertyId}
+              target={{ recordId: record.id }}
+              existingCount={record.attachments.length}
+              hint={`Nota fiscal, recibo ou foto. Dá para remover nas primeiras ${DOCUMENT_UNDO_HOURS} horas, se for engano.`}
+            />
+          )}
+        </section>
+      )}
 
       <SealPanel record={record} canEdit={canEdit && !record.voided} />
 

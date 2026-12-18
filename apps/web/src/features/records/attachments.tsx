@@ -237,10 +237,13 @@ export function InstantUpload({
 export function AttachmentGallery({
   attachments,
   canDelete,
+  showDate = false,
 }: {
   attachments: Attachment[];
   /** Pode ser por arquivo: o arquivo de um documento só sai no prazo de correção. */
   canDelete: boolean | ((a: Attachment) => boolean);
+  /** Mostra o dia em que cada arquivo chegou (comprovantes juntados depois do selo). */
+  showDate?: boolean;
 }) {
   const deletable = (a: Attachment) => (typeof canDelete === 'function' ? canDelete(a) : canDelete);
   const [viewing, setViewing] = useState<number | null>(null);
@@ -275,6 +278,11 @@ export function AttachmentGallery({
               >
                 <img src={attachmentUrl(a)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
               </button>
+              {showDate && (
+                <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-stone-900/70 px-1.5 py-0.5 text-[11px] font-medium text-white">
+                  {addedOn(a)}
+                </span>
+              )}
               {deletable(a) && (
                 <button
                   type="button"
@@ -302,7 +310,10 @@ export function AttachmentGallery({
               >
                 {a.filename}
               </a>
-              <span className="shrink-0 text-xs text-stone-500">{formatBytes(a.sizeBytes)}</span>
+              <span className="shrink-0 text-xs whitespace-nowrap text-stone-500">
+                {showDate ? `em ${addedOn(a)} · ` : ''}
+                {formatBytes(a.sizeBytes)}
+              </span>
               <a
                 href={attachmentUrl(a, true)}
                 className="rounded-md p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800"
@@ -327,6 +338,10 @@ export function AttachmentGallery({
       <Lightbox images={images} index={viewing} onIndex={setViewing} />
     </div>
   );
+}
+
+function addedOn(a: Attachment) {
+  return new Date(a.createdAt).toLocaleDateString('pt-BR');
 }
 
 function Lightbox({ images, index, onIndex }: { images: Attachment[]; index: number | null; onIndex: (i: number | null) => void }) {

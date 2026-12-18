@@ -20,7 +20,17 @@ import { assertNotSealed, toAttachment } from '../records/service';
 import { logEquipmentEvent } from '../equipment/routes';
 
 const idParams = z.object({ id: z.uuid() });
+const COMPLEMENT_HINT = 'Ele fica junto do registro, fora do selo.';
 const MB = 1024 * 1024;
+
+/**
+ * Registro aceita arquivo novo? Antes do selo, sim (entra no selo). Depois, também, como
+ * comprovante complementar. Registro anulado não recebe mais nada: ele só existe para a
+ * corrente de selos ficar completa.
+ */
+function assertAcceptsFiles(record: { voidedAt: Date | null }) {
+  if (record.voidedAt) throw new AppError('CONFLICT', 'Este registro foi anulado e não recebe mais arquivos.');
+}
 
 /** Fotos e documentos de registros de serviço, de equipamentos e dos documentos do imóvel. */
 export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -55,7 +65,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
           where: and(eq(serviceRecords.id, recordId), eq(serviceRecords.propertyId, propertyId)),
         });
         if (!record) throw errors.notFound('Registro não encontrado.');
-        assertNotSealed(record);
+        assertAcceptsFiles(record);
       } else if (documentId) {
         await requireOpenDocument(db, propertyId, documentId);
       } else {
@@ -109,32 +119,36 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
         throw new AppError('VALIDATION_ERROR', problem ?? 'Formato não aceito.');
       }
 
-      // A trava na linha do registro impede que ele seja selado enquanto o anexo entra.
+      // A trava na linha do registro impede que ele seja selado enquanto o anexo entra:
+      // o arquivo fica dentro do selo (chegou antes) ou fora dele (chegou depois), nunca no meio.
       const row = await db
         .transaction(async (tx) => {
+          let afterSeal = false;
           if (recordId) {
             const [locked] = await tx
-              .select({ sealedAt: serviceRecords.sealedAt })
+              .select({ sealedAt: serviceRecords.sealedAt, voidedAt: serviceRecords.voidedAt })
               .from(serviceRecords)
               .where(eq(serviceRecords.id, recordId))
               .for('update');
             if (!locked) throw errors.notFound('Registro não encontrado.');
-            assertNotSealed(locked);
+            assertAcceptsFiles(locked);
+            afterSeal = locked.sealedAt !== null;
           }
           const [inserted] = await tx
             .insert(attachments)
-        .values({
-          propertyId,
-          recordId: recordId ?? null,
-          equipmentId: equipmentId ?? null,
-          documentId: documentId ?? null,
-          filename: cleanFilename(file.filename, mimeType),
-          mimeType,
-          sizeBytes: stored.sizeBytes,
-          sha256: stored.sha256,
-          storageKey: key,
-          uploadedById: user.id,
-        })
+            .values({
+              propertyId,
+              recordId: recordId ?? null,
+              equipmentId: equipmentId ?? null,
+              documentId: documentId ?? null,
+              filename: cleanFilename(file.filename, mimeType),
+              mimeType,
+              sizeBytes: stored.sizeBytes,
+              sha256: stored.sha256,
+              storageKey: key,
+              uploadedById: user.id,
+              addedAfterSeal: afterSeal,
+            })
             .returning();
           if (equipmentId) await logEquipmentEvent(tx, equipmentId, user.id, 'file_added', { filename: inserted!.filename });
           return inserted!;
@@ -184,7 +198,9 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     const { item } = await requireItemRole(db, user.id, row, 'editor', 'Arquivo não encontrado.');
     if (item.recordId) {
       const record = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, item.recordId) });
-      if (record) assertNotSealed(record);
+      // Arquivo selado não sai. O complementar só no prazo de correção, como o de um documento.
+      if (record && !item.addedAfterSeal) assertNotSealed(record);
+      if (item.addedAfterSeal) assertWithinUndoWindow(item.createdAt, 'Este comprovante', COMPLEMENT_HINT);
     }
     // Arquivo de documento: só no prazo de correção. Depois, faz parte da memória do imóvel.
     if (item.documentId) assertWithinUndoWindow(item.createdAt, 'Este arquivo');

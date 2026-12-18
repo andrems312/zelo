@@ -24,6 +24,11 @@ export interface Attachment {
   sizeBytes: number;
   sha256: string;
   createdAt: string;
+  /**
+   * Comprovante juntado depois do selo. Não entra na conta do selo: o registro selado
+   * continua igual, e o arquivo aparece à parte, com a data em que chegou.
+   */
+  addedAfterSeal: boolean;
 }
 
 export function isImage(a: Pick<Attachment, 'mimeType'>) {

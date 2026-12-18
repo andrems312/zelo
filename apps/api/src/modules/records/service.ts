@@ -15,6 +15,7 @@ export function toAttachment(a: AttachmentRow): Attachment {
     sizeBytes: a.sizeBytes,
     sha256: a.sha256,
     createdAt: a.createdAt.toISOString(),
+    addedAfterSeal: a.addedAfterSeal,
   };
 }
 

@@ -583,7 +583,7 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
     .fillColor(INK)
     .text(
       text(
-        'Os registros foram feitos pelos responsáveis pelo imóvel no Zelo. Cerca de 48 horas depois de criado, cada registro é selado: o Zelo calcula uma impressão digital SHA-256 do conteúdo, das fotos e notas anexadas e do selo do registro anterior. A partir daí, o registro não pode ser editado nem apagado, apenas anulado com justificativa, que também aparece aqui. Como cada selo depende do anterior, mudar um registro antigo quebraria todos os seguintes.',
+        'Os registros foram feitos pelos responsáveis pelo imóvel no Zelo. Cerca de 48 horas depois de criado, cada registro é selado: o Zelo calcula uma impressão digital SHA-256 do conteúdo, das fotos e notas anexadas e do selo do registro anterior. A partir daí, o registro não pode ser editado nem apagado, apenas anulado com justificativa, que também aparece aqui. Nota ou recibo juntado depois do selo fica à parte, marcado como complementar, sem entrar na impressão digital. Como cada selo depende do anterior, mudar um registro antigo quebraria todos os seguintes.',
       ),
       { width: pageWidth },
     );
