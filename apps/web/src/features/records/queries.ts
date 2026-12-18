@@ -45,7 +45,8 @@ export function attachmentUrl(a: Pick<Attachment, 'id'>, download = false) {
 }
 
 /** Registros, prestadores e equipamentos aparecem em várias telas: atualiza tudo junto. */
-function useInvalidateProof() {
+/** Tudo o que um serviço, arquivo, documento ou pendência pode mudar. */
+export function useInvalidateProof() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
@@ -54,6 +55,8 @@ function useInvalidateProof() {
         'providers',
         'equipment',
         'documents',
+        // Excluir ou anular o registro de uma pendência resolvida a reabre.
+        'issues',
         'tasks',
         'overview',
         'notifications',

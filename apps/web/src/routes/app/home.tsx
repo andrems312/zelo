@@ -6,13 +6,14 @@ import {
   CalendarClock,
   CalendarDays,
   CheckCircle2,
+  ChevronRight,
   FileText,
   Home,
   Plus,
   ShieldAlert,
   type LucideIcon,
 } from 'lucide-react';
-import { DOCUMENT_TYPES, documentValidity, type AgendaItem } from '@zelo/shared';
+import { DOCUMENT_TYPES, documentValidity, type AgendaItem, type OpenIssueItem } from '@zelo/shared';
 import { buttonClass } from '@/components/ui/button';
 import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
@@ -24,6 +25,7 @@ import { GettingStarted } from '@/features/onboarding/getting-started';
 import { CategoryIcon, DueBadge, EmptyState, formatIsoDate } from '@/features/properties/ui';
 import { WarrantyBadge } from '@/features/records/warranty';
 import { ValidityBadge } from '@/features/documents/documents-tab';
+import { IssueStatusBadge, scheduleText } from '@/features/issues/issues-tab';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -80,17 +82,21 @@ export function HomePage() {
             <Stat icon={CalendarDays} label="Nos próximos 30 dias" value={overview.data.totals.next30} tone="neutral" />
           </div>
 
-          {overview.data.overdue.length === 0 && overview.data.upcoming.length === 0 ? (
+          {overview.data.overdue.length === 0 && overview.data.upcoming.length === 0 && overview.data.issues.length === 0 ? (
             <Card>
               <EmptyState icon={CheckCircle2} title="Tudo em dia!">
-                Nenhuma manutenção atrasada nem prevista para os próximos 30 dias.
+                Nenhuma pendência em aberto e nenhuma manutenção atrasada nem prevista para os próximos 30 dias.
               </EmptyState>
             </Card>
           ) : (
             <Card>
               <CardHeader
                 title="O que fazer agora"
-                description="Manutenções atrasadas e dos próximos 30 dias, em todos os seus imóveis."
+                description={
+                  overview.data.issues.length > 0
+                    ? 'Pendências em aberto e manutenções atrasadas e dos próximos 30 dias, em todos os seus imóveis.'
+                    : 'Manutenções atrasadas e dos próximos 30 dias, em todos os seus imóveis.'
+                }
                 action={
                   <Link to="/app/agenda" className="text-sm font-semibold text-brand-700 hover:underline">
                     Ver agenda
@@ -98,6 +104,20 @@ export function HomePage() {
                 }
               />
               <ul className="divide-y divide-stone-100">
+                {overview.data.issues.slice(0, 5).map((issue) => (
+                  <IssueRow
+                    key={issue.id}
+                    issue={issue}
+                    today={overview.data.today}
+                    showProperty={overview.data.propertyCount > 1}
+                  />
+                ))}
+                {overview.data.totals.issues > 5 && (
+                  <li className="px-4 py-2.5 text-sm text-stone-500 sm:px-6">
+                    E mais {overview.data.totals.issues - 5} {overview.data.totals.issues - 5 === 1 ? 'pendência' : 'pendências'}{' '}
+                    na aba Pendências de cada imóvel.
+                  </li>
+                )}
                 {[...overview.data.overdue, ...overview.data.upcoming].slice(0, 12).map((item) => (
                   <AgendaRow
                     key={item.taskId}
@@ -251,6 +271,38 @@ function AgendaRow({
       >
         Concluir
       </button>
+    </li>
+  );
+}
+
+/** Pendência em aberto no painel: leva à aba Pendências do imóvel. */
+function IssueRow({ issue, today, showProperty }: { issue: OpenIssueItem; today: string; showProperty: boolean }) {
+  return (
+    <li>
+      <Link
+        to="/app/imoveis/$propertyId"
+        params={{ propertyId: issue.propertyId }}
+        search={{ aba: 'pendencias' }}
+        className="flex items-center gap-3 px-4 py-3.5 hover:bg-stone-50/70 sm:px-6"
+      >
+        <CategoryIcon category={issue.category} />
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium text-stone-900">{issue.title}</span>
+          <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-stone-500">
+            <IssueStatusBadge status={issue.status} />
+            {issue.scheduledOn && (
+              <span className={cn(issue.scheduledOn < today && 'font-medium text-red-700')}>
+                {scheduleText(issue.scheduledOn, today)}
+              </span>
+            )}
+            {issue.providerName && <span className="truncate">{issue.providerName}</span>}
+            {showProperty && <span className="truncate">{issue.propertyName}</span>}
+          </span>
+        </span>
+        <span className="hidden shrink-0 items-center gap-0.5 text-sm font-semibold text-brand-700 sm:inline-flex">
+          Abrir <ChevronRight className="size-4" aria-hidden />
+        </span>
+      </Link>
     </li>
   );
 }

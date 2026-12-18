@@ -82,3 +82,16 @@ export interface Issue {
   /** Quando resolvida: o registro de serviço que ela virou. */
   resolved: { at: string; recordId: string | null; performedOn: IsoDate | null; kind: RecordKind | null } | null;
 }
+
+/** Pendência em aberto no painel e na agenda, com o imóvel. */
+export interface OpenIssueItem {
+  id: string;
+  propertyId: string;
+  propertyName: string;
+  title: string;
+  category: Category;
+  status: OpenIssueStatus;
+  scheduledOn: IsoDate | null;
+  quoteCents: number | null;
+  providerName: string | null;
+}

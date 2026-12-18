@@ -148,4 +148,32 @@ describe('pendências', () => {
     expect((await a.c.delete(`/api/issues/${issue.id}`)).statusCode).toBe(204);
     expect(await list(a.c, a.propertyId)).toHaveLength(0);
   });
+
+  it('aparecem no painel (abertas) e na agenda (com data marcada, até as que já passaram)', async () => {
+    const { c, propertyId } = await setup();
+    await newIssue(c, propertyId, { title: 'Sem data' });
+    await newIssue(c, propertyId, { title: 'Visita marcada', scheduledOn: addDays(today, 10) });
+    await newIssue(c, propertyId, { title: 'Visita que passou', scheduledOn: addDays(today, -3) });
+    await newIssue(c, propertyId, { title: 'Muito longe', scheduledOn: addDays(today, 400) });
+    const done = await newIssue(c, propertyId, { title: 'Resolvida' });
+    await c.post(`/api/issues/${done.id}/resolve`, { performedOn: today });
+
+    const overview = (await c.get('/api/overview')).json();
+    expect(overview.totals.issues).toBe(4);
+    expect(overview.issues.map((i: { title: string }) => i.title)).toEqual([
+      'Visita que passou',
+      'Visita marcada',
+      'Muito longe',
+      'Sem data',
+    ]);
+    expect(overview.issues[0]).toMatchObject({ propertyId, propertyName: 'Casa', status: 'scheduled' });
+
+    const agenda = (await c.get('/api/agenda?months=6')).json();
+    expect(agenda.issues.map((i: { title: string }) => i.title)).toEqual(['Visita que passou', 'Visita marcada']);
+
+    // Outra conta não vê nada disso.
+    const other = await setup('outra@exemplo.com');
+    expect((await other.c.get('/api/overview')).json().issues).toEqual([]);
+    expect((await other.c.get('/api/agenda')).json().issues).toEqual([]);
+  });
 });

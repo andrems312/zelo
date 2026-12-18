@@ -38,6 +38,7 @@ import { TaskDialog, TaskFormFields, useTaskForm } from '@/features/properties/t
 import { PassportDialog } from '@/features/properties/passport';
 import { CategoryIcon, DueBadge, EmptyState, PassportRing, UpToDateChip } from '@/features/properties/ui';
 import { DocumentsTab } from '@/features/documents/documents-tab';
+import { IssuesTab } from '@/features/issues/issues-tab';
 import { EquipmentTab } from '@/features/records/equipment-tab';
 import { HistoryTab } from '@/features/records/history-tab';
 import { ProvidersTab } from '@/features/records/providers-tab';
@@ -157,6 +158,7 @@ export function PropertyDetailPage() {
         {(
           [
             ['plano', 'Plano'],
+            ['pendencias', 'Pendências'],
             ['historico', 'Histórico'],
             ['documentos', 'Documentos'],
             ['gastos', 'Gastos'],
@@ -183,6 +185,7 @@ export function PropertyDetailPage() {
       </nav>
 
       {tab === 'plano' && <PlanTab property={p} canEdit={canEdit} />}
+      {tab === 'pendencias' && <IssuesTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={canEdit} />}
       {tab === 'gastos' && <FinanceTab propertyId={p.id} />}

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, isNull, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
@@ -15,14 +15,18 @@ import {
   type DocumentType,
   type ExpiringDocument,
   type IsoDate,
+  type OpenIssueItem,
+  type OpenIssueStatus,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
   equipment,
+  issues,
   maintenanceTasks,
   properties,
   propertyDocuments,
   propertyMembers,
+  providers,
   serviceRecords,
 } from '../../db/schema';
 import { currentAuth, requireAuth } from '../../plugins/auth';
@@ -101,8 +105,14 @@ export const agendaRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => {
       const { user } = currentAuth(req);
       const today = todayIn(user.timezone);
+      const until = addMonths(today, req.query.months);
       const tasks = await activeTasksForUser(db, user.id, req.query.propertyId);
-      return { today, items: expandAgenda(tasks, today, addMonths(today, req.query.months)) };
+      // Pendências com data marcada no período (e as que passaram da data sem ser resolvidas).
+      const scheduled = await openIssuesForUser(db, user.id, {
+        propertyId: req.query.propertyId,
+        where: and(isNotNull(issues.scheduledOn), lte(issues.scheduledOn, until)),
+      });
+      return { today, items: expandAgenda(tasks, today, until), issues: scheduled };
     },
   );
 
@@ -121,13 +131,16 @@ export const agendaRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const warranties = await expiringWarranties(db, user.id, today);
     const documents = await expiringDocuments(db, user.id, today);
+    const openIssues = await openIssuesForUser(db, user.id, { limit: 10 });
+    const issueCount = await countOpenIssues(db, user.id);
 
     return {
       today,
       propertyCount,
       warranties,
       documents,
-      totals: { tasks: tasks.length, overdue: overdue.length, next7: upcoming.filter((i) => i.dueDate <= addDays(today, 7)).length, next30: upcoming.length },
+      issues: openIssues,
+      totals: { issues: issueCount, tasks: tasks.length, overdue: overdue.length, next7: upcoming.filter((i) => i.dueDate <= addDays(today, 7)).length, next30: upcoming.length },
       overdue,
       upcoming,
     };
@@ -192,4 +205,41 @@ async function expiringDocuments(db: Db, userId: string, today: IsoDate): Promis
     .orderBy(asc(propertyDocuments.expiresOn))
     .limit(20);
   return rows.map((r) => ({ ...r, type: r.type as DocumentType, expiresOn: r.expiresOn! }));
+}
+
+/** Pendências ainda não resolvidas, as com data marcada mais próxima primeiro. */
+async function openIssuesForUser(
+  db: Db,
+  userId: string,
+  opts: { propertyId?: string; where?: ReturnType<typeof and>; limit?: number } = {},
+): Promise<OpenIssueItem[]> {
+  const rows = await db
+    .select({
+      id: issues.id,
+      propertyId: properties.id,
+      propertyName: properties.name,
+      title: issues.title,
+      category: issues.category,
+      status: issues.status,
+      scheduledOn: issues.scheduledOn,
+      quoteCents: issues.quoteCents,
+      providerName: providers.name,
+    })
+    .from(issues)
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), eq(propertyMembers.userId, userId)))
+    .innerJoin(properties, eq(properties.id, issues.propertyId))
+    .leftJoin(providers, eq(providers.id, issues.providerId))
+    .where(and(isNull(issues.resolvedAt), opts.propertyId ? eq(issues.propertyId, opts.propertyId) : undefined, opts.where))
+    .orderBy(sql`${issues.scheduledOn} asc nulls last`, desc(issues.createdAt))
+    .limit(opts.limit ?? 200);
+  return rows.map((r) => ({ ...r, category: r.category as Category, status: r.status as OpenIssueStatus }));
+}
+
+async function countOpenIssues(db: Db, userId: string) {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)`.mapWith(Number) })
+    .from(issues)
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), eq(propertyMembers.userId, userId)))
+    .where(isNull(issues.resolvedAt));
+  return row?.n ?? 0;
 }

@@ -6,6 +6,7 @@ import type {
   IsoDate,
   MaintenanceTask,
   MemberRole,
+  OpenIssueItem,
   PropertyInput,
   PropertySummary,
   TaskCompletion,
@@ -49,11 +50,12 @@ export const overviewQuery = queryOptions({
     api<{
       today: IsoDate;
       propertyCount: number;
-      totals: { tasks: number; overdue: number; next7: number; next30: number };
+      totals: { tasks: number; overdue: number; next7: number; next30: number; issues: number };
       overdue: AgendaItem[];
       upcoming: AgendaItem[];
       warranties: WarrantyItem[];
       documents: ExpiringDocument[];
+      issues: OpenIssueItem[];
     }>('GET', '/overview'),
 });
 
@@ -61,7 +63,7 @@ export const agendaQuery = (months: number, propertyId?: string) =>
   queryOptions({
     queryKey: ['agenda', { months, propertyId }],
     queryFn: () =>
-      api<{ today: IsoDate; items: AgendaItem[] }>(
+      api<{ today: IsoDate; items: AgendaItem[]; issues: OpenIssueItem[] }>(
         'GET',
         `/agenda?months=${months}${propertyId ? `&propertyId=${propertyId}` : ''}`,
       ),
