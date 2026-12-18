@@ -118,6 +118,10 @@ Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcul
 - Convites limitados a 30 por dia por pessoa.
 - Convites e transferências: o banco guarda só o hash do token, o aceite é atômico e exige login com o e-mail convidado. Quem não é membro recebe 404 em qualquer rota do imóvel. A página pública do dossiê tem limite de requisições, código de 12 caracteres (cerca de 59 bits) e `noindex`.
 
+## Próximos passos
+
+O estudo de utilidade, com foco em engenheiros (o que melhorar, adicionar e simplificar), está em [`docs/ESTUDO_UTILIDADE.md`](docs/ESTUDO_UTILIDADE.md).
+
 ## Rodando localmente
 
 Requisitos: Node.js 22.12 ou mais recente, pnpm 10 e PostgreSQL 16.
