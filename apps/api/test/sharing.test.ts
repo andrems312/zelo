@@ -416,7 +416,11 @@ describe('dossiê', () => {
     expect((await stranger.get(`/api/dossiers/${dossier.id}/pdf`)).statusCode).toBe(404);
     expect((await stranger.post(`/api/dossiers/${dossier.id}/revoke`)).statusCode).toBe(404);
 
-    expect((await owner.post(`/api/dossiers/${dossier.id}/revoke`)).json().dossier.revokedAt).not.toBeNull();
+    const revoked = (await owner.post(`/api/dossiers/${dossier.id}/revoke`)).json().dossier;
+    expect(revoked.revokedAt).not.toBeNull();
+    // A resposta traz o mesmo dossiê da lista, com o nome de quem emitiu (regressão: vinha vazio).
+    expect(revoked.createdByName).toBe(dossier.createdByName);
+    expect(revoked.createdByName).toBeTruthy();
     const pub = (await (await t.client()).get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
     expect(pub).toMatchObject({ status: 'revoked', code: dossier.code });
     expect(pub.property).toBeUndefined();

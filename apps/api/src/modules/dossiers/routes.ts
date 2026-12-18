@@ -51,6 +51,13 @@ export function generateDossierCode() {
   return code;
 }
 
+/** Nome de quem emitiu o dossiê (a conta pode ter sido excluída). */
+async function creatorName(db: Db, createdById: string | null) {
+  if (!createdById) return null;
+  const creator = await db.query.users.findFirst({ where: eq(users.id, createdById), columns: { name: true } });
+  return creator?.name ?? null;
+}
+
 function toDossier(row: DossierRow & { createdByName: string | null }): Dossier {
   return {
     id: row.id,
@@ -322,8 +329,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         subject: item.propertyId,
         metadata: { code: item.code, validDays, allowFiles },
       });
-      const createdBy = item.createdById ? await db.query.users.findFirst({ where: eq(users.id, item.createdById) }) : null;
-      return { dossier: toDossier({ ...updated!, createdByName: createdBy?.name ?? null }) };
+      return { dossier: toDossier({ ...updated!, createdByName: await creatorName(db, item.createdById) }) };
     });
 
     /** Revogar não apaga o PDF de quem já recebeu, mas a página de verificação passa a dizer que foi revogado. */
@@ -337,7 +343,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(eq(dossiers.id, item.id))
         .returning();
       await audit(db, req, 'dossier_revoked', { userId: user.id, subject: item.propertyId, metadata: { code: item.code } });
-      return { dossier: toDossier({ ...updated!, createdByName: null }) };
+      return { dossier: toDossier({ ...updated!, createdByName: await creatorName(db, item.createdById) }) };
     });
   });
 
