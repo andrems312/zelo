@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
@@ -287,10 +287,14 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     const replacedById = await resolveReplacement(item, reason === 'replaced' ? req.body.replacedById : null);
     await db.transaction(async (tx) => {
-      await tx
+      // A condição `retired_on is null` faz o segundo de dois pedidos simultâneos falhar,
+      // em vez de gravar a mesma retirada duas vezes no registro de alterações.
+      const updated = await tx
         .update(equipment)
         .set({ retiredOn, retiredReason: reason, retiredNote: note ?? null, replacedById })
-        .where(and(eq(equipment.id, item.id), isNull(equipment.retiredOn)));
+        .where(and(eq(equipment.id, item.id), isNull(equipment.retiredOn)))
+        .returning({ id: equipment.id });
+      if (updated.length === 0) throw new AppError('CONFLICT', 'Este equipamento já está fora de uso.');
       await logEquipmentEvent(tx, item.id, user.id, 'retired', { reason, retiredOn });
     });
     return { equipment: await one(item.id, user.timezone) };
@@ -302,10 +306,12 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
     const { item } = await requireEquipment(user.id, req.params.id, 'editor');
     if (!item.retiredOn) throw new AppError('CONFLICT', 'Este equipamento já está em uso.');
     await db.transaction(async (tx) => {
-      await tx
+      const updated = await tx
         .update(equipment)
         .set({ retiredOn: null, retiredReason: null, retiredNote: null, replacedById: null })
-        .where(eq(equipment.id, item.id));
+        .where(and(eq(equipment.id, item.id), isNotNull(equipment.retiredOn)))
+        .returning({ id: equipment.id });
+      if (updated.length === 0) throw new AppError('CONFLICT', 'Este equipamento já está em uso.');
       await logEquipmentEvent(tx, item.id, user.id, 'reactivated');
     });
     return { equipment: await one(item.id, user.timezone) };

@@ -20,6 +20,11 @@ export interface PassportItem {
   /** O que falta, em uma frase curta; null quando o item está completo. */
   missing: string | null;
   target: PassportTarget;
+  /**
+   * Se dá para completar agora na aba indicada. Não dá quando o que falta é comprovante de
+   * serviço já selado: o selo fecha o registro, e um arquivo novo mudaria o que foi selado.
+   */
+  actionable: boolean;
 }
 
 export interface PassportSummary {
@@ -55,8 +60,11 @@ export interface PassportInput {
   documents: { type: string; files: number }[];
   /** Equipamentos em uso e quantos deles têm nota fiscal, manual ou outro arquivo. */
   equipment: { active: number; withFiles: number };
-  /** Serviços registrados (não anulados) e quantos têm comprovante. */
-  records: { total: number; withFiles: number };
+  /**
+   * Serviços registrados (não anulados), quantos têm comprovante e, dos que não têm,
+   * quantos já foram selados (e por isso não aceitam mais arquivos).
+   */
+  records: { total: number; withFiles: number; sealedWithoutFiles?: number };
 }
 
 const filled = (v: unknown) => v !== null && v !== undefined && v !== '';
@@ -81,6 +89,7 @@ export function passportScore(input: PassportInput): PassportSummary {
     score: fraction(addressHave, addressFields.length),
     missing: addressHave === addressFields.length ? null : 'Complete endereço, CEP e área privativa.',
     target: 'sobre',
+    actionable: true,
   });
 
   const registryHave = [id.registryNumber, id.registryOffice].filter(filled).length;
@@ -90,6 +99,7 @@ export function passportScore(input: PassportInput): PassportSummary {
     score: fraction(registryHave, 2),
     missing: registryHave === 2 ? null : 'Informe o número da matrícula e o cartório.',
     target: 'sobre',
+    actionable: true,
   });
 
   for (const doc of ESSENTIAL_DOCUMENTS[input.kind]) {
@@ -101,6 +111,7 @@ export function passportScore(input: PassportInput): PassportSummary {
       score: withFile ? 1 : matches.length ? 0.5 : 0,
       missing: withFile ? null : matches.length ? 'Falta anexar o arquivo.' : 'Ainda não guardado.',
       target: 'documentos',
+      actionable: true,
     });
   }
 
@@ -116,9 +127,13 @@ export function passportScore(input: PassportInput): PassportSummary {
           ? null
           : `${plural(eq.active - eq.withFiles, 'equipamento', 'equipamentos')} sem arquivo.`,
     target: 'equipamentos',
+    actionable: true,
   });
 
   const rec = input.records;
+  const withoutFiles = Math.max(0, rec.total - rec.withFiles);
+  const sealedWithout = Math.min(withoutFiles, rec.sealedWithoutFiles ?? 0);
+  const openWithout = withoutFiles - sealedWithout;
   items.push({
     key: 'records',
     label: 'Serviços com comprovante',
@@ -126,10 +141,16 @@ export function passportScore(input: PassportInput): PassportSummary {
     missing:
       rec.total === 0
         ? 'Registre os serviços já feitos no imóvel.'
-        : rec.withFiles >= rec.total
+        : withoutFiles === 0
           ? null
-          : `${plural(rec.total - rec.withFiles, 'serviço', 'serviços')} sem comprovante.`,
+          : openWithout === 0
+            ? `${plural(withoutFiles, 'serviço já selado', 'serviços já selados')} sem comprovante. Nos próximos, anexe a nota ou o recibo ao registrar.`
+            : sealedWithout === 0
+              ? `${plural(withoutFiles, 'serviço', 'serviços')} sem comprovante.`
+              : `${plural(withoutFiles, 'serviço', 'serviços')} sem comprovante; ${openWithout === 1 ? '1 ainda aceita' : `${openWithout} ainda aceitam`} o arquivo.`,
     target: 'historico',
+    // Com serviços sem selo e sem arquivo, dá para anexar; ou, sem nenhum serviço, registrar.
+    actionable: rec.total === 0 || openWithout > 0,
   });
 
   const sum = items.reduce((s, i) => s + i.score, 0);

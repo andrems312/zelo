@@ -204,6 +204,9 @@ export async function passportContent(db: Db | Tx, propertyIds: string[]): Promi
         withFiles: sql<number>`count(*) filter (where exists (select 1 from ${attachments} a where a.record_id = service_records.id))`.mapWith(
           Number,
         ),
+        sealedWithoutFiles: sql<number>`count(*) filter (where service_records.sealed_at is not null and not exists (select 1 from ${attachments} a where a.record_id = service_records.id))`.mapWith(
+          Number,
+        ),
       })
       .from(serviceRecords)
       .where(and(inArray(serviceRecords.propertyId, propertyIds), isNull(serviceRecords.voidedAt)))
@@ -211,7 +214,9 @@ export async function passportContent(db: Db | Tx, propertyIds: string[]): Promi
   ]);
   for (const d of docs) get(d.propertyId).documents.push({ type: d.type, files: d.files });
   for (const e of eqs) get(e.propertyId).equipment = { active: e.active, withFiles: e.withFiles };
-  for (const r of recs) get(r.propertyId).records = { total: r.total, withFiles: r.withFiles };
+  for (const r of recs) {
+    get(r.propertyId).records = { total: r.total, withFiles: r.withFiles, sealedWithoutFiles: r.sealedWithoutFiles };
+  }
   return out;
 }
 

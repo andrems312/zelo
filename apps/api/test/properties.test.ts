@@ -299,7 +299,7 @@ describe('identificação do imóvel', () => {
     const property = await createHouse(c);
     type Summary = {
       stats: { records: number };
-      passport: { percent: number; items: { key: string; score: number; missing: string | null }[] };
+      passport: { percent: number; items: { key: string; score: number; missing: string | null; actionable: boolean }[] };
     };
     const get = async () => (await c.get(`/api/properties/${property.id}`)).json().property as Summary;
     const item = (s: Summary, key: string) => s.passport.items.find((i) => i.key === key)!;
@@ -337,6 +337,15 @@ describe('identificação do imóvel', () => {
     expect(item(s, 'records')).toMatchObject({ score: 1, missing: null });
     // (1 + 0 + 1 + 0.5 + 0 + 0.5 + 1) / 7
     expect(s.passport.percent).toBe(57);
+
+    // Serviço selado sem comprovante: conta como faltando, mas não é oferecido como "completar".
+    const late = (
+      await c.post(`/api/properties/${property.id}/records`, { title: 'Pintura', category: 'finishes', performedOn: today })
+    ).json().record;
+    await c.post(`/api/records/${late.id}/seal`);
+    s = await get();
+    expect(item(s, 'records')).toMatchObject({ score: 0.5, actionable: false });
+    expect(item(s, 'records').missing).toMatch(/1 serviço já selado sem comprovante/);
 
     // A lista de imóveis traz o mesmo resumo.
     const listed = (await c.get('/api/properties')).json().properties[0] as Summary;

@@ -130,13 +130,13 @@ export function IssuesTab({ propertyId, canEdit }: { propertyId: string; canEdit
                     <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-stone-500">
                       <IssueStatusBadge status={issue.status} />
                       {issue.scheduledOn && (
-                        <span className={cn('inline-flex items-center gap-1', issue.scheduledOn < today && 'font-medium text-red-700')}>
+                        <span className={cn('inline-flex items-center gap-1 whitespace-nowrap', issue.scheduledOn < today && 'font-medium text-red-700')}>
                           <CalendarClock className="size-3.5" aria-hidden />
                           {scheduleText(issue.scheduledOn, today)}
                         </span>
                       )}
                       {issue.quoteCents !== null && (
-                        <span className="inline-flex items-center gap-1">
+                        <span className="inline-flex items-center gap-1 whitespace-nowrap">
                           <Wallet className="size-3.5" aria-hidden />
                           Orçamento {formatMoney(issue.quoteCents)}
                         </span>

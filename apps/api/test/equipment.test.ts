@@ -126,6 +126,24 @@ describe('fora de uso', () => {
     expect((await c.post(`/api/equipment/${old.id}/reactivate`)).statusCode).toBe(409);
   });
 
+  it('dois pedidos simultâneos de tirar de uso gravam uma retirada só', async () => {
+    const { c, propertyId } = await setup();
+    const item = await newEquipment(c, propertyId);
+    const results = await Promise.all([
+      c.post(`/api/equipment/${item.id}/retire`, { retiredOn: today, reason: 'broken' }),
+      c.post(`/api/equipment/${item.id}/retire`, { retiredOn: today, reason: 'broken' }),
+    ]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const back = await Promise.all([
+      c.post(`/api/equipment/${item.id}/reactivate`),
+      c.post(`/api/equipment/${item.id}/reactivate`),
+    ]);
+    expect(back.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    const events = (await detail(c, item.id)).events.map((e: { action: string }) => e.action);
+    expect(events.filter((a: string) => a === 'retired')).toHaveLength(1);
+    expect(events.filter((a: string) => a === 'reactivated')).toHaveLength(1);
+  });
+
   it('fora de uso, a garantia não gera aviso nem aparece no painel', async () => {
     const { c, propertyId } = await setup();
     const item = await newEquipment(c, propertyId, { warrantyUntil: addDays(today, 10) });
