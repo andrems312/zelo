@@ -18,6 +18,15 @@ test('nova conta: cadastra o imóvel pelo assistente e segue os primeiros passos
   await expect(page.getByRole('heading', { name: 'Casa da Serra' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Plano' })).toHaveAttribute('aria-current', 'page');
 
+  // Imóvel novo: passaporte vazio e sem "em dia" (ainda não há histórico).
+  await expect(page.getByText('Sem histórico ainda')).toBeVisible();
+  await page.getByRole('button', { name: 'Passaporte 0% completo' }).click();
+  const passport = page.getByRole('dialog', { name: 'Passaporte do imóvel' });
+  await expect(passport.getByRole('list', { name: 'Itens do passaporte' }).getByRole('listitem')).toHaveCount(7);
+  await passport.getByRole('link', { name: 'Completar: Habite-se' }).click();
+  await expect(passport).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Documentos' })).toHaveAttribute('aria-current', 'page');
+
   // Na tela inicial, a lista de primeiros passos mostra o que falta.
   await page.getByRole('link', { name: 'Início' }).first().click();
   const steps = page.getByRole('progressbar', { name: 'Progresso dos primeiros passos' });
@@ -29,6 +38,11 @@ test('nova conta: cadastra o imóvel pelo assistente e segue os primeiros passos
   await expect(page.getByText(/e-mail confirmado/i)).toBeVisible();
   await page.goto('/app');
   await expect(steps).toHaveAttribute('aria-valuenow', '2');
+
+  // O passo de documentos leva à aba Documentos.
+  await page.getByRole('link', { name: 'Guardar documento' }).click();
+  await expect(page.getByRole('link', { name: 'Documentos' })).toHaveAttribute('aria-current', 'page');
+  await page.goto('/app');
 
   // O atalho leva direto à aba certa.
   await page.getByRole('link', { name: 'Cadastrar equipamento' }).click();

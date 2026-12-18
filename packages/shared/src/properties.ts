@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { CATEGORIES, FEATURE_KEYS, PROPERTY_KINDS, type Category, type PropertyKind, type Responsible } from './catalog';
 import { isIsoDate, type IntervalUnit, type IsoDate } from './dates';
+import type { PassportSummary } from './passport';
 import type { TaskStatus } from './plan';
 
 export const BR_STATES = [
@@ -224,7 +225,9 @@ export interface PropertySummary {
   /** Pessoas com acesso, contando o proprietário. */
   memberCount: number;
   createdAt: string;
-  stats: { total: number; overdue: number; dueSoon: number; nextDueDate: IsoDate | null };
+  /** `records`: serviços registrados (não anulados). Sem eles, "em dia" não é mostrado. */
+  stats: { total: number; overdue: number; dueSoon: number; nextDueDate: IsoDate | null; records: number };
+  passport: PassportSummary;
 }
 
 export interface MaintenanceTask {

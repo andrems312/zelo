@@ -117,8 +117,8 @@ export interface SessionInfo {
   lastSeenAt: string;
 }
 
-export type OnboardingStep = 'property' | 'email' | 'record' | 'equipment' | 'share' | 'dossier';
-export const ONBOARDING_STEPS: OnboardingStep[] = ['property', 'email', 'record', 'equipment', 'share', 'dossier'];
+export type OnboardingStep = 'property' | 'email' | 'document' | 'record' | 'equipment' | 'share' | 'dossier';
+export const ONBOARDING_STEPS: OnboardingStep[] = ['property', 'email', 'document', 'record', 'equipment', 'share', 'dossier'];
 
 export interface OnboardingStatus {
   done: Record<OnboardingStep, boolean>;

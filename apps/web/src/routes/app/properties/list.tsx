@@ -6,7 +6,7 @@ import { buttonClass } from '@/components/ui/button';
 import { Alert, Card, PageHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { propertiesQuery } from '@/features/properties/queries';
-import { EmptyState, HealthRing, formatIsoDate, healthPercent, relativeDue } from '@/features/properties/ui';
+import { EmptyState, PassportRing, UpToDateChip, formatIsoDate, relativeDue } from '@/features/properties/ui';
 import { errorMessage } from '@/lib/api';
 
 export function PropertiesPage() {
@@ -56,7 +56,7 @@ export function PropertiesPage() {
                 params={{ propertyId: p.id }}
                 className="group flex items-center gap-4 rounded-xl bg-white p-5 shadow-card ring-1 ring-stone-200/70 transition-shadow hover:shadow-pop"
               >
-                <HealthRing value={healthPercent(p.stats.total, p.stats.overdue)} />
+                <PassportRing value={p.passport.percent} caption />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-lg font-semibold text-stone-900">{p.name}</p>
                   {(p.role !== 'owner' || p.memberCount > 1) && (
@@ -83,11 +83,14 @@ export function PropertiesPage() {
                         Próxima: {relativeDue(p.stats.nextDueDate, today).toLowerCase()}
                       </span>
                     ) : (
-                      <span className="text-stone-600">Tudo em dia</span>
+                      <span className="text-stone-600">Nenhuma tarefa no plano</span>
                     )}
                     {p.stats.dueSoon > 0 && (
                       <span className="text-amber-700"> · {p.stats.dueSoon} em breve</span>
                     )}
+                  </p>
+                  <p className="mt-2">
+                    <UpToDateChip stats={p.stats} />
                   </p>
                 </div>
                 <ChevronRight className="size-5 shrink-0 text-stone-300 group-hover:text-stone-500" aria-hidden />

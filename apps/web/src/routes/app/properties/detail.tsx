@@ -35,7 +35,8 @@ import {
   useUpdateProperty,
 } from '@/features/properties/queries';
 import { TaskDialog, TaskFormFields, useTaskForm } from '@/features/properties/task-dialog';
-import { CategoryIcon, DueBadge, EmptyState, HealthRing, healthPercent } from '@/features/properties/ui';
+import { PassportDialog } from '@/features/properties/passport';
+import { CategoryIcon, DueBadge, EmptyState, PassportRing, UpToDateChip } from '@/features/properties/ui';
 import { DocumentsTab } from '@/features/documents/documents-tab';
 import { EquipmentTab } from '@/features/records/equipment-tab';
 import { HistoryTab } from '@/features/records/history-tab';
@@ -54,10 +55,10 @@ export function PropertyDetailPage() {
   const navigate = useNavigate();
   const property = useQuery(propertyQuery(propertyId));
   usePageTitle(property.data?.name ?? (property.isError ? 'Imóvel não encontrado' : 'Imóvel'));
-  const [dialog, setDialogState] = useState<'people' | 'dossier' | null>(
-    abrir === 'pessoas' ? 'people' : abrir === 'dossie' ? 'dossier' : null,
+  const [dialog, setDialogState] = useState<'people' | 'dossier' | 'passport' | null>(
+    abrir === 'pessoas' ? 'people' : abrir === 'dossie' ? 'dossier' : abrir === 'passaporte' ? 'passport' : null,
   );
-  function setDialog(next: 'people' | 'dossier' | null) {
+  function setDialog(next: 'people' | 'dossier' | 'passport' | null) {
     setDialogState(next);
     // Ao fechar, tira o atalho da URL para não reabrir ao voltar.
     if (next === null && abrir) void navigate({ to: '.', search: (s) => ({ ...s, abrir: undefined }), replace: true });
@@ -97,7 +98,15 @@ export function PropertyDetailPage() {
       </Link>
 
       <div className="mb-6 flex flex-wrap items-center gap-4">
-        <HealthRing value={healthPercent(p.stats.total, p.stats.overdue)} size={64} />
+        <button
+          type="button"
+          onClick={() => setDialog('passport')}
+          className="shrink-0 rounded-full focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 focus-visible:outline-none"
+          aria-haspopup="dialog"
+          title="Ver o que falta no passaporte"
+        >
+          <PassportRing value={p.passport.percent} size={64} caption />
+        </button>
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-2xl font-bold tracking-tight text-stone-900 sm:text-[28px]">{p.name}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-stone-600">
@@ -112,6 +121,7 @@ export function PropertyDetailPage() {
               <ListChecks className="size-3.5" aria-hidden />
               {p.stats.total} {p.stats.total === 1 ? 'manutenção' : 'manutenções'} no plano
             </span>
+            <UpToDateChip stats={p.stats} />
           </p>
         </div>
         <div className="flex w-full gap-2 sm:w-auto">
@@ -132,6 +142,12 @@ export function PropertyDetailPage() {
         </p>
       )}
       <PeopleDialog property={p} open={dialog === 'people'} onClose={() => setDialog(null)} />
+      <PassportDialog
+        property={p}
+        open={dialog === 'passport'}
+        onClose={() => setDialog(null)}
+        onLeave={() => setDialogState(null)}
+      />
       {p.role === 'owner' && <DossierDialog property={p} open={dialog === 'dossier'} onClose={() => setDialog(null)} />}
 
       <nav

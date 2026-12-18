@@ -293,4 +293,53 @@ describe('identificação do imóvel', () => {
     await bad({ parkingSpaces: 120 }, 'parkingSpaces');
     expect((await c.patch(`/api/properties/${property.id}`, { postalCode: '' })).json().property.identity.postalCode).toBeNull();
   });
+
+  it('resume a completude do passaporte e só diz "em dia" com histórico', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    type Summary = {
+      stats: { records: number };
+      passport: { percent: number; items: { key: string; score: number; missing: string | null }[] };
+    };
+    const get = async () => (await c.get(`/api/properties/${property.id}`)).json().property as Summary;
+    const item = (s: Summary, key: string) => s.passport.items.find((i) => i.key === key)!;
+    const PDF = new TextEncoder().encode('%PDF-1.4\n%passaporte\n');
+
+    let s = (property as unknown as Summary);
+    expect(s.passport.percent).toBe(0);
+    expect(s.stats.records).toBe(0);
+
+    await c.patch(`/api/properties/${property.id}`, { street: 'Rua das Flores', postalCode: '11680-000', privateAreaM2: 120 });
+    const deed = (await c.post(`/api/properties/${property.id}/documents`, { type: 'deed', title: 'Escritura' })).json().document;
+    await c.post(`/api/properties/${property.id}/documents`, { type: 'occupancy', title: 'Habite-se' });
+    const up = await c.upload(`/api/properties/${property.id}/attachments?documentId=${deed.id}`, PDF, 'escritura.pdf');
+    expect(up.statusCode, up.body).toBe(201);
+    const heater = (await c.post(`/api/properties/${property.id}/equipment`, { name: 'Aquecedor', category: 'gas' })).json().equipment;
+    await c.post(`/api/properties/${property.id}/equipment`, { name: 'Bomba', category: 'hydraulic' });
+    await c.upload(`/api/properties/${property.id}/attachments?equipmentId=${heater.id}`, PDF, 'nota.pdf');
+    const rec = (
+      await c.post(`/api/properties/${property.id}/records`, { title: 'Limpeza', category: 'hydraulic', performedOn: today })
+    ).json().record;
+    const voided = (
+      await c.post(`/api/properties/${property.id}/records`, { title: 'Errado', category: 'other', performedOn: today })
+    ).json().record;
+    expect((await c.delete(`/api/records/${voided.id}`)).statusCode).toBe(204);
+    await c.upload(`/api/properties/${property.id}/attachments?recordId=${rec.id}`, PDF, 'recibo.pdf');
+
+    s = await get();
+    expect(s.stats.records).toBe(1);
+    expect(item(s, 'address').score).toBe(1);
+    expect(item(s, 'registry_data').score).toBe(0);
+    expect(item(s, 'doc_registry').score).toBe(1);
+    expect(item(s, 'doc_occupancy')).toMatchObject({ score: 0.5, missing: 'Falta anexar o arquivo.' });
+    expect(item(s, 'doc_floor_plan').score).toBe(0);
+    expect(item(s, 'equipment')).toMatchObject({ score: 0.5, missing: '1 equipamento sem arquivo.' });
+    expect(item(s, 'records')).toMatchObject({ score: 1, missing: null });
+    // (1 + 0 + 1 + 0.5 + 0 + 0.5 + 1) / 7
+    expect(s.passport.percent).toBe(57);
+
+    // A lista de imóveis traz o mesmo resumo.
+    const listed = (await c.get('/api/properties')).json().properties[0] as Summary;
+    expect(listed.passport).toEqual(s.passport);
+  });
 });

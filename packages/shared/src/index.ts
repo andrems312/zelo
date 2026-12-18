@@ -3,6 +3,7 @@ export * from './catalog';
 export * from './dates';
 export * from './documents';
 export * from './errors';
+export * from './passport';
 export * from './plan';
 export * from './properties';
 export * from './records';

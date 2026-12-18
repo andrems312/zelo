@@ -192,7 +192,15 @@ describe('proteções gerais', () => {
 
     s = (await c.get('/api/onboarding')).json().onboarding;
     expect(s.propertyId).toBe(propertyId);
-    expect(s.done).toEqual({ property: true, email: true, record: true, equipment: false, share: true, dossier: false });
+    expect(s.done).toEqual({
+      property: true,
+      email: true,
+      document: false,
+      record: true,
+      equipment: false,
+      share: true,
+      dossier: false,
+    });
 
     expect((await c.post('/api/onboarding/dismiss')).statusCode).toBe(204);
     expect((await c.get('/api/onboarding')).json().onboarding.dismissed).toBe(true);

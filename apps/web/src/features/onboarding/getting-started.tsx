@@ -25,6 +25,11 @@ const STEPS: Record<OnboardingStep, { title: string; description: string; cta: s
     description: 'Assim os lembretes e os avisos de garantia chegam até você.',
     cta: 'Reenviar e-mail',
   },
+  document: {
+    title: 'Guarde um documento do imóvel',
+    description: 'Escritura, matrícula, habite-se ou manual do proprietário: tudo num lugar só, com aviso de vencimento.',
+    cta: 'Guardar documento',
+  },
   record: {
     title: 'Registre um serviço já feito',
     description: 'A última limpeza da caixa d’água, uma troca de chuveiro... com foto e nota fiscal.',
@@ -81,11 +86,13 @@ function StepAction({ step, propertyId }: { step: OnboardingStep; propertyId: st
   }
   if (!propertyId) return null;
   const search =
-    step === 'record'
-      ? { aba: 'historico' as const }
-      : step === 'equipment'
-        ? { aba: 'equipamentos' as const }
-        : { abrir: step === 'share' ? ('pessoas' as const) : ('dossie' as const) };
+    step === 'document'
+      ? { aba: 'documentos' as const }
+      : step === 'record'
+        ? { aba: 'historico' as const }
+        : step === 'equipment'
+          ? { aba: 'equipamentos' as const }
+          : { abrir: step === 'share' ? ('pessoas' as const) : ('dossie' as const) };
   return (
     <Link to="/app/imoveis/$propertyId" params={{ propertyId }} search={search} className={cls}>
       {STEPS[step].cta} <ChevronRight className="size-4" aria-hidden />
@@ -114,7 +121,7 @@ export function GettingStarted() {
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-semibold text-stone-900">Primeiros passos</h2>
           <p className="mt-0.5 text-sm text-stone-500">
-            {count} de {ONBOARDING_STEPS.length} concluídos. Cada passo deixa o histórico do seu imóvel mais completo.
+            {count} de {ONBOARDING_STEPS.length} concluídos. Cada passo completa o passaporte do seu imóvel.
           </p>
           <div
             className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100"
@@ -161,6 +168,18 @@ export function GettingStarted() {
           </li>
         ))}
       </ol>
+      {propertyId && (
+        <div className="border-t border-stone-100 px-5 py-3 sm:px-6">
+          <Link
+            to="/app/imoveis/$propertyId"
+            params={{ propertyId }}
+            search={{ abrir: 'passaporte' }}
+            className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:underline"
+          >
+            Ver o que falta no passaporte do imóvel <ChevronRight className="size-4" aria-hidden />
+          </Link>
+        </div>
+      )}
     </Card>
   );
 }

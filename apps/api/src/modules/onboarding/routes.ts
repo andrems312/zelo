@@ -1,7 +1,7 @@
 import { and, asc, eq, exists, inArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { OnboardingStatus } from '@zelo/shared';
-import { dossiers, equipment, propertyInvites, propertyMembers, serviceRecords, users } from '../../db/schema';
+import { dossiers, equipment, propertyDocuments, propertyInvites, propertyMembers, serviceRecords, users } from '../../db/schema';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
 /**
@@ -32,6 +32,7 @@ export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
 
     const [row] = await db
       .select({
+        document: sql<boolean>`${exists(db.select({ x: sql`1` }).from(propertyDocuments).where(inArray(propertyDocuments.propertyId, mine)))}`,
         record: sql<boolean>`${exists(db.select({ x: sql`1` }).from(serviceRecords).where(inArray(serviceRecords.propertyId, mine)))}`,
         equipment: sql<boolean>`${exists(db.select({ x: sql`1` }).from(equipment).where(inArray(equipment.propertyId, mine)))}`,
         shared: sql<boolean>`${exists(
@@ -50,6 +51,7 @@ export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
         done: {
           property: Boolean(first),
           email: user.emailVerifiedAt !== null,
+          document: row!.document,
           record: row!.record,
           equipment: row!.equipment,
           share: row!.shared || row!.invited,

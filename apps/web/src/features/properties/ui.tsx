@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 import {
   Building2,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
   Droplets,
   Flame,
   Home,
@@ -13,7 +16,7 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { diffDays, type Category, type IsoDate, type PropertyKind, type TaskStatus } from '@zelo/shared';
+import { diffDays, upToDatePercent, type Category, type IsoDate, type PropertyKind, type TaskStatus } from '@zelo/shared';
 import { cn } from '@/lib/cn';
 
 export const CATEGORY_ICON: Record<Category, LucideIcon> = {
@@ -124,32 +127,69 @@ export function EmptyState({
 }
 
 /** Saúde do plano: % de tarefas em dia. */
-export function healthPercent(total: number, overdue: number) {
-  if (total === 0) return 100;
-  return Math.round(((total - overdue) / total) * 100);
-}
-
-export function HealthRing({ value, size = 56 }: { value: number; size?: number }) {
+/**
+ * Anel de completude do passaporte: quanto da papelada e da história do imóvel está guardado.
+ * Não é um alerta (0% num imóvel novo é normal), por isso usa sempre a cor da marca.
+ */
+export function PassportRing({ value, size = 56, caption = false }: { value: number; size?: number; caption?: boolean }) {
   const r = (size - 6) / 2;
   const c = 2 * Math.PI * r;
-  const color = value >= 90 ? 'text-brand-600' : value >= 70 ? 'text-amber-500' : 'text-red-500';
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={`${value}% em dia`}>
+  const ring = (
+    <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={`Passaporte ${value}% completo`}>
       <svg viewBox={`0 0 ${size} ${size}`} className="size-full -rotate-90">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth="5" className="stroke-stone-100" />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          strokeWidth="5"
-          strokeLinecap="round"
-          className={cn('stroke-current transition-[stroke-dashoffset]', color)}
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - value / 100)}
-        />
+        {value > 0 && (
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            strokeWidth="5"
+            strokeLinecap="round"
+            className="stroke-brand-600 transition-[stroke-dashoffset]"
+            strokeDasharray={c}
+            strokeDashoffset={c * (1 - value / 100)}
+          />
+        )}
       </svg>
       <span className="absolute inset-0 grid place-items-center text-xs font-bold text-stone-800">{value}%</span>
     </div>
+  );
+  if (!caption) return ring;
+  return (
+    <span className="flex shrink-0 flex-col items-center gap-1">
+      {ring}
+      <span className="text-[11px] font-medium text-stone-500" aria-hidden>
+        Passaporte
+      </span>
+    </span>
+  );
+}
+
+/**
+ * "Em dia" do plano de manutenção, com ícone e texto (nunca só a cor). Sem nenhum serviço
+ * registrado, não afirma que o imóvel está em dia.
+ */
+export function UpToDateChip({ stats }: { stats: { total: number; overdue: number; records: number } }) {
+  const value = upToDatePercent(stats);
+  if (value === null) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-xs font-medium text-stone-600">
+        <CircleDashed className="size-3" aria-hidden />
+        {stats.total === 0 ? 'Sem plano ainda' : 'Sem histórico ainda'}
+      </span>
+    );
+  }
+  const tone =
+    value >= 90
+      ? { cls: 'bg-brand-50 text-brand-800', Icon: CircleCheck }
+      : value >= 70
+        ? { cls: 'bg-amber-50 text-amber-800', Icon: CircleAlert }
+        : { cls: 'bg-red-50 text-red-800', Icon: CircleAlert };
+  return (
+    <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium', tone.cls)}>
+      <tone.Icon className="size-3" aria-hidden />
+      {value}% em dia
+    </span>
   );
 }

@@ -1,8 +1,9 @@
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   addDays,
   buildInitialPlan,
   DUE_SOON_DAYS,
+  passportScore,
   PROPERTY_IDENTITY_KEYS,
   taskStatus,
   templatesFor,
@@ -10,11 +11,22 @@ import {
   type IsoDate,
   type MaintenanceTask,
   type MemberRole,
+  type PassportInput,
   type PropertyIdentity,
   type PropertySummary,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { maintenanceTasks, properties, propertyMembers, type MaintenanceTaskRow, type Property } from '../../db/schema';
+import {
+  attachments,
+  equipment,
+  maintenanceTasks,
+  properties,
+  propertyDocuments,
+  propertyMembers,
+  serviceRecords,
+  type MaintenanceTaskRow,
+  type Property,
+} from '../../db/schema';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -134,7 +146,73 @@ export async function listPropertiesForUser(
     .groupBy(properties.id, propertyMembers.role)
     .orderBy(properties.createdAt);
 
-  return rows.map((r) => toSummary(r.property, r.role, r));
+  const content = await passportContent(
+    db,
+    rows.map((r) => r.property.id),
+  );
+  return rows.map((r) => toSummary(r.property, r.role, { ...r, ...content.get(r.property.id) }));
+}
+
+type PassportContent = Pick<PassportInput, 'documents' | 'equipment' | 'records'>;
+const EMPTY_CONTENT: PassportContent = {
+  documents: [],
+  equipment: { active: 0, withFiles: 0 },
+  records: { total: 0, withFiles: 0 },
+};
+
+/**
+ * O que já está guardado em cada imóvel (documentos, equipamentos, serviços), em três consultas.
+ * As subconsultas citam a tabela de fora pelo nome: numa consulta sem join, o Drizzle escreve só
+ * "id", que dentro do `exists` seria o id do anexo.
+ */
+export async function passportContent(db: Db | Tx, propertyIds: string[]): Promise<Map<string, PassportContent>> {
+  const out = new Map<string, PassportContent>();
+  if (propertyIds.length === 0) return out;
+  const get = (id: string) => {
+    let c = out.get(id);
+    if (!c) {
+      c = { documents: [], equipment: { ...EMPTY_CONTENT.equipment }, records: { ...EMPTY_CONTENT.records } };
+      out.set(id, c);
+    }
+    return c;
+  };
+
+  const [docs, eqs, recs] = await Promise.all([
+    db
+      .select({
+        propertyId: propertyDocuments.propertyId,
+        type: propertyDocuments.type,
+        files: sql<number>`(select count(*) from ${attachments} a where a.document_id = property_documents.id)`.mapWith(Number),
+      })
+      .from(propertyDocuments)
+      .where(and(inArray(propertyDocuments.propertyId, propertyIds), isNull(propertyDocuments.archivedAt))),
+    db
+      .select({
+        propertyId: equipment.propertyId,
+        active: sql<number>`count(*)`.mapWith(Number),
+        withFiles: sql<number>`count(*) filter (where exists (select 1 from ${attachments} a where a.equipment_id = equipment.id))`.mapWith(
+          Number,
+        ),
+      })
+      .from(equipment)
+      .where(and(inArray(equipment.propertyId, propertyIds), isNull(equipment.retiredOn)))
+      .groupBy(equipment.propertyId),
+    db
+      .select({
+        propertyId: serviceRecords.propertyId,
+        total: sql<number>`count(*)`.mapWith(Number),
+        withFiles: sql<number>`count(*) filter (where exists (select 1 from ${attachments} a where a.record_id = service_records.id))`.mapWith(
+          Number,
+        ),
+      })
+      .from(serviceRecords)
+      .where(and(inArray(serviceRecords.propertyId, propertyIds), isNull(serviceRecords.voidedAt)))
+      .groupBy(serviceRecords.propertyId),
+  ]);
+  for (const d of docs) get(d.propertyId).documents.push({ type: d.type, files: d.files });
+  for (const e of eqs) get(e.propertyId).equipment = { active: e.active, withFiles: e.withFiles };
+  for (const r of recs) get(r.propertyId).records = { total: r.total, withFiles: r.withFiles };
+  return out;
 }
 
 /** Os dados de identificação do imóvel (endereço, registro, características, origem). */
@@ -145,8 +223,10 @@ export function propertyIdentity(p: Property): PropertyIdentity {
 export function toSummary(
   p: Property,
   role: MemberRole,
-  stats: { total: number; overdue: number; dueSoon: number; nextDueDate: string | null; memberCount?: number },
+  stats: { total: number; overdue: number; dueSoon: number; nextDueDate: string | null; memberCount?: number } & Partial<PassportContent>,
 ): PropertySummary {
+  const identity = propertyIdentity(p);
+  const content = { ...EMPTY_CONTENT, ...stats };
   return {
     id: p.id,
     name: p.name,
@@ -156,11 +236,24 @@ export function toSummary(
     builtYear: p.builtYear,
     handoverDate: p.handoverDate,
     features: p.features,
-    identity: propertyIdentity(p),
+    identity,
     role,
     memberCount: stats.memberCount ?? 1,
     createdAt: p.createdAt.toISOString(),
-    stats: { total: stats.total, overdue: stats.overdue, dueSoon: stats.dueSoon, nextDueDate: stats.nextDueDate },
+    stats: {
+      total: stats.total,
+      overdue: stats.overdue,
+      dueSoon: stats.dueSoon,
+      nextDueDate: stats.nextDueDate,
+      records: content.records.total,
+    },
+    passport: passportScore({
+      kind: p.kind,
+      identity,
+      documents: content.documents,
+      equipment: content.equipment,
+      records: content.records,
+    }),
   };
 }
 
