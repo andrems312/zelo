@@ -3,10 +3,11 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { CLASSIFICATION_FIELDS, recordInput, todayIn, updateRecordInput, voidRecordInput } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { attachments, maintenanceTasks, serviceRecords } from '../../db/schema';
+import { attachments, issues, maintenanceTasks, serviceRecords } from '../../db/schema';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
+import { REOPENED_STATUS } from '../issues/routes';
 import { undoCompletion } from '../tasks/service';
 import { sealRecord, verifyProperty } from './seal';
 import { assertNotSealed, assertWarrantyAfter, loadRecord, loadRecords, resolveEquipment, resolveProvider } from './service';
@@ -150,6 +151,11 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
         .select({ key: attachments.storageKey })
         .from(attachments)
         .where(eq(attachments.recordId, record.id));
+      // Registro que veio de uma pendência: excluí-lo desfaz o "resolver", e ela volta a ficar aberta.
+      await tx
+        .update(issues)
+        .set({ status: REOPENED_STATUS, resolvedAt: null, recordId: null })
+        .where(eq(issues.recordId, record.id));
       await tx.delete(serviceRecords).where(eq(serviceRecords.id, record.id));
       return files.map((f) => f.key);
     });
@@ -177,11 +183,21 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     if (record.voidedAt) throw new AppError('CONFLICT', 'Este registro já foi anulado.');
     // A condição `voided_at is null` evita anular duas vezes em requisições simultâneas.
-    const updated = await db
-      .update(serviceRecords)
-      .set({ voidedAt: new Date(), voidReason: req.body.reason, voidedById: user.id })
-      .where(and(eq(serviceRecords.id, record.id), isNull(serviceRecords.voidedAt)))
-      .returning({ id: serviceRecords.id });
+    const updated = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(serviceRecords)
+        .set({ voidedAt: new Date(), voidReason: req.body.reason, voidedById: user.id })
+        .where(and(eq(serviceRecords.id, record.id), isNull(serviceRecords.voidedAt)))
+        .returning({ id: serviceRecords.id });
+      // O serviço anulado não resolve mais a pendência de onde veio: ela volta a ficar aberta.
+      if (rows.length) {
+        await tx
+          .update(issues)
+          .set({ status: REOPENED_STATUS, resolvedAt: null, recordId: null })
+          .where(eq(issues.recordId, record.id));
+      }
+      return rows;
+    });
     if (updated.length === 0) throw new AppError('CONFLICT', 'Este registro já foi anulado.');
     return { record: await loadRecord(db, record.id) };
   });

@@ -97,6 +97,7 @@ describe('matriz de autorização', async () => {
     const providerId = (await owner.post(`/api/properties/${propertyId}/providers`, { name: 'João' })).json().provider.id;
     const documentId = (await owner.post(`/api/properties/${propertyId}/documents`, { type: 'deed', title: 'Escritura' })).json()
       .document.id;
+    const issueId = (await owner.post(`/api/properties/${propertyId}/issues`, { title: 'Vazamento' })).json().issue.id;
     await sealPendingRecords(t.db, 0);
     const dossierId = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier.id;
     const inviteId = (await owner.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).json()
@@ -110,6 +111,7 @@ describe('matriz de autorização', async () => {
       equipment: equipmentId,
       providers: providerId,
       documents: documentId,
+      issues: issueId,
       dossiers: dossierId,
       invites: inviteId,
     };

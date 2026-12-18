@@ -23,6 +23,7 @@ import { attachmentRoutes } from './modules/attachments/routes';
 import { dossierRoutes } from './modules/dossiers/routes';
 import { equipmentRoutes } from './modules/equipment/routes';
 import { documentRoutes } from './modules/documents/routes';
+import { issueRoutes } from './modules/issues/routes';
 import { financeRoutes } from './modules/finance/routes';
 import { notificationRoutes } from './modules/notifications/routes';
 import { onboardingRoutes } from './modules/onboarding/routes';
@@ -154,6 +155,7 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(providerRoutes);
       await api.register(equipmentRoutes);
       await api.register(documentRoutes);
+      await api.register(issueRoutes);
       await api.register(sharingRoutes);
       await api.register(financeRoutes);
       await api.register(dossierRoutes);

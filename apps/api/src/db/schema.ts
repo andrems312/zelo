@@ -409,6 +409,38 @@ export const attachments = pgTable(
   ],
 );
 
+/**
+ * Pendências: problemas fora do plano (vazamento, tomada solta) em acompanhamento.
+ * Ao resolver, viram um registro de serviço (`recordId`). Se esse registro for excluído
+ * ainda sem selo, a pendência volta a ficar aberta.
+ */
+export const issues = pgTable(
+  'issues',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    title: text().notNull(),
+    description: text(),
+    category: text().notNull(),
+    status: text().notNull().default('open'),
+    providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
+    equipmentId: uuid().references(() => equipment.id, { onDelete: 'set null' }),
+    quoteCents: bigint({ mode: 'number' }),
+    scheduledOn: date({ mode: 'string' }),
+    recordId: uuid().references(() => serviceRecords.id, { onDelete: 'set null' }),
+    resolvedAt: timestamp({ withTimezone: true }),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('issues_property_idx').on(t.propertyId, t.status),
+    index('issues_scheduled_idx').on(t.scheduledOn).where(sql`${t.resolvedAt} is null`),
+    uniqueIndex('issues_record_unique').on(t.recordId),
+  ],
+);
+
 export const notificationKind = pgEnum('notification_kind', [
   'due_soon',
   'overdue',
@@ -540,6 +572,7 @@ export const dossiers = pgTable(
 
 export type PropertyInviteRow = typeof propertyInvites.$inferSelect;
 export type DossierRow = typeof dossiers.$inferSelect;
+export type IssueRow = typeof issues.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // Backup independente
