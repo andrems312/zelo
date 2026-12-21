@@ -50,7 +50,8 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
   await pdfInput.setInputFiles(pdfPath);
   await expect(visitor.getByText('O arquivo é idêntico ao PDF emitido')).toBeVisible();
   const tampered = Buffer.from(readFileSync(pdfPath));
-  tampered[tampered.length - 10] ^= 1;
+  const at = tampered.length - 10;
+  tampered.writeUInt8(tampered.readUInt8(at) ^ 1, at);
   await pdfInput.setInputFiles({ name: 'alterado.pdf', mimeType: 'application/pdf', buffer: tampered });
   await expect(visitor.getByText('Este não é o PDF emitido com este código')).toBeVisible();
   await expect(visitor.getByText(/Não é assinatura digital nem certificação/)).toBeVisible();
