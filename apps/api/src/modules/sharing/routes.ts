@@ -4,6 +4,9 @@ import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provid
 import {
   acceptInviteInput,
   createInviteInput,
+  inviteTokenInput,
+  todayIn,
+  type TransferOverview,
   createTransferInput,
   INVITE_TTL_DAYS,
   MAX_MEMBERS_PER_PROPERTY,
@@ -27,6 +30,7 @@ import { requirePropertyRole } from '../../lib/access';
 import { audit } from '../../lib/audit';
 import { generateToken, hashToken } from '../../lib/crypto';
 import {
+  inviteDeclinedMessage,
   propertyInviteMessage,
   propertyTransferMessage,
   transferCompletedMessage,
@@ -34,6 +38,7 @@ import {
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { ownershipHistory } from './ownership';
+import { handoverCounts, transferAttempts, transferPreparation, usableDossier } from './transfer';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -43,7 +48,12 @@ const memberParams = z.object({ id: z.uuid(), userId: z.uuid() });
 
 /** Convites ainda utilizáveis. */
 const pendingInvite = () =>
-  and(isNull(propertyInvites.acceptedAt), isNull(propertyInvites.revokedAt), gt(propertyInvites.expiresAt, sql`now()`));
+  and(
+    isNull(propertyInvites.acceptedAt),
+    isNull(propertyInvites.revokedAt),
+    isNull(propertyInvites.declinedAt),
+    gt(propertyInvites.expiresAt, sql`now()`),
+  );
 
 /**
  * Remove pessoas de um imóvel junto com os avisos que elas receberam sobre ele,
@@ -91,7 +101,13 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
   async function createInvite(
     propertyId: string,
     inviter: { id: string; name: string },
-    data: { kind: 'member' | 'transfer'; email: string; role: 'owner' | 'editor' | 'viewer'; keepAccess: boolean },
+    data: {
+      kind: 'member' | 'transfer';
+      email: string;
+      role: 'owner' | 'editor' | 'viewer';
+      keepAccess: boolean;
+      dossierId?: string | null;
+    },
   ) {
     const token = generateToken();
     const row = await db.transaction(async (tx) => {
@@ -108,7 +124,9 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       await tx
         .update(propertyInvites)
         .set({ revokedAt: new Date() })
-        .where(and(revokeSame, isNull(propertyInvites.acceptedAt), isNull(propertyInvites.revokedAt)));
+        .where(
+          and(revokeSame, isNull(propertyInvites.acceptedAt), isNull(propertyInvites.revokedAt), isNull(propertyInvites.declinedAt)),
+        );
 
       // Evita que alguém use os convites para disparar e-mails em massa.
       const sentToday = await tx.$count(
@@ -130,6 +148,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           email: data.email,
           role: data.role,
           keepAccess: data.keepAccess,
+          dossierId: data.dossierId ?? null,
           tokenHash: hashToken(token),
           invitedById: inviter.id,
           expiresAt: new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000),
@@ -187,6 +206,32 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       return { history: await ownershipHistory(db, req.params.id) };
     });
 
+    /** Preparação e acompanhamento da transferência: só o proprietário. */
+    scoped.get('/properties/:id/transfer', { schema: { params: idParams } }, async (req): Promise<TransferOverview> => {
+      const { user } = currentAuth(req);
+      await requirePropertyRole(db, user.id, req.params.id, 'owner');
+      // A última transferência aceita marca o início da posse atual: tentativas anteriores
+      // (com e-mails de outros interessados) pertencem ao dono anterior e não aparecem.
+      const lastAccepted = await db.query.propertyInvites.findFirst({
+        where: and(
+          eq(propertyInvites.propertyId, req.params.id),
+          eq(propertyInvites.kind, 'transfer'),
+          isNotNull(propertyInvites.acceptedAt),
+        ),
+        orderBy: desc(propertyInvites.acceptedAt),
+      });
+      const [preparation, attempts] = await Promise.all([
+        transferPreparation(db, req.params.id, todayIn(user.timezone)),
+        transferAttempts(db, req.params.id, lastAccepted?.acceptedAt ?? null),
+      ]);
+      const received = lastAccepted?.acceptedById === user.id ? lastAccepted : null;
+      return {
+        preparation,
+        attempts,
+        received: received ? { at: received.acceptedAt!.toISOString(), handover: received.handover ?? null } : null,
+      };
+    });
+
     scoped.get('/properties/:id/invites', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
       await requirePropertyRole(db, user.id, req.params.id, 'owner');
@@ -239,13 +284,24 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
             email: 'Informe o e-mail da conta de quem vai receber o imóvel.',
           });
         }
+        const dossierId = req.body.dossierId ?? null;
+        if (dossierId && !(await usableDossier(db, propertyId, dossierId))) {
+          throw new AppError('VALIDATION_ERROR', 'Este dossiê não pode ser anexado.', {
+            dossierId: 'Escolha um dossiê deste imóvel que não esteja revogado nem vencido.',
+          });
+        }
         const invite = await createInvite(propertyId, user, {
           kind: 'transfer',
           email: req.body.email,
           role: 'owner',
           keepAccess: req.body.keepAccess,
+          dossierId,
         });
-        await audit(db, req, 'property_transfer_started', { userId: user.id, subject: propertyId });
+        await audit(db, req, 'property_transfer_started', {
+          userId: user.id,
+          subject: propertyId,
+          metadata: { keepAccess: req.body.keepAccess, withDossier: Boolean(dossierId) },
+        });
         return reply.status(201).send({ invite });
       },
     );
@@ -260,10 +316,21 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         if ((err as AppError).code === 'NOT_FOUND') throw errors.notFound('Convite não encontrado.');
         throw err;
       }
-      await db
+      const [canceled] = await db
         .update(propertyInvites)
         .set({ revokedAt: new Date() })
-        .where(and(eq(propertyInvites.id, invite.id), isNull(propertyInvites.acceptedAt), isNull(propertyInvites.revokedAt)));
+        .where(
+          and(
+            eq(propertyInvites.id, invite.id),
+            isNull(propertyInvites.acceptedAt),
+            isNull(propertyInvites.revokedAt),
+            isNull(propertyInvites.declinedAt),
+          ),
+        )
+        .returning({ id: propertyInvites.id });
+      if (canceled && invite.kind === 'transfer') {
+        await audit(db, req, 'property_transfer_canceled', { userId: user.id, subject: invite.propertyId });
+      }
       return reply.status(204).send();
     });
 
@@ -320,7 +387,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get(
     '/invites/preview',
     {
-      schema: { querystring: acceptInviteInput },
+      schema: { querystring: inviteTokenInput },
       config: { rateLimit: { max: 30, timeWindow: '15 minutes' } },
     },
     async (req): Promise<{ invite: InvitePreview }> => {
@@ -335,6 +402,11 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         serviceRecords,
         and(eq(serviceRecords.propertyId, row.property.id), isNotNull(serviceRecords.sealSeq)),
       );
+      let handover: InvitePreview['handover'] = null;
+      if (row.invite.kind === 'transfer') {
+        const dossier = row.invite.dossierId ? await usableDossier(db, row.property.id, row.invite.dossierId) : null;
+        handover = { ...(await handoverCounts(db, row.property.id)), dossier: dossier ? { code: dossier.code } : null };
+      }
       return {
         invite: {
           kind: row.invite.kind,
@@ -347,6 +419,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           keepAccess: row.invite.keepAccess,
           expiresAt: row.invite.expiresAt.toISOString(),
           recordsCount,
+          handover,
         },
       };
     },
@@ -373,13 +446,25 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
             `Este convite foi enviado para ${invite.email}. Entre com a conta desse e-mail para aceitá-lo.`,
           );
         }
+        if (invite.kind === 'transfer' && req.body.confirmTransfer !== true) {
+          throw new AppError('VALIDATION_ERROR', 'Confirme que revisou o que vai receber antes de aceitar.', {
+            confirmTransfer: 'Marque a confirmação para aceitar a transferência.',
+          });
+        }
         // Trava o imóvel: aceites e convites simultâneos do mesmo imóvel passam um de cada vez.
         const [property] = await tx.select().from(properties).where(eq(properties.id, invite.propertyId)).for('update');
         // Consome o convite de forma atômica: o mesmo link não serve duas vezes.
         const [consumed] = await tx
           .update(propertyInvites)
           .set({ acceptedAt: new Date(), acceptedById: user.id })
-          .where(and(eq(propertyInvites.id, invite.id), isNull(propertyInvites.acceptedAt), isNull(propertyInvites.revokedAt)))
+          .where(
+            and(
+              eq(propertyInvites.id, invite.id),
+              isNull(propertyInvites.acceptedAt),
+              isNull(propertyInvites.revokedAt),
+              isNull(propertyInvites.declinedAt),
+            ),
+          )
           .returning();
         if (!consumed) throw new AppError('INVALID_TOKEN', 'Este convite expirou, foi cancelado ou já foi usado.');
 
@@ -406,6 +491,35 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           throw new AppError('INVALID_TOKEN', 'Esta transferência não é mais válida: o imóvel mudou de proprietário.');
         }
         const keep = [user.id, ...(invite.keepAccess ? [seller.userId] : [])];
+        // O que foi entregue, gravado antes de mexer nos acessos e nunca mais alterado.
+        const [counts, sealed, sellerName, dossier] = await Promise.all([
+          handoverCounts(tx as unknown as Db, invite.propertyId),
+          tx
+            .select({ seq: serviceRecords.sealSeq, hash: serviceRecords.sealHash })
+            .from(serviceRecords)
+            .where(and(eq(serviceRecords.propertyId, invite.propertyId), isNotNull(serviceRecords.sealSeq)))
+            .orderBy(desc(serviceRecords.sealSeq))
+            .limit(1),
+          tx.query.users.findFirst({ where: eq(users.id, seller.userId), columns: { name: true } }),
+          invite.dossierId ? usableDossier(tx as unknown as Db, invite.propertyId, invite.dossierId) : null,
+        ]);
+        await tx
+          .update(propertyInvites)
+          .set({
+            handover: {
+              fromName: sellerName?.name ?? null,
+              toName: user.name,
+              keptAccess: invite.keepAccess,
+              removedMembers: members.filter((m) => !keep.includes(m.userId) && m.userId !== seller.userId).length,
+              sealedRecords: sealed[0]?.seq ?? 0,
+              headHash: sealed[0]?.hash ?? null,
+              documents: counts.documents,
+              equipment: counts.equipment,
+              openRequests: counts.openRequests,
+              dossierCode: dossier?.code ?? null,
+            },
+          })
+          .where(eq(propertyInvites.id, invite.id));
         await removeMembers(
           tx,
           invite.propertyId,
@@ -434,6 +548,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
               eq(propertyInvites.propertyId, invite.propertyId),
               isNull(propertyInvites.acceptedAt),
               isNull(propertyInvites.revokedAt),
+              isNull(propertyInvites.declinedAt),
             ),
           );
         const sellerUser = await tx.query.users.findFirst({ where: eq(users.id, seller.userId) });
@@ -468,6 +583,42 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         await audit(db, req, 'property_invite_accepted', { userId: user.id, subject: result.property.id });
       }
       return { propertyId: result.property.id, kind: result.kind };
+    },
+  );
+
+  /**
+   * Recusar pelo link do e-mail, com ou sem conta: ter o link basta, como para ignorar o e-mail.
+   * Nada muda no imóvel; quem convidou é avisado e pode enviar outro.
+   */
+  app.post(
+    '/invites/decline',
+    {
+      schema: { body: inviteTokenInput },
+      config: { rateLimit: { max: 20, timeWindow: '15 minutes' } },
+    },
+    async (req, reply) => {
+      const [declined] = await db
+        .update(propertyInvites)
+        .set({ declinedAt: new Date() })
+        .where(and(eq(propertyInvites.tokenHash, hashToken(req.body.token)), pendingInvite()))
+        .returning();
+      if (!declined) throw new AppError('INVALID_TOKEN', 'Este convite expirou, foi cancelado ou já foi usado.');
+      await audit(db, req, declined.kind === 'transfer' ? 'property_transfer_declined' : 'property_invite_declined', {
+        userId: req.auth?.user.id ?? null,
+        subject: declined.propertyId,
+      });
+      const [inviter, property] = await Promise.all([
+        declined.invitedById ? db.query.users.findFirst({ where: eq(users.id, declined.invitedById) }) : undefined,
+        db.query.properties.findFirst({ where: eq(properties.id, declined.propertyId), columns: { id: true, name: true } }),
+      ]);
+      if (inviter && property) {
+        const url =
+          declined.kind === 'transfer'
+            ? `${config.APP_URL}/app/imoveis/${property.id}/transferencia`
+            : `${config.APP_URL}/app/imoveis/${property.id}`;
+        await mailer.send(inviteDeclinedMessage(inviter.email, inviter.name, declined.email, property.name, declined.kind, url));
+      }
+      return reply.status(204).send();
     },
   );
 };

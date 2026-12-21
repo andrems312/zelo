@@ -42,23 +42,36 @@ test('transferência: o comprador vira proprietário e o vendedor fica só com l
   await page.goto(`/app/imoveis/${propertyId}?aba=sobre`);
 
   const buyerEmail = uniqueEmail('comprador');
-  await page.getByRole('button', { name: 'Transferir imóvel' }).click();
+  await page.getByRole('link', { name: 'Preparar transferência' }).click();
+  await expect(page).toHaveURL(new RegExp(`/app/imoveis/${propertyId}/transferencia`));
+  await expect(page.getByRole('list', { name: 'Etapas da transferência' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continuar para a entrega' }).click();
   await page.getByLabel('E-mail do novo proprietário').fill(buyerEmail);
   await page.getByLabel(/Continuar vendo o histórico/).check();
-  await page.getByRole('button', { name: 'Enviar pedido de transferência' }).click();
+  await page.getByRole('button', { name: 'Revisar a entrega' }).click();
+  await expect(page.getByText('Isto não substitui a escritura')).toBeVisible();
+  const send = page.getByRole('button', { name: 'Enviar pedido de transferência' });
+  await expect(send).toBeDisabled();
+  await page.getByLabel(/Revisei o que será entregue/).check();
+  await send.click();
+  await expect(page.getByText('Aguardando o aceite')).toBeVisible();
+  await page.goto(`/app/imoveis/${propertyId}?aba=sobre`);
   await expect(page.getByText('Transferência aguardando aceite')).toBeVisible();
   await expect(page.getByText('O imóvel está com o mesmo proprietário desde o cadastro no Zelo.')).toBeVisible();
 
   const buyer = await (await browser.newContext()).newPage();
   await register(buyer, 'Compradora', buyerEmail);
   await buyer.goto(linkFrom((await lastEmailTo(buyerEmail, /^Transferência do imóvel/)).text));
-  await buyer.getByRole('button', { name: 'Aceitar a transferência' }).click();
+  const accept = buyer.getByRole('button', { name: 'Aceitar a transferência' });
+  await expect(accept).toBeDisabled();
+  await buyer.getByLabel(/Revisei o que vou receber/).check();
+  await accept.click();
   await expect(buyer).toHaveURL(new RegExp(`/app/imoveis/${propertyId}`));
   await expect(buyer.getByRole('button', { name: 'Dossiê PDF' })).toBeVisible();
 
   await page.reload();
   await expect(page.getByText(/Compartilhado com você · acesso só de leitura/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Transferir imóvel' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Preparar transferência|Acompanhar/ })).toHaveCount(0);
 
   // O histórico de proprietários registra a passagem, só com as datas.
   await page.goto(`/app/imoveis/${propertyId}?aba=sobre`);

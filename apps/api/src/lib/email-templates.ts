@@ -193,3 +193,25 @@ export function transferCompletedMessage(
     html: layout({ title: 'Transferência concluída', intro, cta: 'Abrir o Zelo', url, outro }),
   };
 }
+
+export function inviteDeclinedMessage(
+  to: string,
+  name: string,
+  invitedEmail: string,
+  propertyName: string,
+  kind: 'member' | 'transfer',
+  url: string,
+): MailMessage {
+  const what = kind === 'transfer' ? 'a transferência do imóvel' : 'o convite para o imóvel';
+  const intro = `Olá, ${name}! ${invitedEmail} recusou ${what} "${propertyName}" no Zelo.`;
+  const outro =
+    kind === 'transfer'
+      ? 'Nada mudou: você continua como proprietário, com o histórico completo. Se foi engano, envie um novo pedido de transferência.'
+      : 'Se foi engano, você pode enviar um novo convite.';
+  return {
+    to,
+    subject: kind === 'transfer' ? `Transferência de "${propertyName}" recusada` : `Convite para "${propertyName}" recusado`,
+    text: `${intro}\n\n${outro}\n\n${url}`,
+    html: layout({ title: kind === 'transfer' ? 'Transferência recusada' : 'Convite recusado', intro, cta: 'Abrir o Zelo', url, outro }),
+  };
+}

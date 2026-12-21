@@ -39,10 +39,94 @@ export const createTransferInput = z.object({
   email: emailSchema,
   /** O vendedor continua vendo o histórico, só como leitura. */
   keepAccess: z.boolean().default(false),
+  /** Dossiê do imóvel anexado à entrega (ativo, emitido por este imóvel). */
+  dossierId: z.uuid().nullable().optional(),
 });
 export type CreateTransferInput = z.input<typeof createTransferInput>;
 
-export const acceptInviteInput = z.object({ token: z.string().min(20).max(200) });
+export const inviteTokenInput = z.object({ token: z.string().min(20).max(200) });
+export const acceptInviteInput = inviteTokenInput.extend({
+  /**
+   * Transferência: quem recebe confirma que revisou o que vai receber. Sem isso, o aceite
+   * é recusado (um clique perdido não muda o dono do imóvel).
+   */
+  confirmTransfer: z.boolean().optional(),
+});
+
+// ---------------------------------------------------------------------------
+// Transferência guiada
+// ---------------------------------------------------------------------------
+
+/**
+ * O que foi entregue, gravado no momento do aceite. Os nomes só aparecem para as duas partes
+ * desta transferência; os donos seguintes veem apenas as datas (OwnershipEvent).
+ */
+export interface TransferHandover {
+  fromName: string | null;
+  toName: string;
+  keptAccess: boolean;
+  /** Pessoas que tinham acesso e saíram na transferência (além do vendedor). */
+  removedMembers: number;
+  sealedRecords: number;
+  headHash: string | null;
+  documents: number;
+  equipment: number;
+  openRequests: number;
+  dossierCode: string | null;
+}
+
+export type TransferStatus = 'pending' | 'accepted' | 'declined' | 'canceled' | 'expired';
+
+export const TRANSFER_STATUS_LABEL: Record<TransferStatus, string> = {
+  pending: 'Aguardando aceite',
+  accepted: 'Aceita',
+  declined: 'Recusada',
+  canceled: 'Cancelada',
+  expired: 'Expirada',
+};
+
+export interface TransferAttempt {
+  id: string;
+  email: string;
+  status: TransferStatus;
+  keepAccess: boolean;
+  createdAt: string;
+  expiresAt: string;
+  /** Quando aceitou, recusou ou foi cancelada. */
+  closedAt: string | null;
+  invitedByName: string | null;
+  dossier: { id: string; code: string } | null;
+  handover: TransferHandover | null;
+}
+
+/** Retrato do imóvel para a preparação: o que vai junto e o que merece atenção antes de entregar. */
+export interface TransferPreparation {
+  records: { sealed: number; unsealed: number; first: IsoDate | null; last: IsoDate | null };
+  documents: {
+    total: number;
+    withoutFile: number;
+    /** Documentos essenciais para o tipo de imóvel que ainda não estão guardados. */
+    missingEssentials: string[];
+    expired: { title: string; expiresOn: IsoDate }[];
+    expiring: { title: string; expiresOn: IsoDate }[];
+  };
+  equipment: { active: number; withFiles: number };
+  warranties: { active: number; expiringSoon: number };
+  openRequests: { id: string; title: string; status: IssueStatus; scheduledOn: IsoDate | null }[];
+  plan: { active: number; overdue: number; upcoming: { title: string; nextDueDate: IsoDate }[] };
+  /** Dossiê ativo mais recente; `upToDate` = inclui todos os serviços selados de hoje. */
+  latestDossier: { id: string; code: string; createdAt: string; upToDate: boolean } | null;
+  /** Quem tem acesso além do proprietário: sai na transferência. */
+  members: { name: string; role: MemberRole }[];
+}
+
+export interface TransferOverview {
+  preparation: TransferPreparation;
+  /** Mais recentes primeiro; a pendente, se houver, é a primeira. */
+  attempts: TransferAttempt[];
+  /** Para o proprietário atual: a transferência em que recebeu o imóvel, se veio por uma. */
+  received: { at: string; handover: TransferHandover | null } | null;
+}
 
 export type InviteKind = 'member' | 'transfer';
 
@@ -78,6 +162,15 @@ export interface InvitePreview {
   keepAccess: boolean;
   expiresAt: string;
   recordsCount: number;
+  /** Só nas transferências: o que vai junto. */
+  handover: {
+    documents: number;
+    equipment: number;
+    openRequests: number;
+    /** Pessoas com acesso, além do proprietário, que saem quando a transferência for aceita. */
+    otherMembers: number;
+    dossier: { code: string } | null;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------

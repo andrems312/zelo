@@ -32,6 +32,7 @@ const PropertiesPage = lazyRouteComponent(() => import('@/routes/app/properties/
 const NewPropertyPage = lazyRouteComponent(() => import('@/routes/app/properties/new'), 'NewPropertyPage');
 const PropertyDetailPage = lazyRouteComponent(() => import('@/routes/app/properties/detail'), 'PropertyDetailPage');
 const AgendaPage = lazyRouteComponent(() => import('@/routes/app/agenda'), 'AgendaPage');
+const TransferPage = lazyRouteComponent(() => import('@/routes/app/transfer'), 'TransferPage');
 const NotificationsPage = lazyRouteComponent(() => import('@/routes/app/notifications'), 'NotificationsPage');
 const RequestsPage = lazyRouteComponent(() => import('@/routes/app/requests'), 'RequestsPage');
 const RequestDetailPage = lazyRouteComponent(() => import('@/routes/app/request-detail'), 'RequestDetailPage');
@@ -157,6 +158,11 @@ const propertyRoute = createRoute({
   }),
   component: PropertyDetailPage,
 });
+const transferRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/imoveis/$propertyId/transferencia',
+  component: TransferPage,
+});
 const agendaRoute = createRoute({ getParentRoute: () => appRoute, path: '/agenda', component: AgendaPage });
 const notificationsRoute = createRoute({ getParentRoute: () => appRoute, path: '/notificacoes', component: NotificationsPage });
 const requestsRoute = createRoute({ getParentRoute: () => appRoute, path: '/solicitacoes', component: RequestsPage });
@@ -188,6 +194,7 @@ const routeTree = rootRoute.addChildren([
     requestsRoute,
     requestDetailRoute,
     notificationsRoute,
+    transferRoute,
   ]),
 ]);
 

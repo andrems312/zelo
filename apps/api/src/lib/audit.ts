@@ -21,6 +21,9 @@ export type AuditAction =
   | 'property_left'
   | 'property_transfer_started'
   | 'property_transferred'
+  | 'property_transfer_canceled'
+  | 'property_transfer_declined'
+  | 'property_invite_declined'
   | 'dossier_created'
   | 'dossier_revoked'
   | 'dossier_updated';

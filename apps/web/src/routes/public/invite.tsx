@@ -1,12 +1,15 @@
+import { useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRightLeft, Home, Lock, UserPlus, XCircle } from 'lucide-react';
-import { ROLE_DESCRIPTION, ROLE_LABEL } from '@zelo/shared';
+import { ArrowRightLeft, CheckCircle2, Home, Lock, Scale, UserPlus, XCircle } from 'lucide-react';
+import { formatDossierCode, ROLE_DESCRIPTION, ROLE_LABEL } from '@zelo/shared';
 import { Button, buttonClass } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/field';
 import { Alert } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { meQuery, useLogout } from '@/features/auth/queries';
-import { invitePreviewQuery, useAcceptInvite } from '@/features/sharing/queries';
+import { invitePreviewQuery, useAcceptInvite, useDeclineInvite } from '@/features/sharing/queries';
 import { errorMessage } from '@/lib/api';
 import { formatRelative } from '@/lib/format';
 import { AuthLayout } from '@/routes/auth/auth-layout';
@@ -18,7 +21,24 @@ export function InvitePage() {
   const me = useQuery(meQuery);
   const preview = useQuery({ ...invitePreviewQuery(token ?? ''), enabled: Boolean(token) });
   const accept = useAcceptInvite();
+  const decline = useDeclineInvite();
   const logout = useLogout();
+  const [confirmed, setConfirmed] = useState(false);
+  const [askDecline, setAskDecline] = useState(false);
+
+  if (decline.isSuccess) {
+    return (
+      <AuthLayout title="Pedido recusado">
+        <div className="flex gap-3 rounded-lg bg-stone-50 p-4 text-sm text-stone-700 ring-1 ring-stone-200 ring-inset">
+          <CheckCircle2 className="size-5 shrink-0 text-brand-700" aria-hidden />
+          <p>Avisamos quem enviou. Nada mudou no imóvel e o link deixou de funcionar.</p>
+        </div>
+        <Link to={me.data ? '/app' : '/'} className={buttonClass({ block: true, size: 'lg', className: 'mt-6' })}>
+          {me.data ? 'Ir para o Zelo' : 'Conhecer o Zelo'}
+        </Link>
+      </AuthLayout>
+    );
+  }
 
   if (!token || preview.isError) {
     return (
@@ -53,7 +73,7 @@ export function InvitePage() {
 
   async function onAccept() {
     try {
-      const { propertyId } = await accept.mutateAsync(token!);
+      const { propertyId } = await accept.mutateAsync({ token: token!, confirmTransfer: isTransfer ? confirmed : undefined });
       await navigate({ to: '/app/imoveis/$propertyId', params: { propertyId }, replace: true });
     } catch {
       /* a mensagem aparece abaixo */
@@ -84,16 +104,64 @@ export function InvitePage() {
         </div>
         <div className="mt-4 border-t border-stone-100 pt-4 text-sm text-stone-700">
           {isTransfer ? (
-            <ul className="list-disc space-y-1 pl-4">
-              <li>você passa a ser o proprietário do registro, com plano, histórico, fotos e garantias;</li>
-              <li>os selos continuam válidos: o histórico segue comprovável;</li>
-              <li>
-                {invite.keepAccess
-                  ? 'o proprietário anterior continua com acesso só de leitura (você pode remover depois);'
-                  : 'o proprietário anterior deixa de ter acesso;'}
-              </li>
-              <li>as demais pessoas com acesso são removidas.</li>
-            </ul>
+            <>
+              <p className="font-semibold text-stone-900">O que você recebe</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                <li>
+                  {invite.recordsCount} {invite.recordsCount === 1 ? 'serviço selado' : 'serviços selados'}, com fotos e
+                  comprovantes; os selos continuam válidos
+                </li>
+                {invite.handover && (
+                  <>
+                    <li>
+                      {invite.handover.documents} {invite.handover.documents === 1 ? 'documento' : 'documentos'} e{' '}
+                      {invite.handover.equipment} {invite.handover.equipment === 1 ? 'equipamento' : 'equipamentos'}, com
+                      garantias
+                    </li>
+                    <li>
+                      {invite.handover.openRequests}{' '}
+                      {invite.handover.openRequests === 1 ? 'solicitação em andamento' : 'solicitações em andamento'}, o plano
+                      de manutenção e os gastos registrados
+                    </li>
+                    {invite.handover.dossier && (
+                      <li>
+                        o dossiê{' '}
+                        <Link
+                          to="/verificar/$code"
+                          params={{ code: invite.handover.dossier.code }}
+                          className="font-medium text-brand-700 hover:underline"
+                        >
+                          {formatDossierCode(invite.handover.dossier.code)}
+                        </Link>
+                        , que você pode conferir antes de aceitar
+                      </li>
+                    )}
+                  </>
+                )}
+              </ul>
+              <p className="mt-3 font-semibold text-stone-900">O que muda</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                <li>você passa a ser o proprietário do imóvel no Zelo, com controle total;</li>
+                <li>
+                  {invite.keepAccess
+                    ? 'o proprietário anterior fica só com acesso de leitura (você pode remover depois);'
+                    : 'o proprietário anterior deixa de ter acesso;'}
+                </li>
+                {invite.handover && invite.handover.otherMembers > 0 && (
+                  <li>
+                    {invite.handover.otherMembers === 1
+                      ? 'a outra pessoa com acesso é removida'
+                      : `as outras ${invite.handover.otherMembers} pessoas com acesso são removidas`}
+                    ; você pode convidar quem quiser depois.
+                  </li>
+                )}
+              </ul>
+              <p className="mt-3 flex gap-2 text-[13px] text-stone-500">
+                <Scale className="mt-0.5 size-4 shrink-0" aria-hidden />
+                Isto transfere o histórico digital no Zelo. Não substitui escritura, registro em cartório ou outros
+                procedimentos legais da compra.
+              </p>
+            </>
           ) : (
             <p>
               <strong>{ROLE_LABEL[invite.role]}:</strong>{' '}
@@ -125,9 +193,18 @@ export function InvitePage() {
             </Link>
           </>
         ) : sameEmail ? (
-          <Button size="lg" block loading={accept.isPending} onClick={onAccept}>
-            {isTransfer ? 'Aceitar a transferência' : 'Aceitar convite'}
-          </Button>
+          <>
+            {isTransfer && (
+              <Checkbox
+                label="Revisei o que vou receber e quero ser o proprietário deste imóvel no Zelo."
+                checked={confirmed}
+                onChange={(e) => setConfirmed(e.target.checked)}
+              />
+            )}
+            <Button size="lg" block loading={accept.isPending} disabled={isTransfer && !confirmed} onClick={onAccept}>
+              {isTransfer ? 'Aceitar a transferência' : 'Aceitar convite'}
+            </Button>
+          </>
         ) : (
           <>
             <Alert tone="warning" title="Conta diferente">
@@ -148,10 +225,41 @@ export function InvitePage() {
             </Button>
           </>
         )}
+        <Button size="lg" block variant="ghost" onClick={() => setAskDecline(true)}>
+          {isTransfer ? 'Recusar a transferência' : 'Recusar convite'}
+        </Button>
         <p className="flex items-center justify-center gap-1.5 pt-2 text-xs text-stone-500">
           <Lock className="size-3.5" aria-hidden /> Só a conta com este e-mail consegue aceitar.
         </p>
       </div>
+      <Dialog
+        open={askDecline}
+        onOpenChange={setAskDecline}
+        title={isTransfer ? 'Recusar a transferência?' : 'Recusar o convite?'}
+        description={`${invite.invitedByName ?? 'Quem enviou'} será avisado e o link deixa de funcionar. Para receber depois, será preciso um novo pedido.`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setAskDecline(false)}>
+              Voltar
+            </Button>
+            <Button
+              variant="danger"
+              loading={decline.isPending}
+              onClick={async () => {
+                try {
+                  await decline.mutateAsync(token);
+                } catch {
+                  setAskDecline(false);
+                }
+              }}
+            >
+              Recusar
+            </Button>
+          </>
+        }
+      >
+        {decline.isError && <Alert tone="error">{errorMessage(decline.error)}</Alert>}
+      </Dialog>
     </AuthLayout>
   );
 }

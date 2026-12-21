@@ -155,6 +155,13 @@
       "when": 1797860067581,
       "tag": "0021_notification_center",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797863144923,
+      "tag": "0022_transfer_handover",
+      "breakpoints": true
     }
   ]
 }

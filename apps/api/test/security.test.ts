@@ -25,6 +25,8 @@ const PUBLIC = new Set([
   'POST /api/auth/forgot-password',
   'POST /api/auth/reset-password',
   'GET /api/invites/preview',
+  // Recusar pelo link do e-mail, com ou sem conta: só com o token (sharing.test).
+  'POST /api/invites/decline',
   'GET /api/public/dossiers/:code',
   // Só serve arquivos que o dono liberou e que continuam iguais aos da emissão (sharing.test).
   'GET /api/public/dossiers/:code/files/:fileId',

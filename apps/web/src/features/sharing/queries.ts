@@ -11,6 +11,7 @@ import type {
   PendingInvite,
   PropertyMember,
   PublicDossier,
+  TransferOverview,
   UpdateDossierInput,
 } from '@zelo/shared';
 import { api } from '@/lib/api';
@@ -25,6 +26,12 @@ export const invitesQuery = (propertyId: string) =>
   queryOptions({
     queryKey: ['invites', { propertyId }],
     queryFn: () => api<{ invites: PendingInvite[] }>('GET', `/properties/${propertyId}/invites`).then((r) => r.invites),
+  });
+
+export const transferQuery = (propertyId: string) =>
+  queryOptions({
+    queryKey: ['transfer', { propertyId }],
+    queryFn: () => api<TransferOverview>('GET', `/properties/${propertyId}/transfer`),
   });
 
 export const ownershipQuery = (propertyId: string) =>
@@ -89,7 +96,7 @@ export function useInvite(propertyId: string) {
 }
 
 export function useStartTransfer(propertyId: string) {
-  const invalidate = useInvalidate('invites');
+  const invalidate = useInvalidate('invites', 'transfer');
   return useMutation({
     mutationFn: (input: CreateTransferInput) =>
       api<{ invite: PendingInvite }>('POST', `/properties/${propertyId}/transfer`, input).then((r) => r.invite),
@@ -98,7 +105,7 @@ export function useStartTransfer(propertyId: string) {
 }
 
 export function useRevokeInvite() {
-  const invalidate = useInvalidate('invites');
+  const invalidate = useInvalidate('invites', 'transfer');
   return useMutation({ mutationFn: (id: string) => api('DELETE', `/invites/${id}`), onSuccess: invalidate });
 }
 
@@ -123,15 +130,19 @@ export function useRemoveMember(propertyId: string) {
 export function useAcceptInvite() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (token: string) =>
-      api<{ propertyId: string; kind: 'member' | 'transfer' }>('POST', '/invites/accept', { token }),
+    mutationFn: ({ token, confirmTransfer }: { token: string; confirmTransfer?: boolean }) =>
+      api<{ propertyId: string; kind: 'member' | 'transfer' }>('POST', '/invites/accept', { token, confirmTransfer }),
     // A conta, a lista de imóveis e tudo do imóvel mudam: recarrega.
     onSuccess: () => qc.invalidateQueries(),
   });
 }
 
+export function useDeclineInvite() {
+  return useMutation({ mutationFn: (token: string) => api('POST', '/invites/decline', { token }) });
+}
+
 export function useCreateDossier(propertyId: string) {
-  const invalidate = useInvalidate('dossiers', 'onboarding');
+  const invalidate = useInvalidate('dossiers', 'onboarding', 'transfer');
   return useMutation({
     mutationFn: (input: CreateDossierInput) =>
       api<{ dossier: Dossier }>('POST', `/properties/${propertyId}/dossiers`, input).then((r) => r.dossier),

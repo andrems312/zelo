@@ -73,7 +73,26 @@ zelo/
 
 **Compartilhamento:** o proprietário convida outras pessoas por e-mail como *editor* (registra serviços e fotos) ou *leitor* (só acompanha). O convite vale 7 dias, é de uso único e só pode ser aceito por uma conta com aquele mesmo e-mail. Os limites são 10 pessoas por imóvel e 20 convites pendentes. Quem sai ou é removido deixa de ver o imóvel e os avisos dele.
 
-**Transferência:** funciona como a passagem de escritura do histórico. O vendedor envia um pedido ao comprador, que aceita com a própria conta e vira proprietário, com o plano, o histórico, as fotos, os documentos e as garantias. A corrente de selos continua a mesma, então o histórico segue comprovável, e o histórico de proprietários registra a passagem. As demais pessoas perdem o acesso, e o vendedor pode continuar como leitor se escolher. O banco garante um único proprietário por imóvel.
+**Transferência:** funciona como a passagem de escritura do histórico, em uma tela própria (Imóvel › Sobre › Preparar transferência) com quatro etapas:
+
+1. **Preparar:** uma checklist mostra o estado da entrega: documentos essenciais, vencidos ou sem arquivo, histórico selado, equipamentos e garantias, solicitações em andamento, compromissos do plano, dossiê atualizado e quem tem acesso. São recomendações; nada bloqueia o envio.
+2. **Entregar:** o e-mail do comprador, a opção de o vendedor continuar como leitor e a de anexar o dossiê mais recente.
+3. **Revisar e enviar:** o resumo do que vai junto, do que acontece com cada acesso e do que não muda. O envio exige uma confirmação marcada.
+4. **Aguardar aceite:** reenviar o e-mail ou cancelar o pedido. O pedido vale 7 dias.
+
+O comprador vê o mesmo resumo no link do convite. Ele pode recusar sem entrar na conta; nesse caso o vendedor é avisado. Para aceitar, precisa entrar com o e-mail convidado e marcar a confirmação.
+
+**Depois do aceite:**
+- O comprador vira proprietário, com o plano, o histórico, as fotos, os documentos e as garantias.
+- O Zelo guarda um registro do que foi entregue: contagens, último selo, dossiê anexado e os nomes das partes. Esse registro só aparece para o novo dono.
+- Nada é apagado nem reescrito. A corrente de selos continua a mesma, os dossiês já emitidos seguem válidos e o histórico de proprietários registra a data da passagem, sem nomes.
+- Na aba Histórico, os serviços anteriores à última transferência levam a marca do proprietário da época.
+- As demais pessoas perdem o acesso. O vendedor pode continuar como leitor, se escolher.
+- O banco garante um único proprietário por imóvel.
+
+A tela lista as tentativas da posse atual: pendente, aceita, recusada, cancelada ou expirada. O novo dono não vê as tentativas do dono anterior.
+
+**A transferência no Zelo não substitui escritura, registro em cartório ou outros procedimentos legais.**
 
 **Gastos:** totais por ano e por mês, por tipo de serviço e por prestador. Também mostra a parte preventiva (o que estava no plano) e a corretiva (reparos avulsos). A planilha CSV sai no formato do Excel em português, e células que começam com `=`, `+`, `-` ou `@` são neutralizadas para evitar injeção de fórmulas.
 

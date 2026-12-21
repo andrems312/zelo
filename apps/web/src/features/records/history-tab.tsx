@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Paperclip, FileClock, Plus, ShieldCheck, ShieldAlert } from 'lucide-react';
-import { RECORD_KINDS, formatMoney, type IntegrityReport, type ServiceRecord } from '@zelo/shared';
+import { RECORD_KINDS, formatMoney, todayIn, type IntegrityReport, type ServiceRecord } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { CategoryIcon, EmptyState, formatIsoDate } from '@/features/properties/ui';
+import { ownershipQuery } from '@/features/sharing/queries';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { recordsQuery, useVerifyIntegrity } from './queries';
@@ -25,6 +26,13 @@ export function HistoryTab({ propertyId, canEdit }: { propertyId: string; canEdi
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const verify = useVerifyIntegrity(propertyId);
+  const ownership = useQuery(ownershipQuery(propertyId));
+  // Dias (em São Paulo) em que o imóvel mudou de dono: separam os períodos de propriedade.
+  const transferDays = (ownership.data ?? [])
+    .filter((e) => e.kind === 'transferred')
+    .map((e) => todayIn('America/Sao_Paulo', new Date(e.at)));
+  /** Serviço feito antes da última transferência: pertence a um período de proprietário anterior. */
+  const ownerOf = (performedOn: string) => transferDays.filter((d) => d <= performedOn).length;
 
   const { byYear, total, spent } = useMemo(() => {
     const list = records.data ?? [];
@@ -162,6 +170,11 @@ export function HistoryTab({ propertyId, canEdit }: { propertyId: string; canEdi
                             ]
                               .filter(Boolean)
                               .join(' · ')}
+                            {transferDays.length > 0 && ownerOf(r.performedOn) < transferDays.length && (
+                              <span className="ml-1.5 inline-flex rounded-full bg-stone-100 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-stone-600">
+                                {ownerOf(r.performedOn) + 1}º proprietário
+                              </span>
+                            )}
                             {r.attachments.length > 0 && (
                               <span className="ml-1.5 inline-flex items-center gap-0.5 whitespace-nowrap">
                                 <Paperclip className="size-3.5" aria-label="Arquivos:" /> {r.attachments.length}

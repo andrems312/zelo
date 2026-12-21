@@ -16,6 +16,7 @@ import {
   type Dossier,
   type PublicDossier,
   type ServiceRecord,
+  type TransferOverview,
 } from '@zelo/shared';
 import { attachments, dossiers, notifications, propertyInvites, serviceRecords } from '../src/db/schema';
 import { csvCell } from '../src/modules/finance/routes';
@@ -210,7 +211,7 @@ describe('transferência', () => {
     expect(preview).toMatchObject({ kind: 'transfer', role: 'owner', keepAccess: true, recordsCount: 1 });
 
     t.mailer.outbox.length = 0;
-    const ok = await buyer.post('/api/invites/accept', { token });
+    const ok = await buyer.post('/api/invites/accept', { token, confirmTransfer: true });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toEqual({ propertyId, kind: 'transfer' });
     // O vendedor recebe a confirmação.
@@ -249,7 +250,7 @@ describe('transferência', () => {
     expect((await owner.get(`/api/properties/${propertyId}/ownership`)).json().history).toHaveLength(1);
 
     const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
-    expect((await buyer.post('/api/invites/accept', { token })).statusCode).toBe(200);
+    expect((await buyer.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
     const res = await buyer.get(`/api/properties/${propertyId}/ownership`);
     expect(res.statusCode).toBe(200);
     const history = res.json().history as OwnershipEvent[];
@@ -277,9 +278,9 @@ describe('transferência', () => {
     const secondToken = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
 
     const a = await account('a@exemplo.com');
-    expect((await a.post('/api/invites/accept', { token: firstToken })).statusCode).toBe(400);
+    expect((await a.post('/api/invites/accept', { token: firstToken, confirmTransfer: true })).statusCode).toBe(400);
     const b = await account('b@exemplo.com');
-    expect((await b.post('/api/invites/accept', { token: secondToken })).statusCode).toBe(200);
+    expect((await b.post('/api/invites/accept', { token: secondToken, confirmTransfer: true })).statusCode).toBe(200);
     expect((await owner.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
     expect((await b.get(`/api/properties/${propertyId}`)).json().property).toMatchObject({ role: 'owner', memberCount: 1 });
   });
@@ -291,8 +292,84 @@ describe('transferência', () => {
     await filho.post('/api/invites/accept', { token: memberToken });
     await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'filho@exemplo.com' });
     const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
-    expect((await filho.post('/api/invites/accept', { token })).statusCode).toBe(200);
+    expect((await filho.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
     expect((await members(filho, propertyId)).map((m) => m.role)).toEqual(['owner']);
+  });
+
+  it('preparação, recusa, confirmação explícita e o registro do que foi entregue', async () => {
+    const { owner, propertyId } = await setup();
+    const editor = await account('editor@exemplo.com');
+    const { token: memberToken } = await invite(owner, propertyId, 'editor@exemplo.com');
+    await editor.post('/api/invites/accept', { token: memberToken });
+
+    // Só o proprietário vê a tela de preparação.
+    expect((await editor.get(`/api/properties/${propertyId}/transfer`)).statusCode).toBe(403);
+    expect((await (await account('fora@exemplo.com')).get(`/api/properties/${propertyId}/transfer`)).statusCode).toBe(404);
+    const prep = (await owner.get(`/api/properties/${propertyId}/transfer`)).json() as TransferOverview;
+    expect(prep.attempts).toEqual([]);
+    expect(prep.received).toBeNull();
+    expect(prep.preparation.latestDossier).toBeNull();
+    expect(prep.preparation.members).toEqual([{ name: 'Pessoa', role: 'editor' }]);
+
+    // Dossiê de outro imóvel não pode ser anexado.
+    const other = await owner.post('/api/properties', { name: 'Outro', kind: 'house', features: defaultFeatures('house') });
+    const foreign = (await owner.post(`/api/properties/${other.json().property.id}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    expect((await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'c@exemplo.com', dossierId: foreign.id })).statusCode).toBe(400);
+
+    // 1ª tentativa: recusada pelo convidado, sem login. O vendedor é avisado.
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'recusa@exemplo.com' });
+    const declinedToken = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    t.mailer.outbox.length = 0;
+    const anon = await t.client();
+    expect((await anon.post('/api/invites/decline', { token: declinedToken })).statusCode).toBe(204);
+    expect(t.mailer.outbox.map((m) => m.to)).toEqual(['dona@exemplo.com']);
+    expect((await anon.post('/api/invites/decline', { token: declinedToken })).statusCode).toBe(400);
+    const recusa = await account('recusa@exemplo.com');
+    expect((await recusa.post('/api/invites/accept', { token: declinedToken, confirmTransfer: true })).statusCode).toBe(400);
+
+    // 2ª tentativa: cancelada pelo vendedor.
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'cancela@exemplo.com' });
+    const pending = (await owner.get(`/api/properties/${propertyId}/transfer`)).json() as TransferOverview;
+    expect(pending.attempts[0]!.status).toBe('pending');
+    expect((await owner.delete(`/api/invites/${pending.attempts[0]!.id}`)).statusCode).toBe(204);
+
+    // 3ª tentativa: com o dossiê atual anexado.
+    const dossier = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    expect((await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com', dossierId: dossier.id })).statusCode).toBe(201);
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const overview = (await owner.get(`/api/properties/${propertyId}/transfer`)).json() as TransferOverview;
+    expect(overview.preparation.latestDossier).toMatchObject({ id: dossier.id, upToDate: true });
+    expect(overview.attempts.map((a) => [a.email, a.status])).toEqual([
+      ['comprador@exemplo.com', 'pending'],
+      ['cancela@exemplo.com', 'canceled'],
+      ['recusa@exemplo.com', 'declined'],
+    ]);
+    expect(overview.attempts[0]!.dossier).toEqual({ id: dossier.id, code: dossier.code });
+
+    const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
+    const preview = (await buyer.get(`/api/invites/preview?token=${token}`)).json().invite as InvitePreview;
+    expect(preview.handover).toMatchObject({ otherMembers: 1, dossier: { code: dossier.code } });
+
+    // Sem a confirmação explícita, nada acontece e o convite continua válido.
+    const noConfirm = await buyer.post('/api/invites/accept', { token });
+    expect(noConfirm.statusCode).toBe(400);
+    expect((await owner.get(`/api/properties/${propertyId}`)).json().property.role).toBe('owner');
+    expect((await buyer.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
+
+    // O novo dono vê como recebeu; o vendedor e o editor perderam o acesso.
+    const received = (await buyer.get(`/api/properties/${propertyId}/transfer`)).json() as TransferOverview;
+    expect(received.received!.handover).toMatchObject({
+      fromName: 'Dona Ana',
+      toName: 'Carlos Comprador',
+      keptAccess: false,
+      removedMembers: 1,
+      dossierCode: dossier.code,
+    });
+    expect(received.attempts).toEqual([]);
+    expect((await owner.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
+    expect((await editor.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
+    // O dossiê emitido antes continua válido para verificação.
+    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).statusCode).toBe(200);
   });
 });
 
@@ -807,7 +884,7 @@ describe('dossiê', () => {
     await owner.post(`${p}/transfer`, { email: 'comprador@exemplo.com' });
     const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
     const buyer = await account('comprador@exemplo.com');
-    await buyer.post('/api/invites/accept', { token });
+    await buyer.post('/api/invites/accept', { token, confirmTransfer: true });
 
     const later = await content(full.code);
     expect(later.intact).toBe(true);

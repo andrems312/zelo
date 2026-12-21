@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeft, Clock, Home, KeyRound, LogOut, Mail, Send, Trash2, UserPlus } from 'lucide-react';
 import {
   createInviteInput,
-  createTransferInput,
   MAX_MEMBERS_PER_PROPERTY,
   ROLE_DESCRIPTION,
   ROLE_LABEL,
@@ -12,9 +11,9 @@ import {
   type PendingInvite,
   type PropertySummary,
 } from '@zelo/shared';
-import { Button } from '@/components/ui/button';
+import { Button, buttonClass } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { Checkbox, Field } from '@/components/ui/field';
+import { Field } from '@/components/ui/field';
 import { Alert, Avatar, Card, CardHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
@@ -30,7 +29,6 @@ import {
   useInvite,
   useRemoveMember,
   useRevokeInvite,
-  useStartTransfer,
 } from './queries';
 
 /** Escolha do tipo de acesso em cartões, com a explicação de cada um. */
@@ -349,102 +347,37 @@ export function OwnershipCard({ property }: { property: PropertySummary }) {
   );
 }
 
-/** Transferência para o comprador, como uma passagem de escritura do histórico. */
+/**
+ * Atalho para a transferência guiada (preparação, revisão e acompanhamento ficam numa tela própria).
+ * Mostra aqui se há um pedido aguardando aceite.
+ */
 export function TransferCard({ property }: { property: PropertySummary }) {
-  const toast = useToast();
   const invites = useQuery(invitesQuery(property.id));
-  const start = useStartTransfer(property.id);
-  const revoke = useRevokeInvite();
-  const [open, setOpen] = useState(false);
-  const initial = { email: '', keepAccess: false };
-  const form = useForm({
-    schema: createTransferInput,
-    initial,
-    onSubmit: async (data) => {
-      await start.mutateAsync(data);
-      toast.success(`Pedido de transferência enviado para ${data.email}.`);
-      form.reset(initial);
-      setOpen(false);
-    },
-  });
   const pending = invites.data?.find((i) => i.kind === 'transfer');
+  const link = (
+    <Link
+      to="/app/imoveis/$propertyId/transferencia"
+      params={{ propertyId: property.id }}
+      className={buttonClass({ variant: 'secondary' })}
+    >
+      <ArrowRightLeft className="size-4" aria-hidden /> {pending ? 'Acompanhar' : 'Preparar transferência'}
+    </Link>
+  );
 
   return (
     <Card>
       <CardHeader
         title="Vendeu ou vai entregar o imóvel?"
-        description="Transfira o imóvel com todo o histórico, as fotos, as notas e as garantias para a conta do novo proprietário. Os selos continuam válidos."
-        action={
-          !pending && (
-            <Button variant="secondary" onClick={() => setOpen(true)}>
-              <ArrowRightLeft className="size-4" aria-hidden /> Transferir imóvel
-            </Button>
-          )
-        }
+        description="Prepare a entrega com uma checklist e transfira o imóvel, com todo o histórico, os documentos e as garantias, para a conta do novo proprietário. Os selos continuam válidos."
+        action={link}
       />
       {pending && (
         <div className="px-5 py-4 sm:px-6">
-          <Alert
-            tone="warning"
-            title="Transferência aguardando aceite"
-            action={
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={revoke.isPending}
-                onClick={async () => {
-                  try {
-                    await revoke.mutateAsync(pending.id);
-                    toast.success('Transferência cancelada.');
-                  } catch (err) {
-                    toast.error(errorMessage(err));
-                  }
-                }}
-              >
-                Cancelar
-              </Button>
-            }
-          >
+          <Alert tone="warning" title="Transferência aguardando aceite">
             Enviada para <strong>{pending.email}</strong>. O link expira {formatRelative(pending.expiresAt)}.
-            {pending.keepAccess ? ' Você continuará com acesso de leitura.' : ''}
           </Alert>
         </div>
       )}
-
-      <Dialog
-        open={open}
-        onOpenChange={setOpen}
-        title="Transferir imóvel"
-        description="O novo proprietário recebe um e-mail e precisa aceitar com uma conta no Zelo usando esse endereço."
-      >
-        <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
-          {form.formError && <Alert tone="error">{form.formError}</Alert>}
-          <Field
-            label="E-mail do novo proprietário"
-            type="email"
-            inputMode="email"
-            autoComplete="off"
-            {...form.field('email')}
-          />
-          <Checkbox {...form.checkbox('keepAccess')} label="Continuar vendo o histórico depois da transferência (só leitura)" />
-          <Alert tone="warning" title="Quando a pessoa aceitar">
-            <ul className="list-disc space-y-1 pl-4">
-              <li>ela passa a ser a proprietária, com todo o histórico;</li>
-              <li>as outras pessoas com acesso são removidas;</li>
-              <li>{form.values.keepAccess ? 'você fica só com acesso de leitura;' : 'você deixa de ver o imóvel;'}</li>
-              <li>não dá para desfazer sem que ela transfira de volta.</li>
-            </ul>
-          </Alert>
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="secondary" onClick={() => setOpen(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit" loading={form.submitting}>
-              Enviar pedido de transferência
-            </Button>
-          </div>
-        </form>
-      </Dialog>
     </Card>
   );
 }

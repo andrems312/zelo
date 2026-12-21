@@ -18,7 +18,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { DossierManifest } from '@zelo/shared';
+import type { DossierManifest, TransferHandover } from '@zelo/shared';
 
 const timestamps = {
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -603,6 +603,12 @@ export const propertyInvites = pgTable(
     acceptedAt: timestamp({ withTimezone: true }),
     acceptedById: uuid().references(() => users.id, { onDelete: 'set null' }),
     revokedAt: timestamp({ withTimezone: true }),
+    /** Recusado por quem recebeu o link. */
+    declinedAt: timestamp({ withTimezone: true }),
+    /** Transferência: dossiê anexado à entrega (continua do imóvel, como qualquer dossiê). */
+    dossierId: uuid().references((): AnyPgColumn => dossiers.id, { onDelete: 'set null' }),
+    /** Transferência aceita: o que foi entregue e quem participou, gravado no aceite e nunca mais alterado. */
+    handover: jsonb().$type<TransferHandover>(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -611,7 +617,9 @@ export const propertyInvites = pgTable(
     // No máximo uma transferência pendente por imóvel.
     uniqueIndex('property_invites_one_transfer')
       .on(t.propertyId)
-      .where(sql`${t.kind} = 'transfer' and ${t.acceptedAt} is null and ${t.revokedAt} is null`),
+      .where(
+        sql`${t.kind} = 'transfer' and ${t.acceptedAt} is null and ${t.revokedAt} is null and ${t.declinedAt} is null`,
+      ),
   ],
 );
 

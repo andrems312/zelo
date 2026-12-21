@@ -22,6 +22,7 @@ const TITLES: [RegExp, string | null][] = [
   [/^\/app\/imoveis$/, 'Imóveis'],
   [/^\/app\/imoveis\/novo$/, 'Cadastrar imóvel'],
   [/^\/app\/imoveis\/[^/]+$/, null],
+  [/^\/app\/imoveis\/[^/]+\/transferencia$/, null],
   [/^\/app\/agenda$/, 'Agenda'],
   [/^\/app\/solicitacoes$/, 'Solicitações'],
   [/^\/app\/notificacoes$/, 'Notificações'],
