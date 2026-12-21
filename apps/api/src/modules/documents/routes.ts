@@ -13,7 +13,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, propertyDocuments, users, type PropertyDocumentRow } from '../../db/schema';
-import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toAttachment } from '../records/service';
@@ -51,7 +51,16 @@ function checkDates(today: string, issuedOn?: string | null, expiresOn?: string 
 
 async function listDocuments(db: Db, where: ReturnType<typeof eq>, today: string): Promise<PropertyDocument[]> {
   const rows = await db
-    .select({ d: propertyDocuments, createdByName: users.name })
+    .select({
+      d: propertyDocuments,
+      createdByName: periodName(
+        users.name,
+        propertyDocuments.propertyId,
+        propertyDocuments.createdAt,
+        propertyDocuments.createdById,
+        null,
+      ),
+    })
     .from(propertyDocuments)
     .leftJoin(users, eq(users.id, propertyDocuments.createdById))
     .where(where)

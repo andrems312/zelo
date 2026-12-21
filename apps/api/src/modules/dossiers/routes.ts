@@ -35,7 +35,7 @@ import {
   type DossierRow,
 } from '../../db/schema';
 import type { Db } from '../../db/client';
-import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
 import { audit } from '../../lib/audit';
 import { AppError, errors } from '../../lib/errors';
 import type { Storage } from '../../lib/storage';
@@ -142,7 +142,10 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       const { user } = currentAuth(req);
       await requirePropertyRole(db, user.id, req.params.id, 'owner');
       const rows = await db
-        .select({ dossier: dossiers, createdByName: users.name })
+        .select({
+          dossier: dossiers,
+          createdByName: periodName(users.name, dossiers.propertyId, dossiers.createdAt, dossiers.createdById, null),
+        })
         .from(dossiers)
         .leftJoin(users, eq(users.id, dossiers.createdById))
         .where(eq(dossiers.propertyId, req.params.id))

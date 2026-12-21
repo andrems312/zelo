@@ -20,8 +20,19 @@ const ISSUE_TEXT: Record<IntegrityReport['problems'][number]['issue'], string> =
   file_missing: 'um arquivo sumiu',
 };
 
-/** Linha do tempo de tudo o que foi feito no imóvel. */
-export function HistoryTab({ propertyId, canEdit }: { propertyId: string; canEdit: boolean }) {
+/**
+ * Linha do tempo de tudo o que foi feito no imóvel. `historyOnly`: quem vendeu o imóvel e vê só o
+ * histórico até a venda (sem conferir a cadeia inteira, que inclui o que veio depois).
+ */
+export function HistoryTab({
+  propertyId,
+  canEdit,
+  historyOnly = false,
+}: {
+  propertyId: string;
+  canEdit: boolean;
+  historyOnly?: boolean;
+}) {
   const records = useQuery(recordsQuery(propertyId));
   const [openId, setOpenId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -80,7 +91,7 @@ export function HistoryTab({ propertyId, canEdit }: { propertyId: string; canEdi
           )}
         </p>
         <div className="flex flex-wrap gap-2">
-          {records.data.some((r) => r.seal) && (
+          {!historyOnly && records.data.some((r) => r.seal) && (
             <Button variant="ghost" size="sm" loading={verify.isPending} onClick={() => verify.mutate()}>
               <ShieldCheck className="size-4" aria-hidden /> Verificar integridade
             </Button>

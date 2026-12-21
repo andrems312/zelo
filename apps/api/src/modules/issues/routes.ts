@@ -37,7 +37,7 @@ import {
   users,
   type IssueRow,
 } from '../../db/schema';
-import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { periodName, requireItemRole, requirePropertyRole, fullMemberAs } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
@@ -115,7 +115,7 @@ export async function loadIssues(db: Executor, where: SQL | undefined): Promise<
       propertyName: properties.name,
       providerName: providers.name,
       equipmentName: equipment.name,
-      createdByName: creator.name,
+      createdByName: periodName(creator.name, issues.propertyId, issues.createdAt, issues.createdById, null),
       recordPerformedOn: serviceRecords.performedOn,
       recordKind: serviceRecords.kind,
       approvedId: approvedQuote.id,
@@ -272,8 +272,12 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(eq(issueQuotes.issueId, id))
         .orderBy(asc(issueQuotes.amountCents), asc(issueQuotes.createdAt)),
       db
-        .select({ e: issueEvents, userName: users.name })
+        .select({
+          e: issueEvents,
+          userName: periodName(users.name, issues.propertyId, issueEvents.createdAt, issueEvents.userId, null),
+        })
         .from(issueEvents)
+        .innerJoin(issues, eq(issues.id, issueEvents.issueId))
         .leftJoin(users, eq(users.id, issueEvents.userId))
         .where(eq(issueEvents.issueId, id))
         .orderBy(desc(issueEvents.createdAt), desc(issueEvents.id)),
@@ -307,7 +311,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get('/issues', { schema: { querystring: listQuery } }, async (req) => {
     const { user } = currentAuth(req);
     const { status, propertyId } = req.query;
-    const member = sql`${issues.propertyId} in (select property_id from property_members where user_id = ${user.id})`;
+    const member = sql`${issues.propertyId} in (select m.property_id from property_members m where m.user_id = ${user.id} and ${fullMemberAs('m')})`;
     return {
       issues: await loadIssues(
         db,

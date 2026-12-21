@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { addInterval, completeTaskInput, todayIn, updateTaskInput, type TaskCompletion } from '@zelo/shared';
 import { attachments, maintenanceTasks, serviceRecords, taskCompletions, users } from '../../db/schema';
-import { requireTaskRole } from '../../lib/access';
+import { periodName, requireTaskRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toTask } from '../properties/service';
@@ -26,7 +26,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
         notes: taskCompletions.notes,
         fromRecord: taskCompletions.fromRecord,
         createdAt: taskCompletions.createdAt,
-        createdByName: users.name,
+        createdByName: periodName(users.name, taskCompletions.propertyId, taskCompletions.createdAt, taskCompletions.createdById, null),
         recordId: serviceRecords.id,
         providerName: serviceRecords.providerName,
         costCents: serviceRecords.costCents,

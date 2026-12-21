@@ -363,9 +363,11 @@ function DeliveryStep({
         <Checkbox
           label={
             <>
-              <span className="block">Continuar vendo o histórico depois (só leitura)</span>
+              <span className="block">Continuar vendo o histórico de serviços até a transferência (só consulta)</span>
               <span className="block text-[13px] text-stone-500">
-                Você não poderá editar nada. O novo proprietário pode remover seu acesso quando quiser.
+                Você vê só os serviços registrados até o aceite e as datas de passagem de dono. Plano, documentos,
+                gastos, avisos e o que o novo proprietário registrar não aparecem para você. Ele pode remover esse
+                acesso quando quiser.
               </span>
             </>
           }
@@ -452,7 +454,7 @@ function ReviewStep({
             <li>{delivery.email} vira o proprietário, com controle total;</li>
             <li>
               {delivery.keepAccess
-                ? 'você fica só com acesso de leitura, sem poder editar;'
+                ? 'você continua vendo só o histórico de serviços até a transferência, para consulta;'
                 : 'você deixa de ver o imóvel no Zelo;'}
             </li>
             <li>
@@ -542,7 +544,7 @@ function PendingStep({ propertyId, attempt }: { propertyId: string; attempt: Tra
         />
         <TimelineItem
           title="Imóvel transferido"
-          detail={attempt.keepAccess ? 'Você passa a ter acesso só de leitura.' : 'Você deixa de ver o imóvel.'}
+          detail={attempt.keepAccess ? 'Você passa a ver só o histórico de serviços até hoje.' : 'Você deixa de ver o imóvel.'}
         />
       </ol>
       {attempt.dossier && (

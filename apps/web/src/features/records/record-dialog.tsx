@@ -87,6 +87,7 @@ export function RecordDialog({ recordId, onClose }: { recordId: string | null; o
         <RecordDetails
           record={query.data.record}
           canEdit={query.data.role !== 'viewer'}
+          canVoid={query.data.role === 'owner' && !query.data.record.fromPreviousOwner}
           onEdit={() => setMode('edit')}
           onVoid={() => setMode('void')}
           onClassify={() => setMode('classify')}
@@ -152,6 +153,7 @@ function PlanTaskLink({ record, canEdit }: { record: ServiceRecord; canEdit: boo
 export function RecordDetails({
   record,
   canEdit,
+  canVoid,
   onEdit,
   onVoid,
   onClassify,
@@ -159,6 +161,8 @@ export function RecordDetails({
 }: {
   record: ServiceRecord;
   canEdit: boolean;
+  /** Só o proprietário anula, e só o que foi registrado no período dele. */
+  canVoid: boolean;
   onEdit: () => void;
   onVoid: () => void;
   onClassify: () => void;
@@ -266,11 +270,11 @@ export function RecordDetails({
 
       <SealPanel record={record} canEdit={canEdit && !record.voided} />
 
-      {record.createdByName && (
-        <p className="text-xs text-stone-500">
-          Registrado por {record.createdByName} em {new Date(record.createdAt).toLocaleDateString('pt-BR')}.
-        </p>
-      )}
+      <p className="text-xs text-stone-500">
+        Registrado {record.createdByName ? `por ${record.createdByName}` : record.fromPreviousOwner ? 'por um proprietário anterior' : ''} em{' '}
+        {new Date(record.createdAt).toLocaleDateString('pt-BR')}.
+        {record.fromPreviousOwner && ' Registros de proprietários anteriores não podem ser anulados.'}
+      </p>
 
       {canEdit && (
         <div className="flex flex-wrap gap-2 border-t border-stone-100 pt-4">
@@ -306,9 +310,11 @@ export function RecordDetails({
                 <Button variant="secondary" size="sm" onClick={onClassify}>
                   <Tags className="size-3.5" aria-hidden /> Classificar
                 </Button>
-                <Button variant="danger-outline" size="sm" onClick={onVoid}>
-                  <Ban className="size-3.5" aria-hidden /> Anular registro
-                </Button>
+                {canVoid && (
+                  <Button variant="danger-outline" size="sm" onClick={onVoid}>
+                    <Ban className="size-3.5" aria-hidden /> Anular registro
+                  </Button>
+                )}
               </>
             )
           )}

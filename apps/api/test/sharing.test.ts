@@ -322,6 +322,126 @@ describe('transferência', () => {
     expect(overview.received!.handover).toMatchObject({ sealedRecords: 1, headHash: after.seal!.hash });
   });
 
+  it('quem vendeu e ficou com acesso vê só o histórico de serviços até a venda', async () => {
+    const { owner, propertyId } = await setup();
+    const before = (
+      await owner.post(`/api/properties/${propertyId}/records`, { title: 'Pintura', category: 'structure', performedOn: today })
+    ).json().record as ServiceRecord;
+    // Avisos antigos do vendedor sobre o imóvel.
+    const scanAt = new Date(`${addDays(today, 400)}T15:00:00Z`);
+    const ctx = { db: t.db, mailer: t.mailer, config: (await t.appPromise).config };
+    await runReminderScan(ctx, scanAt);
+    expect((await owner.get('/api/notifications')).json().notifications.length).toBeGreaterThan(0);
+
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com', keepAccess: true });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
+    expect((await buyer.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
+    const after = (
+      await buyer.post(`/api/properties/${propertyId}/records`, { title: 'Reforma da cozinha', category: 'structure', performedOn: today })
+    ).json().record as ServiceRecord;
+
+    // Resumo: a data da venda, sem plano, passaporte nem pessoas.
+    const summary = (await owner.get(`/api/properties/${propertyId}`)).json().property;
+    expect(summary.historyUntil).toBeTruthy();
+    expect(summary).toMatchObject({ role: 'viewer', memberCount: 0, stats: { total: 0, records: 0 } });
+    const list = (await owner.get('/api/properties')).json().properties;
+    expect(list[0].historyUntil).toBe(summary.historyUntil);
+    expect((await buyer.get(`/api/properties/${propertyId}`)).json().property.historyUntil).toBeNull();
+
+    // Histórico: só o que foi registrado até a venda.
+    const mine = (await owner.get(`/api/properties/${propertyId}/records`)).json().records as ServiceRecord[];
+    expect(mine.map((r) => r.id)).toEqual([before.id]);
+    expect((await owner.get(`/api/records/${before.id}`)).statusCode).toBe(200);
+    expect((await owner.get(`/api/records/${after.id}`)).statusCode).toBe(404);
+    expect((await owner.get(`/api/properties/${propertyId}/ownership`)).statusCode).toBe(200);
+
+    // Nada do estado atual do imóvel.
+    for (const path of ['finance', 'tasks', 'documents', 'equipment', 'issues', 'providers', 'records/verify', 'members']) {
+      expect((await owner.get(`/api/properties/${propertyId}/${path}`)).statusCode, path).toBe(403);
+    }
+    // Avisos, agenda e lembretes não contam mais com o imóvel.
+    expect((await owner.get('/api/notifications')).json().notifications).toEqual([]);
+    await runReminderScan(ctx, new Date(scanAt.getTime() + 40 * 86_400_000));
+    expect((await owner.get('/api/notifications')).json().notifications).toEqual([]);
+    expect((await owner.get('/api/agenda')).json().items).toEqual([]);
+    expect((await buyer.get('/api/notifications')).json().notifications.length).toBeGreaterThan(0);
+
+    // Pode sair quando quiser.
+    const me = (await owner.get('/api/auth/me')).json().user;
+    expect((await owner.delete(`/api/properties/${propertyId}/members/${me.id}`)).statusCode).toBe(204);
+    expect((await owner.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
+  });
+
+  it('se o novo dono convidar de novo quem vendeu, a pessoa volta a ver tudo como membro', async () => {
+    const { owner, propertyId } = await setup();
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com', keepAccess: true });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
+    await buyer.post('/api/invites/accept', { token, confirmTransfer: true });
+    expect((await owner.get(`/api/properties/${propertyId}/tasks`)).statusCode).toBe(403);
+    const me = (await owner.get('/api/auth/me')).json().user;
+    await buyer.patch(`/api/properties/${propertyId}/members/${me.id}`, { role: 'editor' });
+    expect((await owner.get(`/api/properties/${propertyId}/tasks`)).statusCode).toBe(200);
+    expect((await owner.get(`/api/properties/${propertyId}`)).json().property.historyUntil).toBeNull();
+  });
+
+  it('anular: só o proprietário, e só o que foi registrado no período dele', async () => {
+    const { owner, propertyId } = await setup();
+    const old = (
+      await owner.post(`/api/properties/${propertyId}/records`, { title: 'Pintura', category: 'structure', performedOn: today })
+    ).json().record as ServiceRecord;
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com' });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
+    await buyer.post('/api/invites/accept', { token, confirmTransfer: true });
+
+    const oldView = (await buyer.get(`/api/records/${old.id}`)).json().record as ServiceRecord;
+    expect(oldView.fromPreviousOwner).toBe(true);
+    const voidOld = await buyer.post(`/api/records/${old.id}/void`, { reason: 'Não reconheço este serviço' });
+    expect(voidOld.statusCode).toBe(409);
+    expect(voidOld.json().error.message).toContain('proprietário anterior');
+
+    const mine = (
+      await buyer.post(`/api/properties/${propertyId}/records`, { title: 'Troca de torneira', category: 'hydraulic', performedOn: today })
+    ).json().record as ServiceRecord;
+    expect(mine.fromPreviousOwner).toBe(false);
+    await sealPendingRecords(t.db, 0);
+    const { token: edToken } = await invite(buyer, propertyId, 'familia@exemplo.com', 'editor');
+    const familia = await account('familia@exemplo.com');
+    await familia.post('/api/invites/accept', { token: edToken });
+    expect((await familia.post(`/api/records/${mine.id}/void`, { reason: 'Registrado no imóvel errado' })).statusCode).toBe(403);
+    expect((await buyer.post(`/api/records/${mine.id}/void`, { reason: 'Registrado no imóvel errado' })).statusCode).toBe(200);
+  });
+
+  it('o terceiro dono não vê os nomes de quem foi dono antes; cada um vê o próprio', async () => {
+    const { owner, propertyId } = await setup();
+    const first = (
+      await owner.post(`/api/properties/${propertyId}/records`, { title: 'Pintura', category: 'structure', performedOn: today })
+    ).json().record as ServiceRecord;
+    expect(first.createdByName).toBe('Dona Ana');
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'b@exemplo.com', keepAccess: true });
+    let token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const b = await account('b@exemplo.com', 'Bruno Segundo');
+    await b.post('/api/invites/accept', { token, confirmTransfer: true });
+    const second = (
+      await b.post(`/api/properties/${propertyId}/records`, { title: 'Telhado', category: 'structure', performedOn: today })
+    ).json().record as ServiceRecord;
+    // O segundo dono não vê o nome da primeira; ela, que ficou com o histórico, ainda se vê no que registrou.
+    expect((await b.get(`/api/records/${first.id}`)).json().record.createdByName).toBeNull();
+    expect((await owner.get(`/api/records/${first.id}`)).json().record.createdByName).toBe('Dona Ana');
+    await b.post(`/api/properties/${propertyId}/transfer`, { email: 'c@exemplo.com' });
+    token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const c = await account('c@exemplo.com', 'Clara Terceira');
+    await c.post('/api/invites/accept', { token, confirmTransfer: true });
+
+    const seen = await c.get(`/api/properties/${propertyId}/records`);
+    expect(seen.body).not.toMatch(/Dona Ana|Bruno Segundo/);
+    const byId = new Map((seen.json().records as ServiceRecord[]).map((r) => [r.id, r]));
+    expect(byId.get(first.id)).toMatchObject({ createdByName: null, fromPreviousOwner: true });
+    expect(byId.get(second.id)).toMatchObject({ createdByName: null, fromPreviousOwner: true });
+  });
+
   it('o link de um dossiê emitido antes da transferência não acompanha a posse nova', async () => {
     const { owner, propertyId } = await setup();
     const p = `/api/properties/${propertyId}`;

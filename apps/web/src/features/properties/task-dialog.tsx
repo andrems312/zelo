@@ -136,6 +136,7 @@ function InlineRecord({ recordId, onBack }: { recordId: string; onBack: () => vo
         <RecordDetails
           record={query.data.record}
           canEdit={query.data.role !== 'viewer'}
+          canVoid={query.data.role === 'owner' && !query.data.record.fromPreviousOwner}
           onEdit={() => setSub('edit')}
           onVoid={() => setSub('void')}
           onClassify={() => setSub('classify')}

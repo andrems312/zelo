@@ -1,16 +1,99 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, max, sql, type SQL } from 'drizzle-orm';
 import type { MemberRole } from '@zelo/shared';
 import type { Db } from '../db/client';
-import { maintenanceTasks, propertyMembers, type MaintenanceTaskRow } from '../db/schema';
+import { maintenanceTasks, propertyInvites, propertyMembers, type MaintenanceTaskRow } from '../db/schema';
 import { errors } from './errors';
 
 const RANK: Record<MemberRole, number> = { viewer: 1, editor: 2, owner: 3 };
+
+type Ref = SQL | SQL.Aliased | { getSQL(): SQL };
+
+/**
+ * Ex-proprietário que, ao vender, escolheu continuar vendo o histórico: é leitor desde antes da
+ * venda que ele mesmo fez. Vê só os serviços registrados até a venda e as datas de passagem de
+ * dono; nada do que o novo proprietário faz (plano, gastos, documentos, avisos...).
+ * Quem o novo dono convida depois, ou promove a editor, deixa de ser tratado assim.
+ */
+export function historyOnlySql(m: { propertyId: Ref; userId: Ref; role: Ref; createdAt: Ref }): SQL {
+  return sql`(${m.role} = 'viewer' and exists (
+    select 1 from ${propertyInvites} hi
+    where hi.property_id = ${m.propertyId} and hi.kind = 'transfer' and hi.invited_by_id = ${m.userId}
+      and hi.accepted_at >= ${m.createdAt}))`;
+}
+
+/** Vínculo completo com o imóvel (todos, menos o ex-proprietário que ficou só com o histórico). */
+export const fullMemberSql = (m: Parameters<typeof historyOnlySql>[0]) => sql`not ${historyOnlySql(m)}`;
+export const fullMember = () => fullMemberSql(propertyMembers);
+/** O mesmo, para SQL cru com a tabela de vínculos sob um apelido (ex.: `m`). */
+export const fullMemberAs = (alias: string) =>
+  fullMemberSql({
+    propertyId: sql.raw(`${alias}.property_id`),
+    userId: sql.raw(`${alias}.user_id`),
+    role: sql.raw(`${alias}.role`),
+    createdAt: sql.raw(`${alias}.created_at`),
+  });
+
+/** Para um vínculo de leitor: até quando ele vê o histórico (a venda que ele fez), ou null. */
+export async function historyUntil(db: Db, member: { propertyId: string; userId: string; role: MemberRole; createdAt: Date }) {
+  if (member.role !== 'viewer') return null;
+  const [row] = await db
+    .select({ at: max(propertyInvites.acceptedAt) })
+    .from(propertyInvites)
+    .where(
+      and(
+        eq(propertyInvites.propertyId, member.propertyId),
+        eq(propertyInvites.kind, 'transfer'),
+        eq(propertyInvites.invitedById, member.userId),
+        isNotNull(propertyInvites.acceptedAt),
+        gte(propertyInvites.acceptedAt, member.createdAt),
+      ),
+    );
+  return row?.at ?? null;
+}
+
+/**
+ * Início da posse atual: a última transferência aceita (null se o imóvel nunca mudou de dono).
+ * O que foi criado antes pertence a períodos de proprietários anteriores.
+ */
+export const currentOwnershipSince = (propertyId: Ref) =>
+  sql`(select max(ct.accepted_at) from ${propertyInvites} ct where ct.property_id = ${propertyId} and ct.kind = 'transfer')`;
+
+/** O momento `at` é de um período de proprietário anterior? */
+export const fromPreviousOwnerSql = (propertyId: Ref, at: Ref) =>
+  sql<boolean>`coalesce(${at} < ${currentOwnershipSince(propertyId)}, false)`;
+
+/** Quando começou a posse atual (última transferência aceita), ou null. */
+export async function ownershipSince(db: Db, propertyId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ at: max(propertyInvites.acceptedAt) })
+    .from(propertyInvites)
+    .where(and(eq(propertyInvites.propertyId, propertyId), eq(propertyInvites.kind, 'transfer')));
+  return row?.at ?? null;
+}
+
+/**
+ * O nome de uma pessoa ligado a algo feito em `at`: some se foi no período de um proprietário
+ * anterior, a não ser para a própria pessoa. Como no histórico de proprietários, só as datas passam.
+ */
+export const periodName = (name: Ref, propertyId: Ref, at: Ref, personId: Ref, viewerId: string | null) =>
+  sql<string | null>`case when ${fromPreviousOwnerSql(propertyId, at)} and ${personId} is distinct from ${viewerId}::uuid then null else ${name} end`;
+
+export interface AccessOptions {
+  /** A rota serve também ao ex-proprietário que ficou só com o histórico. */
+  history?: boolean;
+}
 
 /**
  * Garante que o usuário tem pelo menos `minRole` no imóvel.
  * Quem não é membro recebe 404 (e não 403), para não revelar que o imóvel existe.
  */
-export async function requirePropertyRole(db: Db, userId: string, propertyId: string, minRole: MemberRole) {
+export async function requirePropertyRole(
+  db: Db,
+  userId: string,
+  propertyId: string,
+  minRole: MemberRole,
+  opts: AccessOptions = {},
+) {
   const member = await db.query.propertyMembers.findFirst({
     where: and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, userId)),
   });
@@ -22,7 +105,11 @@ export async function requirePropertyRole(db: Db, userId: string, propertyId: st
         : 'Você tem acesso só de leitura a este imóvel.',
     );
   }
-  return member;
+  const until = await historyUntil(db, member);
+  if (until && !opts.history) {
+    throw errors.forbidden('Você vendeu este imóvel: continua vendo só o histórico de serviços até a venda.');
+  }
+  return { ...member, historyUntil: until };
 }
 
 /** Busca a tarefa e confere o acesso ao imóvel dela numa única etapa. */
@@ -54,11 +141,12 @@ export async function requireItemRole<T extends { propertyId: string }>(
   item: T | undefined,
   minRole: MemberRole,
   notFoundMessage: string,
-): Promise<{ item: T; role: MemberRole }> {
+  opts: AccessOptions = {},
+): Promise<{ item: T; role: MemberRole; historyUntil: Date | null }> {
   if (!item) throw errors.notFound(notFoundMessage);
   try {
-    const member = await requirePropertyRole(db, userId, item.propertyId, minRole);
-    return { item, role: member.role };
+    const member = await requirePropertyRole(db, userId, item.propertyId, minRole, opts);
+    return { item, role: member.role, historyUntil: member.historyUntil };
   } catch (err) {
     if ((err as { code?: string }).code === 'NOT_FOUND') throw errors.notFound(notFoundMessage);
     throw err;

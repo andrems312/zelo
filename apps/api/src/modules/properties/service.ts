@@ -22,11 +22,13 @@ import {
   maintenanceTasks,
   properties,
   propertyDocuments,
+  propertyInvites,
   propertyMembers,
   serviceRecords,
   type MaintenanceTaskRow,
   type Property,
 } from '../../db/schema';
+import { historyOnlySql } from '../../lib/access';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -122,6 +124,11 @@ export async function listPropertiesForUser(
     .select({
       property: properties,
       role: propertyMembers.role,
+      historyUntil: sql<string | null>`case when ${historyOnlySql(propertyMembers)} then (
+        select max(hi.accepted_at) from ${propertyInvites} hi
+        where hi.property_id = ${propertyMembers.propertyId} and hi.kind = 'transfer'
+          and hi.invited_by_id = ${propertyMembers.userId} and hi.accepted_at >= ${propertyMembers.createdAt}
+      ) end`.mapWith((v) => (v == null ? null : new Date(v).toISOString())),
       total: sql<number>`count(${maintenanceTasks.id}) filter (where ${maintenanceTasks.active})`.mapWith(Number),
       overdue: sql<number>`count(${maintenanceTasks.id}) filter (where ${maintenanceTasks.active} and ${maintenanceTasks.nextDueDate} < ${today})`.mapWith(
         Number,
@@ -143,14 +150,20 @@ export async function listPropertiesForUser(
         onlyPropertyId ? eq(propertyMembers.propertyId, onlyPropertyId) : undefined,
       ),
     )
-    .groupBy(properties.id, propertyMembers.role)
+    .groupBy(properties.id, propertyMembers.propertyId, propertyMembers.userId, propertyMembers.role, propertyMembers.createdAt)
     .orderBy(properties.createdAt);
 
   const content = await passportContent(
     db,
     rows.map((r) => r.property.id),
   );
-  return rows.map((r) => toSummary(r.property, r.role, { ...r, ...content.get(r.property.id) }));
+  return rows.map((r) => {
+    const summary = toSummary(r.property, r.role, { ...r, ...content.get(r.property.id) });
+    if (!r.historyUntil) return summary;
+    // Ex-proprietário: nada do estado atual (plano, passaporte, pessoas) do imóvel que vendeu.
+    const empty = toSummary(r.property, r.role, { total: 0, overdue: 0, dueSoon: 0, nextDueDate: null, memberCount: 0 });
+    return { ...empty, historyUntil: r.historyUntil };
+  });
 }
 
 type PassportContent = Pick<PassportInput, 'documents' | 'equipment' | 'records'>;
@@ -238,6 +251,7 @@ export function toSummary(
     features: p.features,
     identity,
     role,
+    historyUntil: null,
     memberCount: stats.memberCount ?? 1,
     createdAt: p.createdAt.toISOString(),
     stats: {

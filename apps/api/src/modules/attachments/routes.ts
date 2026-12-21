@@ -183,7 +183,18 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
-      const { item } = await requireItemRole(db, user.id, row, 'viewer', 'Arquivo não encontrado.');
+      const { item, historyUntil } = await requireItemRole(db, user.id, row, 'viewer', 'Arquivo não encontrado.', {
+        history: true,
+      });
+      // Ex-proprietário: só os arquivos dos serviços registrados até a venda.
+      if (historyUntil) {
+        const record = item.recordId
+          ? await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, item.recordId), columns: { createdAt: true } })
+          : undefined;
+        if (!record || record.createdAt >= historyUntil || item.createdAt >= historyUntil) {
+          throw errors.notFound('Arquivo não encontrado.');
+        }
+      }
 
       const etag = `"${item.sha256}"`;
       reply

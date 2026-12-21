@@ -523,7 +523,7 @@ function EventList({ events }: { events: EquipmentEvent[] }) {
               </ul>
             )}
             <p className="text-xs text-stone-500">
-              {ev.userName ?? 'Alguém sem conta ativa'} · {new Date(ev.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+              {ev.userName ?? 'Período anterior ou conta encerrada'} · {new Date(ev.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
             </p>
           </li>
         );

@@ -36,7 +36,7 @@ test('convite: a pessoa cria a conta pelo link e entra só com acesso de leitura
   await expect(page.getByRole('dialog')).toContainText(friendEmail);
 });
 
-test('transferência: o comprador vira proprietário e o vendedor fica só com leitura', async ({ page, browser }) => {
+test('transferência: o comprador vira proprietário e o vendedor fica só com o histórico', async ({ page, browser }) => {
   await register(page, 'Vendedor', uniqueEmail('vendedor'));
   const propertyId = await createProperty(page, 'Casa à venda');
   await page.goto(`/app/imoveis/${propertyId}?aba=sobre`);
@@ -69,12 +69,15 @@ test('transferência: o comprador vira proprietário e o vendedor fica só com l
   await expect(buyer).toHaveURL(new RegExp(`/app/imoveis/${propertyId}`));
   await expect(buyer.getByRole('button', { name: 'Dossiê PDF' })).toBeVisible();
 
+  // Quem vendeu vê só o histórico até a venda: sem abas, plano, pessoas nem dossiê.
   await page.reload();
-  await expect(page.getByText(/Compartilhado com você · acesso só de leitura/)).toBeVisible();
+  await expect(page.getByText(/Você vendeu este imóvel em/)).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Seções do imóvel' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Compartilhar|pessoas/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Preparar transferência|Acompanhar/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sair do imóvel' })).toBeVisible();
 
   // O histórico de proprietários registra a passagem, só com as datas.
-  await page.goto(`/app/imoveis/${propertyId}?aba=sobre`);
   const owners = page.getByRole('list', { name: 'Passagens de proprietário' });
   await expect(owners.getByRole('listitem')).toHaveCount(2);
   await expect(owners.getByText('Transferido ao 2º proprietário')).toBeVisible();

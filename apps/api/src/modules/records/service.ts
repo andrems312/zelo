@@ -1,8 +1,10 @@
 import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Attachment, AttachmentMimeType, Category, RecordKind, ServiceRecord } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, equipment, providers, serviceRecords, users, type AttachmentRow } from '../../db/schema';
+import { fromPreviousOwnerSql } from '../../lib/access';
 import { AppError } from '../../lib/errors';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -22,10 +24,26 @@ export function toAttachment(a: AttachmentRow): Attachment {
 const creator = alias(users, 'creator');
 const voider = alias(users, 'voider');
 
-/** Registros com nomes de quem criou/anulou e anexos, prontos para a API. */
-export async function loadRecords(db: Executor, where: SQL | undefined, limit = 1000): Promise<ServiceRecord[]> {
+/**
+ * Registros com nomes de quem criou/anulou e anexos, prontos para a API.
+ * Nomes de pessoas de períodos de proprietários anteriores não saem (como no histórico de
+ * proprietários, que só tem datas), a não ser para a própria pessoa (`viewerId`).
+ */
+export async function loadRecords(
+  db: Executor,
+  where: SQL | undefined,
+  limit = 1000,
+  viewerId: string | null = null,
+): Promise<ServiceRecord[]> {
+  const previous = fromPreviousOwnerSql(serviceRecords.propertyId, serviceRecords.createdAt);
   const rows = await db
-    .select({ r: serviceRecords, creatorName: creator.name, voiderName: voider.name, equipmentName: equipment.name })
+    .select({
+      r: serviceRecords,
+      creatorName: sql<string | null>`case when ${previous} and ${serviceRecords.createdById} is distinct from ${viewerId}::uuid then null else ${creator.name} end`,
+      voiderName: sql<string | null>`case when ${fromPreviousOwnerSql(serviceRecords.propertyId, serviceRecords.voidedAt)} and ${serviceRecords.voidedById} is distinct from ${viewerId}::uuid then null else ${voider.name} end`,
+      fromPreviousOwner: previous,
+      equipmentName: equipment.name,
+    })
     .from(serviceRecords)
     .leftJoin(equipment, eq(equipment.id, serviceRecords.equipmentId))
     .leftJoin(creator, eq(creator.id, serviceRecords.createdById))
@@ -41,7 +59,7 @@ export async function loadRecords(db: Executor, where: SQL | undefined, limit = 
   const byRecord = new Map<string, Attachment[]>();
   for (const f of files) byRecord.set(f.recordId!, [...(byRecord.get(f.recordId!) ?? []), toAttachment(f)]);
 
-  return rows.map(({ r, creatorName, voiderName, equipmentName }) => ({
+  return rows.map(({ r, creatorName, voiderName, equipmentName, fromPreviousOwner }) => ({
     id: r.id,
     propertyId: r.propertyId,
     taskId: r.taskId,
@@ -65,12 +83,26 @@ export async function loadRecords(db: Executor, where: SQL | undefined, limit = 
         : null,
     voided: r.voidedAt ? { at: r.voidedAt.toISOString(), reason: r.voidReason ?? '', byName: voiderName } : null,
     attachments: byRecord.get(r.id) ?? [],
+    fromPreviousOwner: Boolean(fromPreviousOwner),
   }));
 }
 
-export async function loadRecord(db: Executor, id: string) {
-  const [record] = await loadRecords(db, eq(serviceRecords.id, id), 1);
+export async function loadRecord(db: Executor, id: string, viewerId: string | null = null) {
+  const [record] = await loadRecords(db, eq(serviceRecords.id, id), 1, viewerId);
   return record!;
+}
+
+/**
+ * O registro como o ex-proprietário pode ver: só até a venda. Comprovantes juntados e
+ * anulações feitas depois, pelo novo dono, não aparecem.
+ */
+export function onlyUntil(record: ServiceRecord, until: Date): ServiceRecord {
+  const before = (iso: string) => new Date(iso).getTime() < until.getTime();
+  return {
+    ...record,
+    attachments: record.attachments.filter((a) => before(a.createdAt)),
+    voided: record.voided && before(record.voided.at) ? record.voided : null,
+  };
 }
 
 /** Confere que o prestador é do mesmo imóvel e devolve o nome (copiado no registro). */

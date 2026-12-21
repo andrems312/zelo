@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, lt } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
@@ -11,13 +11,21 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, maintenanceTasks, serviceRecords } from '../../db/schema';
-import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { ownershipSince, requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { unlinkIssueRecord } from '../issues/routes';
 import { countRecordAsTask, undoCompletion } from '../tasks/service';
 import { sealRecord, verifyProperty } from './seal';
-import { assertNotSealed, assertWarrantyAfter, loadRecord, loadRecords, resolveEquipment, resolveProvider } from './service';
+import {
+  assertNotSealed,
+  assertWarrantyAfter,
+  loadRecord,
+  loadRecords,
+  onlyUntil,
+  resolveEquipment,
+  resolveProvider,
+} from './service';
 
 const idParams = z.object({ id: z.uuid() });
 const MAX_RECORDS_PER_PROPERTY = 5000;
@@ -40,10 +48,12 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
 
-  async function requireRecord(userId: string, id: string, minRole: 'viewer' | 'editor') {
+  async function requireRecord(userId: string, id: string, minRole: 'viewer' | 'editor' | 'owner', history = false) {
     const row = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, id) });
-    const { item, role } = await requireItemRole(db, userId, row, minRole, 'Registro não encontrado.');
-    return Object.assign(item, { role });
+    const access = await requireItemRole(db, userId, row, minRole, 'Registro não encontrado.', { history });
+    // Ex-proprietário: só os serviços registrados até a venda.
+    if (access.historyUntil && access.item.createdAt >= access.historyUntil) throw errors.notFound('Registro não encontrado.');
+    return Object.assign(access.item, { role: access.role, historyUntil: access.historyUntil });
   }
 
   function assertNotFuture(performedOn: string | undefined, timezone: string) {
@@ -56,8 +66,17 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/properties/:id/records', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'viewer');
-    return { records: await loadRecords(db, eq(serviceRecords.propertyId, req.params.id)) };
+    const me = await requirePropertyRole(db, user.id, req.params.id, 'viewer', { history: true });
+    const records = await loadRecords(
+      db,
+      and(
+        eq(serviceRecords.propertyId, req.params.id),
+        me.historyUntil ? lt(serviceRecords.createdAt, me.historyUntil) : undefined,
+      ),
+      1000,
+      user.id,
+    );
+    return { records: me.historyUntil ? records.map((r) => onlyUntil(r, me.historyUntil!)) : records };
   });
 
   /** Serviço avulso, fora do plano (ex.: troca de um chuveiro). */
@@ -90,7 +109,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
       if (taskId) await countRecordAsTask(tx, row!.id, taskId, user.id);
       return row!.id;
     });
-    return reply.status(201).send({ record: await loadRecord(db, id) });
+    return reply.status(201).send({ record: await loadRecord(db, id, user.id) });
   });
 
   /**
@@ -102,7 +121,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const record = await requireRecord(user.id, req.params.id, 'editor');
     await db.transaction((tx) => countRecordAsTask(tx, record.id, req.body.taskId, user.id));
-    return { record: await loadRecord(db, record.id) };
+    return { record: await loadRecord(db, record.id, user.id) };
   });
 
   /** Refaz as contas de todos os selos e confere cada arquivo. Pesado: limite próprio. */
@@ -118,8 +137,9 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/records/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const record = await requireRecord(user.id, req.params.id, 'viewer');
-    return { record: await loadRecord(db, record.id), role: record.role };
+    const record = await requireRecord(user.id, req.params.id, 'viewer', true);
+    const loaded = await loadRecord(db, record.id, user.id);
+    return { record: record.historyUntil ? onlyUntil(loaded, record.historyUntil) : loaded, role: record.role };
   });
 
   app.patch('/records/:id', { schema: { params: idParams, body: updateRecordInput } }, async (req) => {
@@ -135,7 +155,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
           .set({ kind: req.body.kind, equipmentId })
           .where(eq(serviceRecords.id, record.id));
       }
-      return { record: await loadRecord(db, record.id) };
+      return { record: await loadRecord(db, record.id, user.id) };
     }
     assertNotSealed(record);
     assertNotFuture(req.body.performedOn, user.timezone);
@@ -158,7 +178,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
         .set({ ...rest, ...provider, equipmentId })
         .where(eq(serviceRecords.id, record.id));
     });
-    return { record: await loadRecord(db, record.id) };
+    return { record: await loadRecord(db, record.id, user.id) };
   });
 
   app.delete('/records/:id', { schema: { params: idParams } }, async (req, reply) => {
@@ -189,7 +209,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const record = await requireRecord(user.id, req.params.id, 'editor');
     await db.transaction((tx) => sealRecord(tx, record.id));
-    return { record: await loadRecord(db, record.id) };
+    return { record: await loadRecord(db, record.id, user.id) };
   });
 
   /**
@@ -198,9 +218,18 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.post('/records/:id/void', { schema: { params: idParams, body: voidRecordInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const record = await requireRecord(user.id, req.params.id, 'editor');
+    // Anular muda como o serviço aparece nos gastos e nos dossiês: só o proprietário, e só no
+    // período dele. O que um proprietário anterior registrou continua como ele deixou.
+    const record = await requireRecord(user.id, req.params.id, 'owner');
     if (!record.sealedAt) {
       throw new AppError('CONFLICT', 'Este registro ainda não foi selado: você pode corrigir ou excluir diretamente.');
+    }
+    const since = await ownershipSince(db, record.propertyId);
+    if (since && record.createdAt < since) {
+      throw new AppError(
+        'CONFLICT',
+        'Este serviço foi registrado por um proprietário anterior e não pode ser anulado. Ele continua no histórico como foi selado.',
+      );
     }
     if (record.voidedAt) throw new AppError('CONFLICT', 'Este registro já foi anulado.');
     // A condição `voided_at is null` evita anular duas vezes em requisições simultâneas.
@@ -215,6 +244,6 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
       return rows;
     });
     if (updated.length === 0) throw new AppError('CONFLICT', 'Este registro já foi anulado.');
-    return { record: await loadRecord(db, record.id) };
+    return { record: await loadRecord(db, record.id, user.id) };
   });
 };

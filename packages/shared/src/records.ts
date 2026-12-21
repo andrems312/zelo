@@ -288,6 +288,11 @@ export interface ServiceRecord {
   seal: RecordSeal | null;
   voided: { at: string; reason: string; byName: string | null } | null;
   attachments: Attachment[];
+  /**
+   * Registrado no período de um proprietário anterior (antes da última transferência). Os nomes
+   * de quem registrou ou anulou não aparecem, e o serviço não pode mais ser anulado.
+   */
+  fromPreviousOwner: boolean;
 }
 
 export type IntegrityIssue = 'content_changed' | 'chain_broken' | 'file_changed' | 'file_missing';

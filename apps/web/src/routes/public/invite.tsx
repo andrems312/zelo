@@ -144,7 +144,7 @@ export function InvitePage() {
                 <li>você passa a ser o proprietário do imóvel no Zelo, com controle total;</li>
                 <li>
                   {invite.keepAccess
-                    ? 'o proprietário anterior fica só com acesso de leitura (você pode remover depois);'
+                    ? 'o proprietário anterior continua vendo o histórico de serviços até hoje, só para consulta (você pode remover depois);'
                     : 'o proprietário anterior deixa de ter acesso;'}
                 </li>
                 {invite.handover && invite.handover.otherMembers > 0 && (

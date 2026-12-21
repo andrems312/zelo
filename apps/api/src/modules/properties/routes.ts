@@ -55,7 +55,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+    await requirePropertyRole(db, user.id, req.params.id, 'viewer', { history: true });
     return { property: await getPropertySummary(db, user.id, req.params.id, todayIn(user.timezone)) };
   });
 

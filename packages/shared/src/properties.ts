@@ -222,6 +222,11 @@ export interface PropertySummary {
   features: string[];
   identity: PropertyIdentity;
   role: MemberRole;
+  /**
+   * Preenchido para quem vendeu o imóvel e ficou só com o histórico: a data da venda. Plano,
+   * passaporte e pessoas vêm zerados; a pessoa vê só os serviços registrados até essa data.
+   */
+  historyUntil: string | null;
   /** Pessoas com acesso, contando o proprietário. */
   memberCount: number;
   createdAt: string;

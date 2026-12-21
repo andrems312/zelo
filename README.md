@@ -63,7 +63,7 @@ zelo/
 - Durante 48 horas, o registro fica aberto para correções.
 - Depois disso (ou antes, se a pessoa pedir), ele é selado com o SHA-256 de uma versão canônica do conteúdo, dos hashes dos arquivos e do selo do registro anterior do mesmo imóvel.
 - Alterar o registro, trocar um arquivo ou apagar um registro antigo quebra a corrente. O botão "Verificar integridade" refaz todas as contas e aponta onde.
-- Um registro selado não pode ser editado nem apagado, só anulado, com o motivo, sem sair da corrente. A classificação (tipo e equipamento) continua ajustável, porque não faz parte do selo.
+- Um registro selado não pode ser editado nem apagado, só anulado, com o motivo, sem sair da corrente. Só o proprietário anula, e só o que foi registrado no período dele: serviços de proprietários anteriores ficam como foram selados. A classificação (tipo e equipamento) continua ajustável, porque não faz parte do selo.
 - Quem esqueceu a nota pode juntá-la depois, como comprovante complementar. Ele fica marcado e datado, fora da conta do selo, como um envelope grampeado do lado de fora do lacre, e só pode ser removido nas primeiras 48 horas.
 - Limite conhecido: quem controla o servidor e o banco poderia recalcular a corrente inteira. Para fechar essa porta, um próximo passo é ancorar a impressão digital do histórico num serviço externo de carimbo de tempo.
 
@@ -76,7 +76,7 @@ zelo/
 **Transferência:** funciona como a passagem de escritura do histórico, em uma tela própria (Imóvel › Sobre › Preparar transferência) com quatro etapas:
 
 1. **Preparar:** uma checklist mostra o estado da entrega: documentos essenciais, vencidos ou sem arquivo, histórico selado, equipamentos e garantias, solicitações em andamento, compromissos do plano, dossiê atualizado e quem tem acesso. São recomendações; nada bloqueia o envio.
-2. **Entregar:** o e-mail do comprador, a opção de o vendedor continuar como leitor e a de anexar o dossiê mais recente.
+2. **Entregar:** o e-mail do comprador, a opção de o vendedor continuar vendo o histórico de serviços até a transferência e a de anexar o dossiê mais recente.
 3. **Revisar e enviar:** o resumo do que vai junto, do que acontece com cada acesso e do que não muda. O envio exige uma confirmação marcada.
 4. **Aguardar aceite:** reenviar o e-mail ou cancelar o pedido. O pedido vale 7 dias.
 
@@ -88,9 +88,9 @@ O comprador vê o mesmo resumo no link do convite. Ele pode recusar sem entrar n
 - O que o vendedor registrou e ainda esperava o selo automático é selado no aceite: o novo dono não consegue alterar nem excluir esses serviços. A corrente de selos continua a mesma.
 - Documentos e arquivos de documentos e equipamentos só podem ser apagados nas primeiras 48 horas; depois, fazem parte da memória do imóvel.
 - Os dossiês já emitidos seguem válidos. Quem tem o link de um dossiê emitido antes da transferência vê o conteúdo como foi emitido e a data da passagem, mas não o que o novo dono fez depois (nem o nome atual do imóvel).
-- O histórico de proprietários registra a data da passagem, sem nomes.
+- O histórico de proprietários registra a data da passagem, sem nomes. Nos serviços, documentos, solicitações e equipamentos, o nome de quem registrou algo num período anterior não aparece para os donos seguintes (cada pessoa continua vendo o próprio nome).
 - Na aba Histórico, os serviços anteriores à última transferência levam a marca do proprietário da época.
-- As demais pessoas perdem o acesso. O vendedor pode continuar como leitor, se escolher.
+- As demais pessoas perdem o acesso. O vendedor pode continuar vendo, só para consulta, os serviços registrados até a transferência e as datas de passagem de dono. Plano, documentos, gastos, solicitações, avisos e o que o novo dono registrar deixam de aparecer para ele, e os avisos antigos do imóvel são apagados. Se o novo dono o convidar de novo ou o promover a editor, ele volta a ser um membro comum.
 - O banco garante um único proprietário por imóvel.
 
 A tela lista as tentativas da posse atual: pendente, aceita, recusada, cancelada ou expirada. O novo dono não vê as tentativas do dono anterior.

@@ -48,6 +48,7 @@ import { FinanceTab } from '@/features/sharing/finance-tab';
 import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
+import { formatDate } from '@/lib/format';
 import { usePageTitle } from '@/lib/page-title';
 
 export function PropertyDetailPage() {
@@ -86,6 +87,7 @@ export function PropertyDetailPage() {
   }
 
   const p = property.data;
+  if (p.historyUntil) return <SoldPropertyPage property={p} soldAt={p.historyUntil} />;
   const canEdit = p.role !== 'viewer';
   const tab = aba ?? 'plano';
 
@@ -192,6 +194,38 @@ export function PropertyDetailPage() {
       {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'prestadores' && <ProvidersTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'sobre' && <AboutTab property={p} canEdit={canEdit} />}
+    </>
+  );
+}
+
+/**
+ * Quem vendeu o imóvel e escolheu continuar vendo o histórico: só os serviços registrados até a
+ * venda e as datas de passagem de dono. Nada do que o novo proprietário faz depois.
+ */
+function SoldPropertyPage({ property, soldAt }: { property: PropertySummary; soldAt: string }) {
+  const me = useQuery(meQuery);
+  return (
+    <>
+      <Link
+        to="/app/imoveis"
+        className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"
+      >
+        <ArrowLeft className="size-4" aria-hidden /> Imóveis
+      </Link>
+      <div className="mb-5">
+        <h1 className="truncate text-2xl font-bold tracking-tight text-stone-900 sm:text-[28px]">{property.name}</h1>
+        <p className="mt-1 text-sm text-stone-600">{PROPERTY_KIND_LABEL[property.kind]} · histórico até a venda</p>
+      </div>
+      <Alert tone="info" title={`Você vendeu este imóvel em ${formatDate(soldAt)}`} className="mb-6">
+        Você continua vendo, só para consulta, os serviços registrados até essa data. O que o novo
+        proprietário registra, o plano, os documentos, os gastos e os avisos do imóvel não aparecem mais
+        para você.
+      </Alert>
+      <HistoryTab propertyId={property.id} canEdit={false} historyOnly />
+      <div className="mt-8 space-y-6">
+        <OwnershipCard property={property} />
+        {me.data && <LeaveCard property={property} userId={me.data.id} />}
+      </div>
     </>
   );
 }

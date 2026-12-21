@@ -203,7 +203,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
     /** Cadastro e transferências do imóvel, só com as datas: qualquer pessoa com acesso pode ver. */
     scoped.get('/properties/:id/ownership', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
-      await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+      await requirePropertyRole(db, user.id, req.params.id, 'viewer', { history: true });
       return { history: await ownershipHistory(db, req.params.id) };
     });
 
@@ -361,7 +361,8 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
       const self = req.params.userId === user.id;
-      const me = await requirePropertyRole(db, user.id, propertyId, 'viewer');
+      // Sair do imóvel vale também para o ex-proprietário que ficou só com o histórico.
+      const me = await requirePropertyRole(db, user.id, propertyId, 'viewer', { history: self });
       if (self && me.role === 'owner') {
         throw errors.forbidden('O proprietário não pode sair do imóvel. Transfira-o ou exclua-o.');
       }
@@ -539,6 +540,11 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
             .update(propertyMembers)
             .set({ role: 'viewer' })
             .where(and(eq(propertyMembers.propertyId, invite.propertyId), eq(propertyMembers.userId, seller.userId)));
+          // Quem vendeu fica só com o histórico: avisos do imóvel (tarefas, documentos, solicitações)
+          // passam a ser do novo dono.
+          await tx
+            .delete(notifications)
+            .where(and(eq(notifications.userId, seller.userId), eq(notifications.propertyId, invite.propertyId)));
         }
         if (existing) {
           await tx

@@ -18,7 +18,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, equipment, equipmentEvents, providers, serviceRecords, users, type EquipmentRow } from '../../db/schema';
-import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { loadRecords, resolveProvider, toAttachment } from '../records/service';
@@ -125,9 +125,13 @@ async function listEquipment(db: Db, where: SQL | undefined, today: string): Pro
 
 async function loadEvents(db: Db, equipmentId: string): Promise<EquipmentEvent[]> {
   const rows = await db
-    .select({ ev: equipmentEvents, userName: users.name })
+    .select({
+      ev: equipmentEvents,
+      userName: periodName(users.name, equipment.propertyId, equipmentEvents.createdAt, equipmentEvents.userId, null),
+    })
     .from(equipmentEvents)
     .leftJoin(users, eq(users.id, equipmentEvents.userId))
+    .innerJoin(equipment, eq(equipment.id, equipmentEvents.equipmentId))
     .where(eq(equipmentEvents.equipmentId, equipmentId))
     .orderBy(desc(equipmentEvents.createdAt))
     .limit(200);
@@ -200,7 +204,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
     const { item, role } = await requireEquipment(user.id, req.params.id, 'viewer');
     const [detail, records, events] = await Promise.all([
       one(item.id, user.timezone),
-      loadRecords(db, eq(serviceRecords.equipmentId, item.id)),
+      loadRecords(db, eq(serviceRecords.equipmentId, item.id), 1000, user.id),
       loadEvents(db, item.id),
     ]);
     return { equipment: detail, records, events, role };

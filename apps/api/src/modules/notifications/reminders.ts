@@ -24,6 +24,7 @@ import {
 import { remindersDigestMessage, type DigestItem } from '../../lib/email-templates';
 import type { Mailer } from '../../lib/mailer';
 import { issueAlertCandidates } from './issue-alerts';
+import { fullMember } from '../../lib/access';
 
 /** Antecedência do primeiro aviso. */
 export const REMIND_DAYS_BEFORE = 7;
@@ -54,7 +55,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
       dueDate: maintenanceTasks.nextDueDate,
     })
     .from(maintenanceTasks)
-    .innerJoin(propertyMembers, eq(propertyMembers.propertyId, maintenanceTasks.propertyId))
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, maintenanceTasks.propertyId), fullMember()))
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(eq(maintenanceTasks.active, true), lte(maintenanceTasks.nextDueDate, horizon)));
 
@@ -111,7 +112,7 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
       until: equipment.warrantyUntil,
     })
     .from(equipment)
-    .innerJoin(propertyMembers, eq(propertyMembers.propertyId, equipment.propertyId))
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, equipment.propertyId), fullMember()))
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(range(equipment.warrantyUntil), isNull(equipment.retiredOn)));
   const services = await db
@@ -123,7 +124,7 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
       until: serviceRecords.warrantyUntil,
     })
     .from(serviceRecords)
-    .innerJoin(propertyMembers, eq(propertyMembers.propertyId, serviceRecords.propertyId))
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, serviceRecords.propertyId), fullMember()))
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(range(serviceRecords.warrantyUntil), isNull(serviceRecords.voidedAt)));
 
@@ -171,7 +172,7 @@ async function documentCandidates(db: Db, now: Date): Promise<NewNotification[]>
       expiresOn: propertyDocuments.expiresOn,
     })
     .from(propertyDocuments)
-    .innerJoin(propertyMembers, eq(propertyMembers.propertyId, propertyDocuments.propertyId))
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, propertyDocuments.propertyId), fullMember()))
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(
       and(
