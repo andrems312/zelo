@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
@@ -26,6 +26,7 @@ import {
   issues,
   maintenanceTasks,
   properties,
+  propertyInvites,
   propertyMembers,
   providers,
   serviceRecords,
@@ -418,6 +419,21 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       }
 
       const property = (await db.query.properties.findFirst({ where: eq(properties.id, row.propertyId) }))!;
+      // Se o imóvel mudou de dono depois da emissão, quem tem este link (dado pelo dono anterior)
+      // não acompanha a posse nova: a conferência para na data da transferência.
+      const [ownerChange] = await db
+        .select({ at: propertyInvites.acceptedAt })
+        .from(propertyInvites)
+        .where(
+          and(
+            eq(propertyInvites.propertyId, row.propertyId),
+            eq(propertyInvites.kind, 'transfer'),
+            gt(propertyInvites.acceptedAt, row.createdAt),
+          ),
+        )
+        .orderBy(asc(propertyInvites.acceptedAt))
+        .limit(1);
+      const frozenAt = ownerChange?.at ?? null;
       const report = await verifyProperty(db, storage, row.propertyId, { checkFiles: false });
       const records = await db
         .select({
@@ -436,7 +452,13 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       const [{ total } = { total: 0 }] = await db
         .select({ total: count() })
         .from(serviceRecords)
-        .where(and(eq(serviceRecords.propertyId, row.propertyId), isNotNull(serviceRecords.sealSeq)));
+        .where(
+          and(
+            eq(serviceRecords.propertyId, row.propertyId),
+            isNotNull(serviceRecords.sealSeq),
+            frozenAt ? lt(serviceRecords.createdAt, frozenAt) : undefined,
+          ),
+        );
 
       let files: PublicDossierFile[] = [];
       if (row.allowFiles && row.manifest) {
@@ -451,6 +473,15 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         files = listed.map((f) => ({ ...f, available: shaById.get(f.id) === f.sha256 }));
       }
 
+      // Nome e cidade da emissão; nos dossiês anteriores à versão 3, os de hoje, mas só se o
+      // imóvel continua com o mesmo dono.
+      const snapshot = row.manifest?.profile;
+      const issuedAs =
+        snapshot?.name !== undefined
+          ? { name: snapshot.name, city: snapshot.city ?? null, state: snapshot.state ?? null }
+          : frozenAt
+            ? { name: null, city: null, state: null }
+            : { name: property.name, city: property.city, state: property.state };
       const lastHash = records.at(-1)?.hash ?? null;
       const intact =
         !report.problems.some((p) => p.seq <= row.recordsCount) &&
@@ -462,11 +493,12 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           status: 'active',
           code: row.code,
           createdAt: row.createdAt.toISOString(),
-          property: { name: property.name, city: property.city, state: property.state },
+          property: issuedAs,
           recordsCount: row.recordsCount,
           headHash: row.headHash,
           intact,
           newerRecords: Math.max(0, total - row.recordsCount),
+          ownerChangedAt: frozenAt?.toISOString() ?? null,
           expiresAt: row.expiresAt?.toISOString() ?? null,
           files,
           content:
@@ -475,7 +507,9 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
                   manifest: row.manifest,
                   hash: row.manifestHash,
                   today: todayIn('America/Sao_Paulo'),
-                  identity: propertyIdentity(property),
+                  // Identificação mexida depois da transferência: não compara (seria a do novo dono).
+                  identity: frozenAt && property.updatedAt > frozenAt ? null : propertyIdentity(property),
+                  frozenAt,
                 })
               : null,
           records: records.map((r) => ({

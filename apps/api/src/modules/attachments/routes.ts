@@ -218,8 +218,12 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
       if (record && !item.addedAfterSeal) assertNotSealed(record);
       if (item.addedAfterSeal) assertWithinUndoWindow(item.createdAt, 'Este comprovante', COMPLEMENT_HINT);
     }
-    // Arquivo de documento: só no prazo de correção. Depois, faz parte da memória do imóvel.
+    // Arquivo de documento ou de equipamento (nota fiscal, manual): só no prazo de correção.
+    // Depois, faz parte da memória do imóvel e pode estar na fotografia de um dossiê já emitido.
     if (item.documentId) assertWithinUndoWindow(item.createdAt, 'Este arquivo');
+    if (item.equipmentId) {
+      assertWithinUndoWindow(item.createdAt, 'Este arquivo', 'Se o equipamento saiu de uso, marque-o como fora de uso.');
+    }
     await db.transaction(async (tx) => {
       await tx.delete(attachments).where(eq(attachments.id, item.id));
       if (item.equipmentId) await logEquipmentEvent(tx, item.equipmentId, user.id, 'file_removed', { filename: item.filename });

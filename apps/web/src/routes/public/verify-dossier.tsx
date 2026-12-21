@@ -244,7 +244,7 @@ export function VerifyDossierPage() {
       <dl className="mt-6 grid gap-4 sm:grid-cols-4">
         <div>
           <dt className="text-[13px] text-stone-500">Imóvel</dt>
-          <dd className="font-semibold text-stone-900">{d.property.name}</dd>
+          <dd className="font-semibold text-stone-900">{d.property.name ?? 'Não informado nesta emissão'}</dd>
           {(d.property.city || d.property.state) && (
             <dd className="text-sm text-stone-600">{[d.property.city, d.property.state].filter(Boolean).join(' / ')}</dd>
           )}
@@ -263,10 +263,19 @@ export function VerifyDossierPage() {
         </div>
       </dl>
 
+      {d.ownerChangedAt && (
+        <Alert tone="info" title="O imóvel mudou de proprietário depois desta emissão" className="mt-6">
+          As mudanças mostradas abaixo vão até {formatDate(d.ownerChangedAt)}, data da transferência. O que o novo
+          proprietário fez depois não aparece por este link, e itens que ele alterou aparecem como estavam na emissão.
+          Para ver o histórico atual, peça a ele um dossiê novo.
+        </Alert>
+      )}
+
       {d.newerRecords > 0 && (
         <Alert tone="info" className="mt-6">
-          Depois da emissão, {d.newerRecords} {d.newerRecords === 1 ? 'novo serviço foi registrado' : 'novos serviços foram registrados'}.
-          O histórico continua crescendo; peça um dossiê atualizado para ver tudo.
+          Depois da emissão{d.ownerChangedAt ? ' e até a transferência' : ''}, {d.newerRecords}{' '}
+          {d.newerRecords === 1 ? 'novo serviço foi registrado' : 'novos serviços foram registrados'}.
+          {d.ownerChangedAt ? '' : ' O histórico continua crescendo; peça um dossiê atualizado para ver tudo.'}
         </Alert>
       )}
 

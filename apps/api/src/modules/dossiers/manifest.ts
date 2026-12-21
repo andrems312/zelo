@@ -159,6 +159,9 @@ export async function buildManifest(
       handoverDate: property!.handoverDate,
       features: [...property!.features].sort(),
       registeredAt: ownership[0]?.at ?? property!.createdAt.toISOString(),
+      name: property!.name,
+      city: property!.city,
+      state: property!.state,
     },
     requests,
     openRequestsIncluded: input.includeOpenRequests,
@@ -194,9 +197,23 @@ function changedLabels<K extends string>(
 export async function compareManifest(
   db: Db,
   propertyId: string,
-  input: { manifest: DossierManifest; hash: string; today: IsoDate; identity: PropertyIdentity | null },
+  input: {
+    manifest: DossierManifest;
+    hash: string;
+    today: IsoDate;
+    identity: PropertyIdentity | null;
+    /**
+     * O imóvel mudou de proprietário depois da emissão: só entram as mudanças feitas até essa
+     * data. Um item mexido depois aparece como estava na fotografia, e o que entrou depois não
+     * é contado. Quem tem o link do dono anterior não acompanha a posse nova.
+     */
+    frozenAt?: Date | null;
+  },
 ): Promise<PublicDossierContent> {
   const { manifest } = input;
+  const frozenAt = input.frozenAt ?? null;
+  /** A última mudança do item ainda é do período de antes da transferência? */
+  const visible = (changedAt: Date) => !frozenAt || changedAt.getTime() <= frozenAt.getTime();
   const fileIds = [
     ...manifest.documents.flatMap((d) => d.files.map((f) => f.id)),
     ...manifest.equipment.flatMap((e) => e.files.map((f) => f.id)),
@@ -214,23 +231,33 @@ export async function compareManifest(
     ownershipHistory(db, propertyId),
     requestIds.length
       ? db
-          .select({ id: issues.id, status: issues.status })
+          .select({ id: issues.id, status: issues.status, updatedAt: issues.updatedAt })
           .from(issues)
           .where(and(eq(issues.propertyId, propertyId), inArray(issues.id, requestIds)))
       : Promise.resolve([]),
   ]);
-  const requestStatus = new Map(requestsNow.map((r) => [r.id, r.status as IssueStatus]));
+  const requestStatus = new Map(requestsNow.map((r) => [r.id, r]));
   const docById = new Map(docs.map((d) => [d.id, d]));
   const equipmentById = new Map(equipmentRows.map((e) => [e.id, e]));
   const shaById = new Map(files.map((f) => [f.id, f.sha256]));
   const lost = (list: ManifestFile[]) => list.filter((f) => shaById.get(f.id) !== f.sha256).length;
 
   const documents = manifest.documents.map((d) => {
-    const now = docById.get(d.id);
+    const current = docById.get(d.id);
+    const hidden = current !== undefined && !visible(current.updatedAt);
+    const now = hidden ? undefined : current;
     const changedFields = now
       ? changedLabels(d, now, DOCUMENT_FIELD_LABELS, ['type', 'title', 'issuedOn', 'expiresOn'])
       : [];
-    const change: ManifestChange = !now ? 'removed' : now.archivedAt ? 'archived' : changedFields.length ? 'changed' : 'unchanged';
+    const change: ManifestChange = hidden
+      ? 'unchanged'
+      : !now
+        ? 'removed'
+        : now.archivedAt
+          ? 'archived'
+          : changedFields.length
+            ? 'changed'
+            : 'unchanged';
     return {
       type: d.type,
       title: d.title,
@@ -245,10 +272,14 @@ export async function compareManifest(
   });
 
   const equipmentList = manifest.equipment.map((e) => {
-    const now = equipmentById.get(e.id);
+    const current = equipmentById.get(e.id);
+    const hidden = current !== undefined && !visible(current.updatedAt);
+    const now = hidden ? undefined : current;
     const changedFields = now ? changedLabels(e, now, EQUIPMENT_FIELD_LABELS, EQUIPMENT_COMPARED) : [];
     if (now && e.retiredOn && (now.retiredOn ?? null) !== e.retiredOn) changedFields.push('Fora de uso');
-    const change: ManifestChange = !now
+    const change: ManifestChange = hidden
+      ? 'unchanged'
+      : !now
       ? 'removed'
       : !e.retiredOn && now.retiredOn
         ? 'retired'
@@ -287,13 +318,20 @@ export async function compareManifest(
     identity: manifest.identity ?? null,
     identityChanged,
     added: {
-      documents: docs.filter((d) => !d.archivedAt && !inManifest.has(d.id)).length,
-      equipment: equipmentRows.filter((e) => !e.retiredOn && !inManifest.has(e.id)).length,
+      documents: docs.filter((d) => !d.archivedAt && !inManifest.has(d.id) && visible(d.createdAt)).length,
+      equipment: equipmentRows.filter((e) => !e.retiredOn && !inManifest.has(e.id) && visible(e.createdAt)).length,
+      // As datas de passagem de dono já são públicas no histórico de proprietários.
       transfers: Math.max(0, ownership.length - manifest.ownership.length),
     },
     profile: manifest.profile ?? null,
-    requests: manifest.requests?.map(({ id, ...r }) => ({ ...r, now: requestStatus.get(id) ?? null })) ?? null,
+    requests:
+      manifest.requests?.map(({ id, ...r }) => {
+        const current = requestStatus.get(id);
+        if (current && !visible(current.updatedAt)) return { ...r, now: r.status };
+        return { ...r, now: (current?.status as IssueStatus | undefined) ?? null };
+      }) ?? null,
     openRequestsIncluded: manifest.openRequestsIncluded ?? false,
     plan: manifest.plan?.map(({ id: _id, ...t }) => t) ?? null,
+    comparedUntil: input.frozenAt?.toISOString() ?? null,
   };
 }

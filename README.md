@@ -26,7 +26,7 @@ Sem Docker, veja [Rodando localmente](#rodando-localmente).
 | **Notificações** | Uma central com tudo o que pede atenção em todos os seus imóveis: manutenção chegando e atrasada, garantia acabando, documento vencendo, orçamento esperando decisão, serviço marcado e novidades nas solicitações compartilhadas. Filtros por categoria e por lidas/não lidas, marcação individual ou em lote, contador no menu. Os prazos também chegam num e-mail-resumo diário. |
 | **Histórico com provas** | Cada serviço vira um registro com tipo, equipamento, prestador, valor, garantia, fotos e notas. Depois de 48 horas, ele é selado numa corrente de hashes verificável. |
 | **Solicitações** | Consertos e serviços fora do plano (vazamento, tomada solta), do pedido à conclusão: prioridade, fotos, orçamentos opcionais para comparar e aprovar, situação (aberta, aguardando orçamento, aguardando aprovação, aprovada, em execução, concluída, cancelada), observações e linha do tempo. Têm área própria e uma aba em cada imóvel. Ao concluir, a pessoa escolhe registrar o serviço no histórico, com o valor pago confirmado por ela. |
-| **Equipamentos** | Marca, modelo, série, local, nota, manual e garantia. Cada um tem a linha do tempo dos serviços que recebeu e pode ser tirado de uso sem perder o histórico. |
+| **Equipamentos** | Marca, modelo, série, local, nota, manual e garantia. Cada um tem a linha do tempo dos serviços que recebeu e pode ser tirado de uso sem perder o histórico. Nota, manual e fotos só podem ser removidos nas primeiras 48 horas. |
 | **Documentos** | Matrícula, escritura, habite-se, manual, ART, laudos, AVCB, seguro, IPTU. Validade com aviso antes de vencer. |
 | **Passaporte do imóvel** | Mostra quanto da documentação e da história já está guardado, item por item, com atalho para completar. É separado de "em dia", que olha só o plano. |
 | **Gastos** | Por ano, por tipo e por prestador, separando preventiva e corretiva. Exporta CSV para o Excel. |
@@ -85,7 +85,10 @@ O comprador vê o mesmo resumo no link do convite. Ele pode recusar sem entrar n
 **Depois do aceite:**
 - O comprador vira proprietário, com o plano, o histórico, as fotos, os documentos e as garantias.
 - O Zelo guarda um registro do que foi entregue: contagens, último selo, dossiê anexado e os nomes das partes. Esse registro só aparece para o novo dono.
-- Nada é apagado nem reescrito. A corrente de selos continua a mesma, os dossiês já emitidos seguem válidos e o histórico de proprietários registra a data da passagem, sem nomes.
+- O que o vendedor registrou e ainda esperava o selo automático é selado no aceite: o novo dono não consegue alterar nem excluir esses serviços. A corrente de selos continua a mesma.
+- Documentos e arquivos de documentos e equipamentos só podem ser apagados nas primeiras 48 horas; depois, fazem parte da memória do imóvel.
+- Os dossiês já emitidos seguem válidos. Quem tem o link de um dossiê emitido antes da transferência vê o conteúdo como foi emitido e a data da passagem, mas não o que o novo dono fez depois (nem o nome atual do imóvel).
+- O histórico de proprietários registra a data da passagem, sem nomes.
 - Na aba Histórico, os serviços anteriores à última transferência levam a marca do proprietário da época.
 - As demais pessoas perdem o acesso. O vendedor pode continuar como leitor, se escolher.
 - O banco garante um único proprietário por imóvel.

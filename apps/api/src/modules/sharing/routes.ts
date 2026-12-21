@@ -39,6 +39,7 @@ import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { ownershipHistory } from './ownership';
 import { handoverCounts, transferAttempts, transferPreparation, usableDossier } from './transfer';
+import { sealRecord } from '../records/seal';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -491,6 +492,14 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           throw new AppError('INVALID_TOKEN', 'Esta transferência não é mais válida: o imóvel mudou de proprietário.');
         }
         const keep = [user.id, ...(invite.keepAccess ? [seller.userId] : [])];
+        // Sela agora o que o vendedor registrou e ainda esperava o prazo automático: o período dele
+        // fecha no aceite, e o novo dono não consegue mais alterar nem excluir esses registros.
+        const unsealed = await tx
+          .select({ id: serviceRecords.id })
+          .from(serviceRecords)
+          .where(and(eq(serviceRecords.propertyId, invite.propertyId), isNull(serviceRecords.sealedAt)))
+          .orderBy(asc(serviceRecords.createdAt), asc(serviceRecords.id));
+        for (const r of unsealed) await sealRecord(tx, r.id);
         // O que foi entregue, gravado antes de mexer nos acessos e nunca mais alterado.
         const [counts, sealed, sellerName, dossier] = await Promise.all([
           handoverCounts(tx as unknown as Db, invite.propertyId),

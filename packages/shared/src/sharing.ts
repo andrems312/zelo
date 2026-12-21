@@ -282,8 +282,10 @@ export interface OwnershipEvent {
 /**
  * 2: acrescenta perfil do imóvel, solicitações e plano de manutenção. São campos opcionais:
  * um manifesto da versão 1 continua com a mesma impressão digital.
+ * 3: o perfil guarda também o nome, a cidade e o estado da emissão (a página pública mostra
+ * esses, não os de hoje, que podem ser de outro proprietário).
  */
-export const DOSSIER_MANIFEST_VERSION = 2;
+export const DOSSIER_MANIFEST_VERSION = 3;
 
 /** Um arquivo como estava na emissão: a impressão digital (SHA-256) prova se mudou depois. */
 export interface ManifestFile {
@@ -325,6 +327,10 @@ export interface ManifestProfile {
   features: string[];
   /** Entrada do imóvel no Zelo (ISO 8601). */
   registeredAt: string;
+  /** Versão 3 em diante: como o imóvel se chamava e onde ficava na emissão. */
+  name?: string;
+  city?: string | null;
+  state?: string | null;
 }
 
 /**
@@ -523,6 +529,11 @@ export interface PublicDossierContent {
   requests: (Omit<ManifestRequest, 'id'> & { now: IssueStatus | null })[] | null;
   openRequestsIncluded: boolean;
   plan: Omit<ManifestPlanTask, 'id'>[] | null;
+  /**
+   * O imóvel mudou de proprietário depois da emissão: a comparação com o estado atual para
+   * nessa data. O que o novo proprietário fez depois não aparece para quem tem o link antigo.
+   */
+  comparedUntil: string | null;
 }
 
 export type PublicDossier =
@@ -532,7 +543,8 @@ export type PublicDossier =
       status: 'active';
       code: string;
       createdAt: string;
-      property: { name: string; city: string | null; state: string | null };
+      /** Como estava na emissão. Null nos dossiês antigos emitidos antes de uma transferência. */
+      property: { name: string | null; city: string | null; state: string | null };
       recordsCount: number;
       headHash: string | null;
       /**
@@ -540,8 +552,13 @@ export type PublicDossier =
        * nada do que está no PDF foi alterado depois.
        */
       intact: boolean;
-      /** Registros selados depois da emissão do dossiê (o histórico continuou crescendo). */
+      /**
+       * Registros selados depois da emissão do dossiê (o histórico continuou crescendo).
+       * Se o imóvel mudou de proprietário depois, só os registrados até a transferência.
+       */
       newerRecords: number;
+      /** Primeira transferência aceita depois da emissão, se houve. */
+      ownerChangedAt: string | null;
       records: PublicDossierRecord[];
       expiresAt: string | null;
       /** Vazio quando o dono não liberou os arquivos. */

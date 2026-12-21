@@ -296,6 +296,75 @@ describe('transferência', () => {
     expect((await members(filho, propertyId)).map((m) => m.role)).toEqual(['owner']);
   });
 
+  it('o aceite sela o que o vendedor registrou: o novo dono não altera nem exclui', async () => {
+    const { owner, propertyId } = await setup();
+    const rec = (
+      await owner.post(`/api/properties/${propertyId}/records`, {
+        title: 'Troca de piso',
+        category: 'structure',
+        performedOn: today,
+        costCents: 500000,
+      })
+    ).json().record as ServiceRecord;
+    expect(rec.seal).toBeNull();
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com' });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
+    expect((await buyer.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
+
+    const after = (await buyer.get(`/api/records/${rec.id}`)).json().record as ServiceRecord;
+    expect(after.seal).not.toBeNull();
+    expect((await buyer.patch(`/api/records/${rec.id}`, { costCents: 1 })).statusCode).toBe(409);
+    expect((await buyer.delete(`/api/records/${rec.id}`)).statusCode).toBe(409);
+    expect((await buyer.get(`/api/records/${rec.id}`)).json().record.costCents).toBe(500000);
+    expect((await buyer.get(`/api/properties/${propertyId}/records/verify`)).json().report.ok).toBe(true);
+    const overview = (await buyer.get(`/api/properties/${propertyId}/transfer`)).json() as TransferOverview;
+    expect(overview.received!.handover).toMatchObject({ sealedRecords: 1, headHash: after.seal!.hash });
+  });
+
+  it('o link de um dossiê emitido antes da transferência não acompanha a posse nova', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const issue = (await owner.post(`${p}/issues`, { title: 'Infiltração', category: 'structure' })).json().issue;
+    const doc = (await owner.post(`${p}/documents`, { type: 'insurance', title: 'Seguro do vendedor' })).json().document;
+    const old = (await owner.post(`${p}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    // Registrado pelo vendedor depois da emissão: conta como novo, até a transferência.
+    await owner.post(`${p}/records`, { title: 'Revisão do telhado', category: 'structure', performedOn: today });
+    await owner.post(`${p}/transfer`, { email: 'comprador@exemplo.com' });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const buyer = await account('comprador@exemplo.com', 'Carlos Comprador');
+    await buyer.post('/api/invites/accept', { token, confirmTransfer: true });
+
+    // A posse nova: outro nome, serviço, documento e a solicitação concluída.
+    await buyer.patch(p, { name: 'Casa do Carlos, Rua Nova 10' });
+    await buyer.post(`${p}/records`, { title: 'Obra do comprador', category: 'structure', performedOn: today });
+    await buyer.post(`${p}/documents`, { type: 'other', title: 'Contrato do comprador' });
+    await buyer.patch(`/api/documents/${doc.id}`, { title: 'Seguro novo do comprador' });
+    await buyer.post(`/api/issues/${issue.id}/cancel`, {});
+    await sealPendingRecords(t.db, 0);
+
+    const anon = await t.client();
+    const pub = (await anon.get(`/api/public/dossiers/${old.code}`)).json().dossier as Extract<PublicDossier, { status: 'active' }>;
+    expect(pub.property.name).toBe('Casa da Praia');
+    expect(pub.ownerChangedAt).not.toBeNull();
+    expect(pub.newerRecords).toBe(1);
+    expect(pub.intact).toBe(true);
+    expect(pub.content!.comparedUntil).toBe(pub.ownerChangedAt);
+    expect(pub.content!.added).toEqual({ documents: 0, equipment: 0, transfers: 1 });
+    expect(pub.content!.requests!.map((r) => r.now)).toEqual(['open']);
+    expect(pub.content!.documents.map((d) => [d.title, d.change])).toEqual([['Seguro do vendedor', 'unchanged']]);
+    expect(JSON.stringify(pub)).not.toMatch(/Carlos|Rua Nova|comprador/);
+
+    // O dossiê do novo dono, depois da transferência, compara normalmente.
+    const fresh = (await buyer.post(`${p}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    await buyer.post(`${p}/documents`, { type: 'other', title: 'Laudo novo' });
+    const pubFresh = (await anon.get(`/api/public/dossiers/${fresh.code}`)).json().dossier as Extract<PublicDossier, { status: 'active' }>;
+    expect(pubFresh.ownerChangedAt).toBeNull();
+    expect(pubFresh.property.name).toBe('Casa do Carlos, Rua Nova 10');
+    expect(pubFresh.content!.comparedUntil).toBeNull();
+    expect(pubFresh.content!.added.documents).toBe(1);
+  });
+
   it('preparação, recusa, confirmação explícita e o registro do que foi entregue', async () => {
     const { owner, propertyId } = await setup();
     const editor = await account('editor@exemplo.com');
@@ -538,7 +607,7 @@ describe('dossiê', () => {
     // Qualquer pessoa com o manifesto recalcula a mesma impressão digital.
     expect(sha256(canonicalJson(manifest))).toBe(hash);
     expect(manifest).toMatchObject({
-      version: 2,
+      version: 3,
       issuedAt: dossier.createdAt,
       records: { count: 1, headHash: dossier.headHash },
       ownership: [{ kind: 'registered' }],

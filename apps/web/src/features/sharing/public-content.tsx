@@ -135,7 +135,9 @@ export function DossierContent({ content: c }: { content: PublicDossierContent }
         </Alert>
       ) : (
         <p className="mt-6 text-sm text-stone-600">
-          Documentos, equipamentos e proprietários continuam como estavam na emissão.
+          {c.comparedUntil
+            ? 'Até a transferência, documentos e equipamentos continuavam como estavam na emissão.'
+            : 'Documentos, equipamentos e proprietários continuam como estavam na emissão.'}
         </p>
       )}
 

@@ -387,7 +387,11 @@ function EquipmentSheet({
 
       <section className="space-y-2">
         <h3 className="text-sm font-semibold text-stone-900">Nota fiscal, manual e fotos</h3>
-        <AttachmentGallery attachments={e.attachments} canDelete={canEdit} />
+        <AttachmentGallery
+          attachments={e.attachments}
+          canDelete={(a) => canEdit && Date.now() - new Date(a.createdAt).getTime() < EQUIPMENT_UNDO_HOURS * 3600_000}
+          showDate
+        />
         {canEdit && <InstantUpload propertyId={e.propertyId} target={{ equipmentId: e.id }} existingCount={e.attachments.length} />}
         {!canEdit && e.attachments.length === 0 && <p className="text-sm text-stone-500">Nenhum arquivo.</p>}
       </section>

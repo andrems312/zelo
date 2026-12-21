@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { addDays, defaultFeatures, todayIn, type Equipment, type EquipmentEvent, type ServiceRecord } from '@zelo/shared';
-import { equipment, notifications } from '../src/db/schema';
+import { attachments, equipment, notifications } from '../src/db/schema';
 import { runReminderScan } from '../src/modules/notifications/reminders';
 import { setupTestApp, validUser } from './helpers';
 
@@ -70,6 +70,20 @@ describe('história do equipamento', () => {
     expect(events.map((e) => e.action)).toEqual(['file_removed', 'file_added', 'updated', 'created']);
     expect(events[2]!.changes).toEqual({ model: { from: null, to: 'E21' }, providerName: { from: null, to: 'Gás Já' } });
     expect(events[0]).toMatchObject({ changes: { filename: 'manual.pdf' }, userName: validUser.name });
+  });
+
+  it('nota e manual só saem nas primeiras 48h; depois ficam com o equipamento', async () => {
+    const { c, propertyId } = await setup();
+    const heater = await newEquipment(c, propertyId);
+    const up = (await c.upload(`/api/properties/${propertyId}/attachments?equipmentId=${heater.id}`, PDF, 'nota.pdf')).json();
+    await t.db
+      .update(attachments)
+      .set({ createdAt: new Date(Date.now() - 49 * 3600_000) })
+      .where(eq(attachments.id, up.attachment.id));
+    const res = await c.delete(`/api/attachments/${up.attachment.id}`);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toContain('fora de uso');
+    expect((await detail(c, heater.id)).equipment.attachments).toHaveLength(1);
   });
 });
 

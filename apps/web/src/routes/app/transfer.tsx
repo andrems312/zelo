@@ -140,7 +140,7 @@ function checklist(p: TransferPreparation, dossierAction: ReactNode): CheckItem[
               p.records.first ? `, de ${formatIsoDate(p.records.first)} a ${formatIsoDate(p.records.last!)}` : ''
             }.${
               p.records.unsealed
-                ? ` ${plural(p.records.unsealed, 'registro recente ainda será selado', 'registros recentes ainda serão selados')} automaticamente; vão junto do mesmo jeito.`
+                ? ` ${plural(p.records.unsealed, 'registro recente ainda não foi selado', 'registros recentes ainda não foram selados')}: ${p.records.unsealed === 1 ? 'ele será selado' : 'eles serão selados'} no aceite e não poderão mais ser alterados. Revise antes de enviar.`
                 : ''
             }`,
       tab: 'historico',
@@ -428,8 +428,10 @@ function ReviewStep({
           <ul className="mt-2 space-y-1.5 text-sm text-stone-700">
             <li>
               {plural(p.records.sealed, 'serviço selado', 'serviços selados')}
-              {p.records.unsealed ? ` e ${plural(p.records.unsealed, 'registro recente', 'registros recentes')}` : ''}, com
-              fotos e comprovantes
+              {p.records.unsealed
+                ? ` e ${plural(p.records.unsealed, 'registro recente, selado', 'registros recentes, selados')} no aceite`
+                : ''}
+              , com fotos e comprovantes
             </li>
             <li>{plural(p.documents.total, 'documento', 'documentos')} e seus arquivos</li>
             <li>
@@ -462,8 +464,10 @@ function ReviewStep({
           </ul>
           <h3 className="mt-4 text-sm font-semibold text-stone-900">O que não muda</h3>
           <p className="mt-2 text-sm text-stone-700">
-            Nada é apagado: serviços, selos, documentos e dossiês ficam como estão. A data da transferência entra no
-            histórico de proprietários, sem nomes.
+            Os serviços são selados no aceite e não podem mais ser alterados nem excluídos; um serviço só pode ser
+            anulado com um motivo, que fica visível. Documentos e arquivos com mais de 48 horas não podem ser apagados.
+            Os dossiês já emitidos continuam válidos, mas quem tem o link deles não vê o que o novo proprietário fizer
+            depois. A data da transferência entra no histórico de proprietários, sem nomes.
           </p>
         </section>
       </div>
