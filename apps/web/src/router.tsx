@@ -32,6 +32,7 @@ const PropertiesPage = lazyRouteComponent(() => import('@/routes/app/properties/
 const NewPropertyPage = lazyRouteComponent(() => import('@/routes/app/properties/new'), 'NewPropertyPage');
 const PropertyDetailPage = lazyRouteComponent(() => import('@/routes/app/properties/detail'), 'PropertyDetailPage');
 const AgendaPage = lazyRouteComponent(() => import('@/routes/app/agenda'), 'AgendaPage');
+const NotificationsPage = lazyRouteComponent(() => import('@/routes/app/notifications'), 'NotificationsPage');
 const RequestsPage = lazyRouteComponent(() => import('@/routes/app/requests'), 'RequestsPage');
 const RequestDetailPage = lazyRouteComponent(() => import('@/routes/app/request-detail'), 'RequestDetailPage');
 const InvitePage = lazyRouteComponent(() => import('@/routes/public/invite'), 'InvitePage');
@@ -157,6 +158,7 @@ const propertyRoute = createRoute({
   component: PropertyDetailPage,
 });
 const agendaRoute = createRoute({ getParentRoute: () => appRoute, path: '/agenda', component: AgendaPage });
+const notificationsRoute = createRoute({ getParentRoute: () => appRoute, path: '/notificacoes', component: NotificationsPage });
 const requestsRoute = createRoute({ getParentRoute: () => appRoute, path: '/solicitacoes', component: RequestsPage });
 const requestDetailRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -185,6 +187,7 @@ const routeTree = rootRoute.addChildren([
     agendaRoute,
     requestsRoute,
     requestDetailRoute,
+    notificationsRoute,
   ]),
 ]);
 

@@ -148,6 +148,13 @@
       "when": 1797858338337,
       "tag": "0020_issue_quote_moved",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797860067581,
+      "tag": "0021_notification_center",
+      "breakpoints": true
     }
   ]
 }

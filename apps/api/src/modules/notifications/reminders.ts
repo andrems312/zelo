@@ -2,6 +2,7 @@ import { and, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import {
   addDays,
   DOCUMENT_EXPIRED_NOTICE_DAYS,
+  EMAIL_NOTIFICATION_KINDS,
   DOCUMENT_REMIND_DAYS,
   todayIn,
   WARRANTY_REMIND_DAYS,
@@ -11,6 +12,7 @@ import type { Config } from '../../config';
 import type { Db } from '../../db/client';
 import {
   equipment,
+  issues,
   maintenanceTasks,
   notifications,
   properties,
@@ -21,6 +23,7 @@ import {
 } from '../../db/schema';
 import { remindersDigestMessage, type DigestItem } from '../../lib/email-templates';
 import type { Mailer } from '../../lib/mailer';
+import { issueAlertCandidates } from './issue-alerts';
 
 /** Antecedência do primeiro aviso. */
 export const REMIND_DAYS_BEFORE = 7;
@@ -46,6 +49,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
     .select({
       userId: users.id,
       timezone: users.timezone,
+      propertyId: maintenanceTasks.propertyId,
       taskId: maintenanceTasks.id,
       dueDate: maintenanceTasks.nextDueDate,
     })
@@ -63,11 +67,13 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
     }
     if (c.dueDate > addDays(today, REMIND_DAYS_BEFORE)) return [];
     const kind = c.dueDate < today ? ('overdue' as const) : ('due_soon' as const);
-    return [{ userId: c.userId, subjectId: c.taskId, taskId: c.taskId, kind, dueDate: c.dueDate }];
+    return [{ userId: c.userId, propertyId: c.propertyId, subjectId: c.taskId, taskId: c.taskId, kind, dueDate: c.dueDate }];
   });
 
   rows.push(...(await warrantyCandidates(db, now)));
   rows.push(...(await documentCandidates(db, now)));
+  // Solicitações esperando decisão de orçamento e com serviço marcado para os próximos dias.
+  rows.push(...(await issueAlertCandidates(db, now)));
 
   let created: { id: string }[] = [];
   for (let i = 0; i < rows.length; i += 500) {
@@ -85,9 +91,8 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
 
 type NewNotification = typeof notifications.$inferInsert;
 
-/** Nome e imóvel do assunto do aviso; usados com os leftJoins de tarefa, equipamento, serviço e documento. */
-export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title})`;
-export const subjectPropertyId = sql`coalesce(${maintenanceTasks.propertyId}, ${equipment.propertyId}, ${serviceRecords.propertyId}, ${propertyDocuments.propertyId})`;
+/** Nome do assunto do aviso; usado com os leftJoins de tarefa, equipamento, serviço, documento e solicitação. */
+export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title})`;
 
 /** Garantias (de equipamentos e de serviços não anulados) que acabam nos próximos 30 dias. */
 async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
@@ -98,13 +103,25 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
     and(gte(col, from), lte(col, to));
 
   const equip = await db
-    .select({ userId: users.id, timezone: users.timezone, subjectId: equipment.id, until: equipment.warrantyUntil })
+    .select({
+      userId: users.id,
+      timezone: users.timezone,
+      propertyId: equipment.propertyId,
+      subjectId: equipment.id,
+      until: equipment.warrantyUntil,
+    })
     .from(equipment)
     .innerJoin(propertyMembers, eq(propertyMembers.propertyId, equipment.propertyId))
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(range(equipment.warrantyUntil), isNull(equipment.retiredOn)));
   const services = await db
-    .select({ userId: users.id, timezone: users.timezone, subjectId: serviceRecords.id, until: serviceRecords.warrantyUntil })
+    .select({
+      userId: users.id,
+      timezone: users.timezone,
+      propertyId: serviceRecords.propertyId,
+      subjectId: serviceRecords.id,
+      until: serviceRecords.warrantyUntil,
+    })
     .from(serviceRecords)
     .innerJoin(propertyMembers, eq(propertyMembers.propertyId, serviceRecords.propertyId))
     .innerJoin(users, eq(users.id, propertyMembers.userId))
@@ -117,10 +134,24 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
   return [
     ...equip
       .filter((e) => inWindow(e.timezone, e.until!))
-      .map((e) => ({ userId: e.userId, subjectId: e.subjectId, equipmentId: e.subjectId, kind: 'warranty_expiring' as const, dueDate: e.until! })),
+      .map((e) => ({
+        userId: e.userId,
+        propertyId: e.propertyId,
+        subjectId: e.subjectId,
+        equipmentId: e.subjectId,
+        kind: 'warranty_expiring' as const,
+        dueDate: e.until!,
+      })),
     ...services
       .filter((r) => inWindow(r.timezone, r.until!))
-      .map((r) => ({ userId: r.userId, subjectId: r.subjectId, recordId: r.subjectId, kind: 'warranty_expiring' as const, dueDate: r.until! })),
+      .map((r) => ({
+        userId: r.userId,
+        propertyId: r.propertyId,
+        subjectId: r.subjectId,
+        recordId: r.subjectId,
+        kind: 'warranty_expiring' as const,
+        dueDate: r.until!,
+      })),
   ];
 }
 
@@ -135,6 +166,7 @@ async function documentCandidates(db: Db, now: Date): Promise<NewNotification[]>
     .select({
       userId: users.id,
       timezone: users.timezone,
+      propertyId: propertyDocuments.propertyId,
       documentId: propertyDocuments.id,
       expiresOn: propertyDocuments.expiresOn,
     })
@@ -152,7 +184,7 @@ async function documentCandidates(db: Db, now: Date): Promise<NewNotification[]>
   return docs.flatMap((d): NewNotification[] => {
     const today = todayIn(d.timezone, now);
     const expiresOn = d.expiresOn!;
-    const base = { userId: d.userId, subjectId: d.documentId, documentId: d.documentId, dueDate: expiresOn };
+    const base = { userId: d.userId, propertyId: d.propertyId, subjectId: d.documentId, documentId: d.documentId, dueDate: expiresOn };
     if (expiresOn < today) {
       return expiresOn >= addDays(today, -DOCUMENT_EXPIRED_NOTICE_DAYS) ? [{ ...base, kind: 'document_expired' }] : [];
     }
@@ -179,10 +211,13 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
     .leftJoin(equipment, eq(equipment.id, notifications.equipmentId))
     .leftJoin(serviceRecords, eq(serviceRecords.id, notifications.recordId))
     .leftJoin(propertyDocuments, eq(propertyDocuments.id, notifications.documentId))
-    .innerJoin(properties, eq(properties.id, subjectPropertyId))
+    .leftJoin(issues, eq(issues.id, notifications.issueId))
+    .innerJoin(properties, eq(properties.id, notifications.propertyId))
     .where(
       and(
         isNull(notifications.emailedAt),
+        // O e-mail diário continua só com os avisos de antes; os de solicitação ficam na central.
+        inArray(notifications.kind, [...EMAIL_NOTIFICATION_KINDS]),
         // Documento arquivado antes do e-mail sair: o aviso perdeu o sentido.
         isNull(propertyDocuments.archivedAt),
         isNull(notifications.readAt),
@@ -196,7 +231,12 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
   for (const p of pending) {
     const entry = byUser.get(p.userId) ?? { email: p.email, name: p.name, ids: [], items: [] };
     entry.ids.push(p.notificationId);
-    entry.items.push({ title: p.title, propertyName: p.propertyName, dueDate: p.dueDate, kind: p.kind });
+    entry.items.push({
+      title: p.title,
+      propertyName: p.propertyName,
+      dueDate: p.dueDate,
+      kind: p.kind as DigestItem['kind'],
+    });
     byUser.set(p.userId, entry);
   }
 

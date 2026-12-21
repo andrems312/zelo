@@ -15,8 +15,6 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
-  equipment,
-  maintenanceTasks,
   notifications,
   properties,
   propertyInvites,
@@ -56,25 +54,10 @@ export async function removeMembers(tx: Tx | Db, propertyId: string, userIds: st
   await tx
     .delete(propertyMembers)
     .where(and(eq(propertyMembers.propertyId, propertyId), inArray(propertyMembers.userId, userIds)));
-  await tx.delete(notifications).where(
-    and(
-      inArray(notifications.userId, userIds),
-      or(
-        inArray(
-          notifications.taskId,
-          tx.select({ id: maintenanceTasks.id }).from(maintenanceTasks).where(eq(maintenanceTasks.propertyId, propertyId)),
-        ),
-        inArray(
-          notifications.equipmentId,
-          tx.select({ id: equipment.id }).from(equipment).where(eq(equipment.propertyId, propertyId)),
-        ),
-        inArray(
-          notifications.recordId,
-          tx.select({ id: serviceRecords.id }).from(serviceRecords).where(eq(serviceRecords.propertyId, propertyId)),
-        ),
-      ),
-    ),
-  );
+  // Todos os avisos do imóvel (tarefas, garantias, documentos, solicitações) saem junto.
+  await tx
+    .delete(notifications)
+    .where(and(inArray(notifications.userId, userIds), eq(notifications.propertyId, propertyId)));
 }
 
 function toPendingInvite(row: PropertyInviteRow & { invitedByName: string | null }): PendingInvite {

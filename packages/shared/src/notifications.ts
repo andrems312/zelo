@@ -1,0 +1,172 @@
+import { addDays, type IsoDate } from './dates';
+import { ISSUE_STATUSES, type IssueEventAction, type IssueStatus } from './issues';
+
+/**
+ * Central de notificações. Cada aviso é de um tipo (`kind`); os tipos se agrupam em
+ * categorias para filtrar. Um tipo novo entra aqui (tipo, categoria e texto) e no gerador
+ * correspondente na API; a central e o sino já o mostram.
+ */
+
+export const NOTIFICATION_KINDS = [
+  'due_soon',
+  'overdue',
+  'warranty_expiring',
+  'document_expiring',
+  'document_expired',
+  'issue_awaiting_approval',
+  'issue_scheduled',
+  'issue_update',
+] as const;
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
+export const NOTIFICATION_CATEGORIES = {
+  maintenance: 'Manutenção',
+  requests: 'Solicitações',
+  warranty: 'Garantias',
+  documents: 'Documentos',
+} as const;
+export type NotificationCategory = keyof typeof NOTIFICATION_CATEGORIES;
+
+export const NOTIFICATION_KIND_CATEGORY: Record<NotificationKind, NotificationCategory> = {
+  due_soon: 'maintenance',
+  overdue: 'maintenance',
+  warranty_expiring: 'warranty',
+  document_expiring: 'documents',
+  document_expired: 'documents',
+  issue_awaiting_approval: 'requests',
+  issue_scheduled: 'requests',
+  issue_update: 'requests',
+};
+
+export function kindsOf(category: NotificationCategory): NotificationKind[] {
+  return NOTIFICATION_KINDS.filter((k) => NOTIFICATION_KIND_CATEGORY[k] === category);
+}
+
+/** Tipos que já iam no e-mail diário. Os novos ficam só na central nesta etapa. */
+export const EMAIL_NOTIFICATION_KINDS = [
+  'due_soon',
+  'overdue',
+  'warranty_expiring',
+  'document_expiring',
+  'document_expired',
+] as const satisfies readonly NotificationKind[];
+
+/** Antecedência do aviso de visita ou serviço marcado numa solicitação. */
+export const ISSUE_SCHEDULE_NOTICE_DAYS = 3;
+
+/** Acontecimentos de uma solicitação que avisam as outras pessoas do imóvel. */
+export const NOTIFIED_ISSUE_ACTIONS = [
+  'created',
+  'quote_approved',
+  'status_changed',
+  'completed',
+  'canceled',
+  'reopened',
+  'note',
+] as const satisfies readonly IssueEventAction[];
+
+export interface AppNotification {
+  id: string;
+  kind: NotificationKind;
+  category: NotificationCategory;
+  /** O assunto do aviso: abre o registro certo. */
+  taskId: string | null;
+  equipmentId: string | null;
+  recordId: string | null;
+  documentId: string | null;
+  issueId: string | null;
+  propertyId: string;
+  propertyName: string;
+  /** Nome do assunto (a tarefa, o documento, a solicitação...). */
+  title: string;
+  dueDate: IsoDate;
+  data: Record<string, unknown> | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function day(date: IsoDate) {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+function money(v: unknown) {
+  return typeof v === 'number' ? `R$ ${(v / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '';
+}
+
+/**
+ * O que o aviso diz, em uma frase curta (`headline`) e um complemento (`detail`).
+ * `urgent` pede destaque: algo venceu, a visita é hoje ou amanhã, ou a solicitação é urgente.
+ */
+export function describeNotification(
+  n: Pick<AppNotification, 'kind' | 'title' | 'dueDate' | 'data'>,
+  today: IsoDate,
+): { headline: string; detail: string; urgent: boolean } {
+  const d = n.data ?? {};
+  const who = typeof d.actorName === 'string' && d.actorName ? d.actorName : 'Alguém';
+  const highPriority = d.priority === 'high';
+  switch (n.kind) {
+    case 'overdue':
+      return { headline: `Manutenção atrasada: ${n.title}`, detail: `Venceu em ${day(n.dueDate)}.`, urgent: true };
+    case 'due_soon':
+      return {
+        headline: `Manutenção chegando: ${n.title}`,
+        detail: n.dueDate === today ? 'Vence hoje.' : `Vence em ${day(n.dueDate)}.`,
+        urgent: n.dueDate <= addDays(today, 1),
+      };
+    case 'warranty_expiring':
+      return { headline: `Garantia acabando: ${n.title}`, detail: `A garantia acaba em ${day(n.dueDate)}.`, urgent: false };
+    case 'document_expiring':
+      return { headline: `Documento vencendo: ${n.title}`, detail: `Vence em ${day(n.dueDate)}.`, urgent: false };
+    case 'document_expired':
+      return { headline: `Documento vencido: ${n.title}`, detail: `Venceu em ${day(n.dueDate)}. Renove ou arquive.`, urgent: true };
+    case 'issue_awaiting_approval':
+      return {
+        headline: `Orçamento esperando decisão: ${n.title}`,
+        detail: 'Compare os orçamentos recebidos e aprove um.',
+        urgent: highPriority,
+      };
+    case 'issue_scheduled':
+      return {
+        headline: `Serviço marcado: ${n.title}`,
+        detail: n.dueDate === today ? 'É hoje.' : n.dueDate === addDays(today, 1) ? 'É amanhã.' : `Marcado para ${day(n.dueDate)}.`,
+        urgent: n.dueDate <= addDays(today, 1) || highPriority,
+      };
+    case 'issue_update':
+      return { headline: issueUpdateHeadline(who, d, n.title), detail: issueUpdateDetail(d), urgent: highPriority && d.action === 'created' };
+  }
+}
+
+function issueUpdateHeadline(who: string, d: Record<string, unknown>, title: string) {
+  switch (d.action as IssueEventAction) {
+    case 'created':
+      return `${who} abriu a solicitação "${title}"`;
+    case 'quote_approved':
+      return `${who} aprovou um orçamento de "${title}"`;
+    case 'status_changed':
+      return `${who} marcou "${title}" como ${(ISSUE_STATUSES[d.to as IssueStatus] ?? 'atualizada').toLowerCase()}`;
+    case 'completed':
+      return `${who} concluiu "${title}"`;
+    case 'canceled':
+      return `${who} cancelou "${title}"`;
+    case 'reopened':
+      return `${who} reabriu "${title}"`;
+    case 'note':
+      return `${who} comentou em "${title}"`;
+    default:
+      return `${who} atualizou "${title}"`;
+  }
+}
+
+function issueUpdateDetail(d: Record<string, unknown>) {
+  switch (d.action as IssueEventAction) {
+    case 'quote_approved':
+      return [money(d.amountCents), typeof d.providerName === 'string' ? d.providerName : ''].filter(Boolean).join(' · ');
+    case 'note':
+      return typeof d.text === 'string' ? d.text : '';
+    case 'canceled':
+      return typeof d.reason === 'string' && d.reason ? `Motivo: ${d.reason}` : '';
+    default:
+      return '';
+  }
+}

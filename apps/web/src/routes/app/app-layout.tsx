@@ -1,7 +1,7 @@
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
-import { Building2, CalendarDays, ChevronsUpDown, ClipboardList, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
-import { NotificationBell } from '@/features/properties/notification-bell';
+import { Bell, Building2, CalendarDays, ChevronsUpDown, ClipboardList, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
+import { NotificationBell, UnreadBadge, useUnreadNotifications } from '@/features/properties/notification-bell';
 import { Avatar, Logo } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { useCurrentUser, useLogout } from '@/features/auth/queries';
@@ -12,6 +12,8 @@ interface NavItem {
   label: string;
   icon: LucideIcon;
   exact?: boolean;
+  /** Fora da barra inferior do celular (lá o sino do topo faz esse papel). */
+  desktopOnly?: boolean;
 }
 
 /**
@@ -23,6 +25,7 @@ const NAV: NavItem[] = [
   { to: '/app/imoveis', label: 'Imóveis', icon: Building2 },
   { to: '/app/solicitacoes', label: 'Solicitações', icon: ClipboardList },
   { to: '/app/agenda', label: 'Agenda', icon: CalendarDays },
+  { to: '/app/notificacoes', label: 'Notificações', icon: Bell, desktopOnly: true },
   { to: '/app/configuracoes', label: 'Configurações', icon: Settings },
 ];
 
@@ -40,13 +43,13 @@ export function AppLayout() {
 }
 
 function Sidebar() {
+  const unread = useUnreadNotifications();
   return (
     <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-stone-200 bg-white lg:flex">
       <div className="flex h-16 items-center justify-between px-5">
         <Link to="/app" className="rounded-lg">
           <Logo />
         </Link>
-        <NotificationBell />
       </div>
       <nav aria-label="Principal" className="flex-1 space-y-1 px-3 py-4">
         {NAV.map((item) => (
@@ -57,7 +60,13 @@ function Sidebar() {
             className="flex items-center gap-3 rounded-lg px-3 py-2 text-[15px] font-medium text-stone-600 transition-colors hover:bg-stone-100 hover:text-stone-900 data-[status=active]:bg-brand-50 data-[status=active]:text-brand-800"
           >
             <item.icon className="size-5 shrink-0" aria-hidden />
-            {item.label}
+            <span className="flex-1">{item.label}</span>
+            {item.to === '/app/notificacoes' && (
+              <>
+                <UnreadBadge count={unread} className="min-w-5 px-1.5 text-[11px] leading-5" />
+                {unread > 0 && <span className="sr-only">{unread} não lidas</span>}
+              </>
+            )}
           </Link>
         ))}
       </nav>
@@ -89,7 +98,7 @@ function MobileTabBar() {
       className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
     >
       <ul className="mx-auto flex max-w-md">
-        {NAV.map((item) => (
+        {NAV.filter((item) => !item.desktopOnly).map((item) => (
           <li key={item.to} className="flex-1">
             <Link
               to={item.to}

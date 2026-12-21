@@ -515,6 +515,9 @@ export const notificationKind = pgEnum('notification_kind', [
   'warranty_expiring',
   'document_expiring',
   'document_expired',
+  'issue_awaiting_approval',
+  'issue_scheduled',
+  'issue_update',
 ]);
 
 /**
@@ -529,13 +532,25 @@ export const notifications = pgTable(
     userId: uuid()
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    /** Imóvel do aviso: é por ele que a central filtra o acesso de cada pessoa. */
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    /**
+     * O acontecimento avisado. Com `kind` e `dueDate`, forma a chave que impede avisos
+     * repetidos: a tarefa, o documento, a solicitação ou, numa atualização, o evento dela.
+     */
     subjectId: uuid().notNull(),
     taskId: uuid().references(() => maintenanceTasks.id, { onDelete: 'cascade' }),
     equipmentId: uuid().references(() => equipment.id, { onDelete: 'cascade' }),
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'cascade' }),
     documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'cascade' }),
+    issueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: 'cascade' }),
     kind: notificationKind().notNull(),
+    /** Data a que o aviso se refere (vencimento, visita marcada, dia do acontecimento). */
     dueDate: date({ mode: 'string' }).notNull(),
+    /** Detalhes que não cabem nas colunas (quem fez, o que mudou, a prioridade...). */
+    data: jsonb().$type<Record<string, unknown>>(),
     readAt: timestamp({ withTimezone: true }),
     emailedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -543,6 +558,9 @@ export const notifications = pgTable(
   (t) => [
     uniqueIndex('notifications_dedupe_unique').on(t.userId, t.subjectId, t.kind, t.dueDate),
     index('notifications_user_idx').on(t.userId, t.createdAt),
+    index('notifications_unread_idx').on(t.userId).where(sql`${t.readAt} is null`),
+    index('notifications_property_idx').on(t.propertyId),
+    index('notifications_issue_idx').on(t.issueId),
   ],
 );
 

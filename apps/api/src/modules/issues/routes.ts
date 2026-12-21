@@ -41,6 +41,7 @@ import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
+import { notifyIssueEvent, refreshIssueAlerts } from '../notifications/issue-alerts';
 
 const idParams = z.object({ id: z.uuid() });
 const quoteParams = z.object({ id: z.uuid(), quoteId: z.uuid() });
@@ -61,7 +62,12 @@ export async function logIssueEvent(
   data: Record<string, unknown> | null = null,
 ) {
   // clock_timestamp(), e não now(): vários acontecimentos na mesma transação ficam na ordem certa.
-  await db.insert(issueEvents).values({ issueId, userId, action, data, createdAt: sql`clock_timestamp()` });
+  const [event] = await db
+    .insert(issueEvents)
+    .values({ issueId, userId, action, data, createdAt: sql`clock_timestamp()` })
+    .returning({ id: issueEvents.id });
+  // Os importantes viram aviso para as outras pessoas do imóvel, na mesma transação.
+  await notifyIssueEvent(db, { issueId, eventId: event!.id, actorId: userId, action, data });
 }
 
 /**
@@ -352,6 +358,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await logIssueEvent(tx, row!.id, user.id, 'created');
       return row!.id;
     });
+    await refreshIssueAlerts(db, id);
     return reply.status(201).send({ issue: await one(id) });
   });
 
@@ -382,6 +389,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       if (b.status !== undefined) await setStatus(tx, current, b.status, user.id);
     });
+    await refreshIssueAlerts(db, item.id);
     return { issue: await one(item.id) };
   });
 
@@ -425,6 +433,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
       if (next) await setStatus(tx, current, next, user.id);
     });
+    await refreshIssueAlerts(db, item.id);
     return reply.status(201).send({ issue: await detail(item.id) });
   });
 
@@ -464,6 +473,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
       if (next) await setStatus(tx, current, next, user.id);
     });
+    await refreshIssueAlerts(db, item.id);
     return { issue: await detail(item.id) };
   });
 
@@ -490,6 +500,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
       if (next) await setStatus(tx, current, next, user.id);
     });
+    await refreshIssueAlerts(db, item.id);
     return { issue: await detail(item.id) };
   });
 
@@ -508,6 +519,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
       if (next) await setStatus(tx, current, next, user.id);
     });
+    await refreshIssueAlerts(db, item.id);
     return { issue: await detail(item.id) };
   });
 
@@ -525,6 +537,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await tx.update(issues).set({ status: 'done', resolvedAt: new Date() }).where(eq(issues.id, current.id));
       await logIssueEvent(tx, current.id, user.id, 'completed', { from: current.status });
     });
+    await refreshIssueAlerts(db, item.id);
     return { issue: await one(item.id) };
   });
 
@@ -580,6 +593,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await logIssueEvent(tx, current.id, user.id, 'registered', { recordId: record!.id, costCents: b.costCents ?? null });
       return record!.id;
     });
+    await refreshIssueAlerts(db, item.id);
     return reply.status(201).send({ issue: await one(item.id), recordId });
   });
 
@@ -592,6 +606,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await tx.update(issues).set({ status: 'canceled', resolvedAt: new Date() }).where(eq(issues.id, current.id));
       await logIssueEvent(tx, current.id, user.id, 'canceled', { from: current.status, reason: req.body.reason ?? null });
     });
+    await refreshIssueAlerts(db, item.id);
     return { issue: await one(item.id) };
   });
 
@@ -606,6 +621,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await tx.update(issues).set({ status, resolvedAt: null }).where(eq(issues.id, current.id));
       await logIssueEvent(tx, current.id, user.id, 'reopened', { to: status });
     });
+    await refreshIssueAlerts(db, item.id);
     return { issue: await one(item.id) };
   });
 

@@ -17,9 +17,12 @@ import { loadConfig } from '../config';
 import { createDb } from '../db/client';
 import { users } from '../db/schema';
 import { MemoryMailer } from '../lib/mailer';
+import { runReminderScan } from '../modules/notifications/reminders';
 
 export const DEMO_EMAIL = 'demo@zelo.local';
 export const DEMO_PASSWORD = 'casa-azul-2026!';
+/** Segunda pessoa, com quem o apartamento é compartilhado (para ver os avisos de solicitação). */
+const PARTNER_EMAIL = 'carlos@zelo.local';
 
 const config = loadConfig();
 if (config.isProduction) {
@@ -28,7 +31,8 @@ if (config.isProduction) {
 }
 
 const { db, sql } = createDb(config.DATABASE_URL);
-const app = await buildApp({ config, db, mailer: new MemoryMailer(), rateLimit: false });
+const mailer = new MemoryMailer();
+const app = await buildApp({ config, db, mailer, rateLimit: false });
 let cookie = '';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
@@ -72,11 +76,13 @@ async function upload(propertyId: string, target: string, filename: string, byte
 
 try {
   // Recomeçar do zero: a exclusão da conta leva junto o imóvel e os arquivos.
-  const existing = await db.query.users.findFirst({ where: eq(users.email, DEMO_EMAIL) });
-  if (existing) {
-    await call('POST', '/auth/login', { email: DEMO_EMAIL, password: DEMO_PASSWORD });
-    await call('POST', '/account/delete', { password: DEMO_PASSWORD });
-    cookie = '';
+  for (const email of [DEMO_EMAIL, PARTNER_EMAIL]) {
+    const existing = await db.query.users.findFirst({ where: eq(users.email, email) });
+    if (existing) {
+      await call('POST', '/auth/login', { email, password: DEMO_PASSWORD });
+      await call('POST', '/account/delete', { password: DEMO_PASSWORD });
+      cookie = '';
+    }
   }
 
   await call('POST', '/auth/register', { name: 'Ana Ribeiro', email: DEMO_EMAIL, password: DEMO_PASSWORD, acceptTerms: true });
@@ -255,7 +261,7 @@ try {
     title: 'Tomada da cozinha esquentando',
     category: 'electrical',
     requestedOn: ago(3),
-    scheduledOn: ahead(5),
+    scheduledOn: ahead(2),
   });
   const quoted = await call('POST', `/issues/${tomada.id}/quotes`, { providerId: eletricista, amountCents: 18000, estimatedDays: 1 });
   await call('POST', `/issues/${tomada.id}/quotes/${quoted.issue.quoteList[0].id}/approve`);
@@ -272,6 +278,26 @@ try {
 
   // Um dossiê já emitido, para ver a página pública de verificação.
   const { dossier } = await call('POST', `/properties/${pid}/dossiers`, { includePhotos: false });
+
+  // O apartamento é compartilhado com o Carlos, que mexe nas solicitações: a Ana é avisada.
+  await call('POST', `/properties/${pid}/invites`, { email: PARTNER_EMAIL, role: 'editor' });
+  const token = decodeURIComponent(mailer.lastTo(PARTNER_EMAIL)!.text.match(/token=([A-Za-z0-9_-]+)/)![1]!);
+  const ana = cookie;
+  cookie = '';
+  await call('POST', '/auth/register', { name: 'Carlos Ribeiro', email: PARTNER_EMAIL, password: DEMO_PASSWORD, acceptTerms: true });
+  await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.email, PARTNER_EMAIL));
+  await call('POST', '/invites/accept', { token });
+  await call('POST', `/issues/${infiltracao.id}/notes`, { text: 'Falei com o vizinho de cima: ele também viu umidade no banheiro dele.' });
+  await call('POST', `/properties/${pid}/issues`, {
+    title: 'Interfone sem som',
+    category: 'electrical',
+    description: 'A campainha toca, mas não dá para ouvir quem está falando.',
+  });
+  cookie = ana;
+
+  // Os avisos com data (manutenções, garantias, documentos, solicitações) saem do job diário:
+  // roda uma vez agora para a central já ter o que mostrar.
+  await runReminderScan({ db, mailer, config });
 
   console.log('\nDados de demonstração criados.\n');
   console.log(`  Endereço:  ${config.APP_URL}`);

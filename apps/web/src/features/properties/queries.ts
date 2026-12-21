@@ -2,6 +2,7 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import type {
   AgendaItem,
   AppNotification,
+  NotificationCategory,
   CompleteTaskInput,
   IsoDate,
   MaintenanceTask,
@@ -69,11 +70,20 @@ export const agendaQuery = (months: number, propertyId?: string) =>
       ),
   });
 
+/** Só o contador de não lidas (menu e sino). Atualiza sozinho a cada 2 minutos. */
 export const notificationsQuery = queryOptions({
-  queryKey: ['notifications'],
-  queryFn: () => api<{ notifications: AppNotification[]; unread: number }>('GET', '/notifications'),
-  refetchInterval: 5 * 60 * 1000,
+  queryKey: ['notifications', 'summary'],
+  queryFn: () =>
+    api<{ unread: number; unreadByCategory: Record<NotificationCategory, number> }>('GET', '/notifications?limit=1'),
+  refetchInterval: 2 * 60 * 1000,
 });
+
+export interface NotificationPage {
+  notifications: AppNotification[];
+  unread: number;
+  unreadByCategory: Record<NotificationCategory, number>;
+  nextOffset: number | null;
+}
 
 /**
  * Qualquer mudança em imóvel ou tarefa afeta várias telas (resumo, agenda, listas):
@@ -159,10 +169,19 @@ export function useUndoCompletion(taskId: string) {
   });
 }
 
+/** Marca como lidas as escolhidas, as de uma categoria ou (sem nada) todas. */
 export function useMarkNotificationsRead() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api('POST', '/notifications/read-all'),
+    mutationFn: (input: { ids?: string[]; category?: NotificationCategory } = {}) => api('POST', '/notifications/read', input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
+  });
+}
+
+export function useMarkNotificationUnread() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api('POST', `/notifications/${id}/unread`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
   });
 }
