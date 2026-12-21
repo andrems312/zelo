@@ -140,6 +140,7 @@ Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcul
 - Excluir a conta apaga também os imóveis de que a pessoa é dona, com todas as fotos e documentos.
 - **Matriz de autorização automática:** um teste percorre todas as rotas da API e confirma que nenhuma responde sem login (exceto as públicas) e que ninguém alcança recursos de um imóvel de que não participa. Uma rota nova sem checagem de acesso quebra o teste.
 - Tokens em URLs (convite, redefinição de senha, código do dossiê) aparecem como `[oculto]` nos logs. Em produção, os e-mails nunca são gravados em log.
+- **Exclusão de arquivos segura:** a ordem de apagar um arquivo é gravada na mesma transação que remove o dado do banco e cumprida depois do commit. Se o armazenamento falhar, a ordem fica na fila (`storage_deletions`) e um job tenta de novo. Só são aceitas chaves geradas pelo servidor e o prefixo de um imóvel inteiro.
 - Auditoria com prazos: tentativas de login falhas somem em 30 dias, e IP e navegador em 180 dias. Na exclusão da conta, os eventos ficam sem vínculo com a pessoa.
 - Convites limitados a 30 por dia por pessoa.
 - Convites e transferências: o banco guarda só o hash do token, o aceite é atômico e exige login com o e-mail convidado. Quem não é membro recebe 404 em qualquer rota do imóvel. A página pública do dossiê tem limite de requisições, código de 12 caracteres (cerca de 59 bits) e `noindex`.

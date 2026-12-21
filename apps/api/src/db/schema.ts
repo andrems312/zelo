@@ -711,6 +711,28 @@ export type IssueQuoteRow = typeof issueQuotes.$inferSelect;
  * Sem chave estrangeira de propósito: quando o arquivo some do Zelo, a linha fica até o
  * job de backup tirar a cópia do bucket de backup também (exclusão de dados, LGPD).
  */
+/**
+ * Fila de exclusão de arquivos. A ordem é gravada na mesma transação que remove os dados do
+ * banco, e o arquivo só é apagado depois do commit: ou as duas coisas acontecem, ou nenhuma.
+ * Se o armazenamento falhar, o job tenta de novo, com espera crescente. Apagar o que já não
+ * existe não é erro, então repetir é seguro.
+ */
+export const storageDeletions = pgTable(
+  'storage_deletions',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    /** Chave de um arquivo, ou prefixo de um imóvel inteiro (`isPrefix`). Sempre gerada pelo servidor. */
+    key: text().notNull(),
+    isPrefix: boolean().notNull().default(false),
+    reason: text().notNull(),
+    attempts: integer().notNull().default(0),
+    nextAttemptAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    lastError: text(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('storage_deletions_key_unique').on(t.key), index('storage_deletions_due_idx').on(t.nextAttemptAt)],
+);
+
 export const backupCopies = pgTable('backup_copies', {
   storageKey: text().primaryKey(),
   sizeBytes: bigint({ mode: 'number' }).notNull(),

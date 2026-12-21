@@ -169,6 +169,13 @@
       "when": 1797876911506,
       "tag": "0023_dossier_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797877981093,
+      "tag": "0024_storage_deletions",
+      "breakpoints": true
     }
   ]
 }

@@ -12,6 +12,7 @@ import { deleteExpiredSessions } from '../modules/auth/sessions';
 import { runReminderScan } from '../modules/notifications/reminders';
 import { sealPendingRecords } from '../modules/records/seal';
 import { backfillDossierPdfHashes } from '../modules/dossiers/receipts';
+import { processStorageDeletions, STUCK_AFTER_ATTEMPTS } from '../lib/storage-deletions';
 
 /**
  * Jobs agendados, numa fila guardada no próprio PostgreSQL (pg-boss): sem Redis nem
@@ -43,6 +44,21 @@ export async function startJobs(deps: {
     },
     // De hora em hora: sela os registros que passaram do prazo de correção.
     { name: 'records-seal', cron: '23 * * * *', run: () => sealPendingRecords(deps.db, SEAL_AFTER_HOURS) },
+    // A cada 15 minutos: apaga os arquivos cuja ordem ficou na fila (falha do armazenamento).
+    {
+      name: 'storage-cleanup',
+      cron: '*/15 * * * *',
+      run: async () => {
+        const result = await processStorageDeletions(deps.db, deps.storage);
+        if (result.stuck > 0) {
+          log.error(
+            { stuck: result.stuck },
+            `Arquivos que não saem do armazenamento depois de ${STUCK_AFTER_ATTEMPTS} tentativas: confira a tabela storage_deletions`,
+          );
+        }
+        return result;
+      },
+    },
     // Diário: registra o SHA-256 do PDF dos dossiês antigos que ainda não têm (não faz nada quando acabar).
     {
       name: 'dossier-pdf-backfill',

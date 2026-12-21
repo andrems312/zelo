@@ -22,6 +22,7 @@ import { periodName, requireItemRole, requirePropertyRole } from '../../lib/acce
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { loadRecords, resolveProvider, toAttachment } from '../records/service';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
 const MAX_EQUIPMENT_PER_PROPERTY = 300;
@@ -331,12 +332,14 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
         `Depois de ${EQUIPMENT_UNDO_HOURS} horas, um equipamento não pode ser excluído: marque como fora de uso. Assim a história dele continua no imóvel.`,
       );
     }
-    const files = await db
-      .select({ key: attachments.storageKey })
-      .from(attachments)
-      .where(eq(attachments.equipmentId, item.id));
-    await db.delete(equipment).where(eq(equipment.id, item.id));
-    await Promise.all(files.map((f) => storage.delete(f.key)));
+    await deleteWithFiles(db, storage, 'equipment_deleted', async (tx) => {
+      const files = await tx
+        .select({ key: attachments.storageKey })
+        .from(attachments)
+        .where(eq(attachments.equipmentId, item.id));
+      await tx.delete(equipment).where(eq(equipment.id, item.id));
+      return { files: fileTargets(files.map((f) => f.key)), result: null };
+    });
     return reply.status(204).send();
   });
 };

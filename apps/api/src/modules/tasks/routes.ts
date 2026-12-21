@@ -9,6 +9,7 @@ import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toTask } from '../properties/service';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider } from '../records/service';
 import { applyCompletion, undoCompletion } from './service';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
 
@@ -165,10 +166,10 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
-      const keys = await db.transaction((tx) =>
-        undoCompletion(tx, task, req.params.completionId, { keepLinkedRecord: true }),
-      );
-      await Promise.all(keys.map((k) => storage.delete(k)));
+      await deleteWithFiles(db, storage, 'completion_undone', async (tx) => ({
+        files: fileTargets(await undoCompletion(tx, task, req.params.completionId, { keepLinkedRecord: true })),
+        result: null,
+      }));
       return reply.status(204).send();
     },
   );

@@ -42,6 +42,7 @@ import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
 import { notifyIssueEvent, refreshIssueAlerts } from '../notifications/issue-alerts';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
 const quoteParams = z.object({ id: z.uuid(), quoteId: z.uuid() });
@@ -637,7 +638,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'editor');
     assertActive(item);
-    const keys = await db.transaction(async (tx) => {
+    await deleteWithFiles(db, storage, 'issue_deleted', async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
       const files = await tx
@@ -645,9 +646,8 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
         .from(attachments)
         .where(eq(attachments.issueId, current.id));
       await tx.delete(issues).where(eq(issues.id, current.id));
-      return files.map((f) => f.key);
+      return { files: fileTargets(files.map((f) => f.key)), result: null };
     });
-    await Promise.all(keys.map((k) => storage.delete(k)));
     return reply.status(204).send();
   });
 };

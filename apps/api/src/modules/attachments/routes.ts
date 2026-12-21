@@ -19,6 +19,7 @@ import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertNotSealed, toAttachment } from '../records/service';
 import { logEquipmentEvent } from '../equipment/routes';
 import { logIssueEvent } from '../issues/routes';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
 const COMPLEMENT_HINT = 'Ele fica junto do registro, fora do selo.';
@@ -235,12 +236,12 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     if (item.equipmentId) {
       assertWithinUndoWindow(item.createdAt, 'Este arquivo', 'Se o equipamento saiu de uso, marque-o como fora de uso.');
     }
-    await db.transaction(async (tx) => {
+    await deleteWithFiles(db, storage, 'attachment_deleted', async (tx) => {
       await tx.delete(attachments).where(eq(attachments.id, item.id));
       if (item.equipmentId) await logEquipmentEvent(tx, item.equipmentId, user.id, 'file_removed', { filename: item.filename });
       if (item.issueId) await logIssueEvent(tx, item.issueId, user.id, 'file_removed', { filename: item.filename });
+      return { files: fileTargets([item.storageKey]), result: null };
     });
-    await storage.delete(item.storageKey);
     return reply.status(204).send();
   });
 };

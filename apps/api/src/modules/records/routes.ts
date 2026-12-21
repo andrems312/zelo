@@ -26,6 +26,7 @@ import {
   resolveEquipment,
   resolveProvider,
 } from './service';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
 const MAX_RECORDS_PER_PROPERTY = 5000;
@@ -185,11 +186,11 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const record = await requireRecord(user.id, req.params.id, 'editor');
     assertNotSealed(record);
-    const keys = await db.transaction(async (tx) => {
+    await deleteWithFiles(db, storage, 'record_deleted', async (tx) => {
       await lockUnsealed(tx, record.id);
       if (record.completionId && record.taskId) {
         const task = await tx.query.maintenanceTasks.findFirst({ where: eq(maintenanceTasks.id, record.taskId) });
-        if (task) return undoCompletion(tx, task, record.completionId);
+        if (task) return { files: fileTargets(await undoCompletion(tx, task, record.completionId)), result: null };
       }
       const files = await tx
         .select({ key: attachments.storageKey })
@@ -198,9 +199,8 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
       // Registro que veio de uma solicitação: ela continua concluída e só perde o vínculo.
       await unlinkIssueRecord(tx, record.id, user.id);
       await tx.delete(serviceRecords).where(eq(serviceRecords.id, record.id));
-      return files.map((f) => f.key);
+      return { files: fileTargets(files.map((f) => f.key)), result: null };
     });
-    await Promise.all(keys.map((k) => storage.delete(k)));
     return reply.status(204).send();
   });
 

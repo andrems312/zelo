@@ -8,6 +8,7 @@ import { errors } from '../../lib/errors';
 import { queryBoolean } from '../../lib/sanitize';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { addCatalogTasks, getPropertySummary, listPropertiesForUser, syncFeatureTasks, toTask } from './service';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
 
@@ -94,8 +95,10 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
   app.delete('/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
     await requirePropertyRole(db, user.id, req.params.id, 'owner');
-    await db.delete(properties).where(eq(properties.id, req.params.id));
-    await storage.deletePrefix(`properties/${req.params.id}`);
+    await deleteWithFiles(db, storage, 'property_deleted', async (tx) => {
+      await tx.delete(properties).where(eq(properties.id, req.params.id));
+      return { files: [{ prefix: `properties/${req.params.id}` }], result: null };
+    });
     return reply.status(204).send();
   });
 

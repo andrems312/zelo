@@ -17,6 +17,7 @@ import { periodName, requireItemRole, requirePropertyRole } from '../../lib/acce
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toAttachment } from '../records/service';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
 const UNDO_MS = DOCUMENT_UNDO_HOURS * 60 * 60 * 1000;
@@ -180,9 +181,11 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const item = await requireDocument(user.id, req.params.id, 'editor');
     assertWithinUndoWindow(item.createdAt, 'Este documento');
-    const files = await db.select({ key: attachments.storageKey }).from(attachments).where(eq(attachments.documentId, item.id));
-    await db.delete(propertyDocuments).where(eq(propertyDocuments.id, item.id));
-    await Promise.all(files.map((f) => storage.delete(f.key)));
+    await deleteWithFiles(db, storage, 'document_deleted', async (tx) => {
+      const files = await tx.select({ key: attachments.storageKey }).from(attachments).where(eq(attachments.documentId, item.id));
+      await tx.delete(propertyDocuments).where(eq(propertyDocuments.id, item.id));
+      return { files: fileTargets(files.map((f) => f.key)), result: null };
+    });
     return reply.status(204).send();
   });
 };

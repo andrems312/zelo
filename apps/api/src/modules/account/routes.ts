@@ -16,6 +16,7 @@ import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toPublicUser } from '../auth/routes';
 import { clearSessionCookie, describeDevice, revokeAllSessions, revokeOtherSessions } from '../auth/sessions';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 /** Rotas da conta do usuário logado: perfil, segurança e privacidade (LGPD). */
 export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -124,14 +125,14 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
         .select({ id: propertyMembers.propertyId })
         .from(propertyMembers)
         .where(and(eq(propertyMembers.userId, user.id), eq(propertyMembers.role, 'owner')));
-      await db.transaction(async (tx) => {
+      await deleteWithFiles(db, storage, 'account_deleted', async (tx) => {
         if (owned.length) await tx.delete(properties).where(inArray(properties.id, owned.map((o) => o.id)));
         // A trilha de auditoria fica, mas sem IP, navegador ou e-mail.
         await anonymizeUserAudit(tx, user.id, user.email);
         // As demais tabelas usam ON DELETE CASCADE; a auditoria fica sem vínculo (SET NULL).
         await tx.delete(users).where(eq(users.id, user.id));
+        return { files: owned.map((o) => ({ prefix: `properties/${o.id}` })), result: null };
       });
-      await Promise.all(owned.map((o) => storage.deletePrefix(`properties/${o.id}`)));
       clearSessionCookie(config, reply);
       return reply.status(204).send();
     },
