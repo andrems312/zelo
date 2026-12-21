@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { todayIn } from '@zelo/shared';
 import { api, createProperty, register, uniqueEmail } from './helpers';
 
 test('concluir manutenção com valor: entra no histórico, é selada e aparece nos gastos', async ({ page }) => {
@@ -34,7 +35,7 @@ test('nota esquecida entra depois do selo como comprovante complementar, sem que
   const { record } = await api(page.request, 'POST', `/properties/${propertyId}/records`, {
     title: 'Troca do disjuntor',
     category: 'electrical',
-    performedOn: new Date().toISOString().slice(0, 10),
+    performedOn: todayIn(),
   });
   await api(page.request, 'POST', `/records/${record.id}/seal`);
 

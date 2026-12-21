@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { addDays, todayIn } from '@zelo/shared';
 import { createProperty, register, uniqueEmail } from './helpers';
 
 const PDF = Buffer.from('%PDF-1.4\n%escritura de teste\n');
@@ -29,7 +30,8 @@ test('documentos: guardar com arquivo, ver a validade e arquivar', async ({ page
   await page.getByRole('button', { name: 'Adicionar documento' }).click();
   await dialog.getByLabel('Tipo').selectOption('insurance');
   await expect(dialog.getByLabel('Nome')).toHaveValue('Apólice de seguro');
-  const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  // A mesma data de hoje que o app usa (São Paulo), e não a de UTC, que vira o dia às 21h.
+  const soon = addDays(todayIn(), 10);
   await dialog.getByLabel('Vence em (opcional)').fill(soon);
   await dialog.getByRole('button', { name: 'Guardar' }).click();
   await expect(page.getByRole('button', { name: /Apólice de seguro/ })).toContainText(/Vence em 10 dias/);

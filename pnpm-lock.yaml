@@ -107,6 +107,9 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.8
+      '@zelo/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
