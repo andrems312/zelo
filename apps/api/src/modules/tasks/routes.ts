@@ -2,13 +2,13 @@ import { and, count, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { addInterval, completeTaskInput, todayIn, updateTaskInput, type TaskCompletion } from '@zelo/shared';
-import { attachments, maintenanceTasks, notifications, serviceRecords, taskCompletions, users } from '../../db/schema';
+import { attachments, maintenanceTasks, serviceRecords, taskCompletions, users } from '../../db/schema';
 import { requireTaskRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toTask } from '../properties/service';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider } from '../records/service';
-import { undoCompletion } from './service';
+import { applyCompletion, undoCompletion } from './service';
 
 const idParams = z.object({ id: z.uuid() });
 
@@ -24,6 +24,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
         id: taskCompletions.id,
         doneOn: taskCompletions.doneOn,
         notes: taskCompletions.notes,
+        fromRecord: taskCompletions.fromRecord,
         createdAt: taskCompletions.createdAt,
         createdByName: users.name,
         recordId: serviceRecords.id,
@@ -50,6 +51,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
           id: h.id,
           doneOn: h.doneOn,
           notes: h.notes,
+          fromRecord: h.fromRecord,
           createdAt: h.createdAt.toISOString(),
           createdByName: h.createdByName,
           record: h.recordId
@@ -122,23 +124,17 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       // aplicados um depois do outro, cada um vendo a última execução já gravada.
       const [current] = await tx.select().from(maintenanceTasks).where(eq(maintenanceTasks.id, task.id)).for('update');
       if (!current) throw errors.notFound('Tarefa não encontrada.');
-      const [completion] = await tx
-        .insert(taskCompletions)
-        .values({
-          taskId: current.id,
-          propertyId: current.propertyId,
-          doneOn,
-          notes: notes ?? null,
-          previousDueDate: current.nextDueDate,
-          createdById: user.id,
-        })
-        .returning();
+      const { task: row, completion } = await applyCompletion(tx, current, {
+        doneOn,
+        notes: notes ?? null,
+        createdById: user.id,
+      });
       const [record] = await tx
         .insert(serviceRecords)
         .values({
           propertyId: current.propertyId,
           taskId: current.id,
-          completionId: completion!.id,
+          completionId: completion.id,
           planned: true,
           kind: 'maintenance',
           equipmentId: equipmentRef,
@@ -152,23 +148,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
           createdById: user.id,
         })
         .returning({ id: serviceRecords.id });
-
-      // Um registro antigo (anterior à última execução) entra no histórico sem mudar a próxima data.
-      const isLatest = !current.lastDoneOn || doneOn >= current.lastDoneOn;
-      if (!isLatest) {
-        return { row: current, completion: completion!, recordId: record!.id };
-      }
-      const [row] = await tx
-        .update(maintenanceTasks)
-        .set({ lastDoneOn: doneOn, nextDueDate: addInterval(doneOn, current.intervalValue, current.intervalUnit) })
-        .where(eq(maintenanceTasks.id, current.id))
-        .returning();
-      // Avisos pendentes sobre este vencimento deixam de fazer sentido.
-      await tx
-        .update(notifications)
-        .set({ readAt: new Date() })
-        .where(and(eq(notifications.taskId, current.id), eq(notifications.dueDate, current.nextDueDate)));
-      return { row: row!, completion: completion!, recordId: record!.id };
+      return { row, completion, recordId: record!.id };
     });
 
     return reply.status(201).send({
@@ -185,7 +165,9 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
-      const keys = await db.transaction((tx) => undoCompletion(tx, task, req.params.completionId));
+      const keys = await db.transaction((tx) =>
+        undoCompletion(tx, task, req.params.completionId, { keepLinkedRecord: true }),
+      );
       await Promise.all(keys.map((k) => storage.delete(k)));
       return reply.status(204).send();
     },

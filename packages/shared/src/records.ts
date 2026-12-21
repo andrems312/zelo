@@ -240,6 +240,12 @@ export const recordInput = z.object({
   equipmentId: z.uuid().nullable().optional(),
 });
 export type RecordInput = z.input<typeof recordInput>;
+/** Registrar um serviço avulso que já conta como uma manutenção do plano ("isso foi a revisão do aquecedor"). */
+export const createRecordInput = recordInput.extend({ taskId: z.uuid().nullable().optional() });
+export type CreateRecordInput = z.input<typeof createRecordInput>;
+/** Ligar um serviço já registrado a uma tarefa do plano: conta como uma execução dela, na data do serviço. */
+export const countAsTaskInput = z.object({ taskId: z.uuid({ error: 'Escolha uma manutenção do plano.' }) });
+export type CountAsTaskInput = z.input<typeof countAsTaskInput>;
 export const updateRecordInput = patchSchema(recordInput);
 
 export const voidRecordInput = z.object({

@@ -57,7 +57,7 @@ zelo/
 
 **Lembretes:** uma fila de jobs no próprio PostgreSQL ([pg-boss](https://github.com/timgit/pg-boss)) roda todo dia às 7h55 (horário de Brasília). Ela gera avisos no app 7 dias antes do vencimento e quando a tarefa atrasa, 30 dias antes de uma garantia acabar e 60 dias antes de um documento vencer. Também manda um único e-mail-resumo por pessoa. Cada aviso é criado uma vez só, mesmo que o job rode duas vezes. O e-mail só vai para contas confirmadas e pode ser desligado nas configurações.
 
-**Histórico com provas:** cada manutenção concluída vira um registro de serviço, e também dá para registrar consertos avulsos ou resolver uma pendência. Cada registro guarda tipo (manutenção, conserto, troca...), equipamento atendido, prestador, valor, garantia, fotos e documentos (nota fiscal, laudo).
+**Histórico com provas:** cada manutenção concluída vira um registro de serviço, e também dá para registrar consertos avulsos ou resolver uma pendência. Cada registro guarda tipo (manutenção, conserto, troca...), equipamento atendido, prestador, valor, garantia, fotos e documentos (nota fiscal, laudo). Um serviço registrado à parte que foi, na verdade, uma manutenção do plano pode contar como ela, na hora de registrar ou depois, mesmo selado: o plano anda a partir da data do serviço, o gasto entra uma vez só, como preventivo, e desfazer pela tarefa só desliga o serviço dela, sem apagá-lo.
 
 **Selo de integridade:** funciona como o livro de um cartório, com páginas numeradas em que cada página carrega a impressão digital da anterior.
 - Durante 48 horas, o registro fica aberto para correções.

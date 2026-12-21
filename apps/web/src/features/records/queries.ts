@@ -10,6 +10,7 @@ import type {
   Provider,
   PropertyDocument,
   ProviderInput,
+  CreateRecordInput,
   RecordInput,
   RetireEquipmentInput,
   ServiceRecord,
@@ -75,8 +76,18 @@ export function useInvalidateProof() {
 export function useCreateRecord(propertyId: string) {
   const invalidate = useInvalidateProof();
   return useMutation({
-    mutationFn: (input: RecordInput) =>
+    mutationFn: (input: CreateRecordInput) =>
       api<{ record: ServiceRecord }>('POST', `/properties/${propertyId}/records`, input).then((r) => r.record),
+    onSuccess: invalidate,
+  });
+}
+
+/** O serviço passa a contar como uma execução da tarefa do plano. */
+export function useCountAsTask(id: string) {
+  const invalidate = useInvalidateProof();
+  return useMutation({
+    mutationFn: (taskId: string) =>
+      api<{ record: ServiceRecord }>('POST', `/records/${id}/count-as-task`, { taskId }).then((r) => r.record),
     onSuccess: invalidate,
   });
 }

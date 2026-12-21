@@ -1,8 +1,15 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { addInterval } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { attachments, maintenanceTasks, serviceRecords, taskCompletions, type MaintenanceTaskRow } from '../../db/schema';
-import { errors } from '../../lib/errors';
+import {
+  attachments,
+  maintenanceTasks,
+  notifications,
+  serviceRecords,
+  taskCompletions,
+  type MaintenanceTaskRow,
+} from '../../db/schema';
+import { AppError, errors } from '../../lib/errors';
 import { assertNotSealed } from '../records/service';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -12,17 +19,37 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
  * O registro de serviço ligado a ela vai junto, desde que ainda não esteja selado.
  * Devolve as chaves dos arquivos a apagar do armazenamento depois do commit.
  */
-export async function undoCompletion(tx: Tx, staleTask: MaintenanceTaskRow, completionId: string): Promise<string[]> {
+export async function undoCompletion(
+  tx: Tx,
+  staleTask: MaintenanceTaskRow,
+  completionId: string,
+  { keepLinkedRecord = false }: { keepLinkedRecord?: boolean } = {},
+): Promise<string[]> {
   // Relê a tarefa com trava: a conta da próxima data usa o estado atual, não o lido antes.
   const [task] = await tx.select().from(maintenanceTasks).where(eq(maintenanceTasks.id, staleTask.id)).for('update');
   if (!task) throw errors.notFound('Tarefa não encontrada.');
+  const completion = await tx.query.taskCompletions.findFirst({
+    where: and(eq(taskCompletions.id, completionId), eq(taskCompletions.taskId, task.id)),
+  });
+  if (!completion) throw errors.notFound('Registro não encontrado.');
   const record = await tx.query.serviceRecords.findFirst({ where: eq(serviceRecords.completionId, completionId) });
-  if (record) assertNotSealed(record);
-  const files = record
-    ? await tx.select({ key: attachments.storageKey }).from(attachments).where(eq(attachments.recordId, record.id))
-    : [];
+  // Serviço registrado à parte e depois contado como a tarefa: desfazer só desliga um do outro.
+  // Os campos da ligação ficam fora do selo, então isso vale também para serviço selado.
+  const unlinkOnly = keepLinkedRecord && completion.fromRecord;
+  if (record && !unlinkOnly) assertNotSealed(record);
+  const files =
+    record && !unlinkOnly
+      ? await tx.select({ key: attachments.storageKey }).from(attachments).where(eq(attachments.recordId, record.id))
+      : [];
 
-  if (record) await tx.delete(serviceRecords).where(eq(serviceRecords.id, record.id));
+  if (record && unlinkOnly) {
+    await tx
+      .update(serviceRecords)
+      .set({ taskId: null, completionId: null, planned: false })
+      .where(eq(serviceRecords.id, record.id));
+  } else if (record) {
+    await tx.delete(serviceRecords).where(eq(serviceRecords.id, record.id));
+  }
   const deleted = await tx
     .delete(taskCompletions)
     .where(and(eq(taskCompletions.id, completionId), eq(taskCompletions.taskId, task.id)))
@@ -48,4 +75,76 @@ export async function undoCompletion(tx: Tx, staleTask: MaintenanceTaskRow, comp
       .where(eq(maintenanceTasks.id, task.id));
   }
   return files.map((f) => f.key);
+}
+
+/**
+ * Grava uma execução da tarefa e recalcula a próxima data a partir do dia em que foi feita.
+ * Uma execução antiga (anterior à última) entra no histórico sem mudar a próxima data.
+ * A tarefa precisa estar travada (`for update`) pela transação de quem chama.
+ */
+export async function applyCompletion(
+  tx: Tx,
+  current: MaintenanceTaskRow,
+  values: { doneOn: string; notes: string | null; createdById: string; fromRecord?: boolean },
+) {
+  const [completion] = await tx
+    .insert(taskCompletions)
+    .values({
+      taskId: current.id,
+      propertyId: current.propertyId,
+      doneOn: values.doneOn,
+      notes: values.notes,
+      previousDueDate: current.nextDueDate,
+      fromRecord: values.fromRecord ?? false,
+      createdById: values.createdById,
+    })
+    .returning();
+
+  const isLatest = !current.lastDoneOn || values.doneOn >= current.lastDoneOn;
+  if (!isLatest) return { task: current, completion: completion! };
+  const [task] = await tx
+    .update(maintenanceTasks)
+    .set({ lastDoneOn: values.doneOn, nextDueDate: addInterval(values.doneOn, current.intervalValue, current.intervalUnit) })
+    .where(eq(maintenanceTasks.id, current.id))
+    .returning();
+  // Avisos pendentes sobre este vencimento deixam de fazer sentido.
+  await tx
+    .update(notifications)
+    .set({ readAt: new Date() })
+    .where(and(eq(notifications.taskId, current.id), eq(notifications.dueDate, current.nextDueDate)));
+  return { task: task!, completion: completion! };
+}
+
+/**
+ * "Isso foi a manutenção do plano": um serviço registrado à parte passa a contar como uma
+ * execução da tarefa, na data em que foi feito. O serviço não muda (título, valor, arquivos e
+ * selo ficam como estão); ele só ganha a ligação com a tarefa e passa a contar como preventivo.
+ * Um serviço conta como no máximo uma execução.
+ */
+export async function countRecordAsTask(tx: Tx, recordId: string, taskId: string, userId: string) {
+  // Trava o serviço: dois pedidos ao mesmo tempo não geram duas execuções.
+  const [record] = await tx.select().from(serviceRecords).where(eq(serviceRecords.id, recordId)).for('update');
+  if (!record) throw errors.notFound('Registro não encontrado.');
+  if (record.voidedAt) throw new AppError('CONFLICT', 'Este registro foi anulado e não conta mais como manutenção.');
+  if (record.completionId || record.taskId) {
+    throw new AppError('CONFLICT', 'Este serviço já conta como uma manutenção do plano.');
+  }
+  const [current] = await tx
+    .select()
+    .from(maintenanceTasks)
+    .where(and(eq(maintenanceTasks.id, taskId), eq(maintenanceTasks.propertyId, record.propertyId)))
+    .for('update');
+  if (!current) {
+    throw new AppError('VALIDATION_ERROR', 'Tarefa não encontrada.', { taskId: 'Escolha uma manutenção do plano deste imóvel.' });
+  }
+  const { completion } = await applyCompletion(tx, current, {
+    doneOn: record.performedOn,
+    notes: null,
+    createdById: userId,
+    fromRecord: true,
+  });
+  await tx
+    .update(serviceRecords)
+    .set({ taskId: current.id, completionId: completion.id, planned: true })
+    .where(eq(serviceRecords.id, record.id));
 }

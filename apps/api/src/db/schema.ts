@@ -213,6 +213,11 @@ export const taskCompletions = pgTable(
     notes: text(),
     /** A próxima data da tarefa antes desta conclusão: desfazer a única conclusão volta para ela. */
     previousDueDate: date({ mode: 'string' }),
+    /**
+     * Conclusão que veio de um serviço registrado à parte ("isso foi a manutenção do plano").
+     * Desfazer só desliga o serviço da tarefa: ele é da pessoa e continua no histórico.
+     */
+    fromRecord: boolean().notNull().default(false),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },

@@ -259,7 +259,28 @@ function TaskDetails({
                     </button>
                   )}
                 </div>
-                {h.record?.sealed ? (
+                {h.fromRecord ? (
+                  // Serviço registrado à parte: desfazer só deixa de contar como esta manutenção.
+                  canEdit && (
+                    <button
+                      type="button"
+                      className="-m-1 rounded-md p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                      aria-label={`Não contar mais o serviço de ${formatIsoDate(h.doneOn)} como esta manutenção`}
+                      title="Não contar mais como esta manutenção (o serviço continua no histórico)"
+                      disabled={undo.isPending}
+                      onClick={async () => {
+                        try {
+                          await undo.mutateAsync(h.id);
+                          toast.success('Pronto. O serviço continua no histórico.');
+                        } catch (err) {
+                          toast.error(errorMessage(err));
+                        }
+                      }}
+                    >
+                      <Undo2 className="size-4" />
+                    </button>
+                  )
+                ) : h.record?.sealed ? (
                   <span className="mt-0.5 text-brand-700" title="Registro selado: não pode ser desfeito">
                     <Lock className="size-4" aria-label="Selado" />
                   </span>

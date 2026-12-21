@@ -10,6 +10,7 @@ import {
   providerInput,
   type Category,
   type IsoDate,
+  type MaintenanceTask,
   type Provider,
 } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
@@ -20,6 +21,7 @@ import { useToast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
+import { propertyTasksQuery } from '@/features/properties/queries';
 import { equipmentQuery, providersQuery, useDeleteProvider, useSaveProvider } from './queries';
 
 // ---------------------------------------------------------------------------
@@ -349,6 +351,62 @@ export function EquipmentSelect({
           {i.name}
           {i.location ? ` · ${i.location}` : ''}
           {i.retired ? ' (fora de uso)' : ''}
+        </option>
+      ))}
+    </SelectField>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Manutenção do plano
+// ---------------------------------------------------------------------------
+
+const normalize = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/gi, ' ')
+    .trim()
+    .toLowerCase();
+
+/** Tarefa do plano com o mesmo nome do serviço ("Revisão do aquecedor a gás"), para sugerir a ligação. */
+export function matchingTask(tasks: MaintenanceTask[] | undefined, title: string) {
+  const key = normalize(title);
+  return key.length >= 3 ? tasks?.find((t) => normalize(t.title) === key) : undefined;
+}
+
+/**
+ * "Isso foi uma manutenção do plano?": o serviço conta como uma execução da tarefa,
+ * e o plano anda a partir da data dele.
+ */
+export function PlanTaskSelect({
+  propertyId,
+  value,
+  onChange,
+  error,
+  hint = 'O plano passa a contar a próxima vez a partir da data deste serviço.',
+}: {
+  propertyId: string;
+  value: string;
+  onChange: (task: MaintenanceTask | null) => void;
+  error?: string;
+  hint?: string;
+}) {
+  const tasks = useQuery(propertyTasksQuery(propertyId));
+  if (!tasks.data || tasks.data.length === 0) return null;
+  return (
+    <SelectField
+      label="Conta como manutenção do plano? (opcional)"
+      name="taskId"
+      value={value}
+      error={error}
+      hint={hint}
+      onChange={(e) => onChange(tasks.data!.find((t) => t.id === e.target.value) ?? null)}
+    >
+      <option value="">Não, é um serviço avulso</option>
+      {tasks.data.map((t) => (
+        <option key={t.id} value={t.id}>
+          {t.title}
         </option>
       ))}
     </SelectField>

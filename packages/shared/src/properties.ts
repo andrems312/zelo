@@ -252,6 +252,8 @@ export interface TaskCompletion {
   notes: string | null;
   createdAt: string;
   createdByName: string | null;
+  /** Veio de um serviço registrado à parte: desfazer só desliga o serviço da tarefa, sem apagá-lo. */
+  fromRecord: boolean;
   /** Registro de serviço criado junto com a conclusão (fotos, custo, selo). */
   record: {
     id: string;

@@ -1,0 +1,1 @@
+ALTER TABLE "task_completions" ADD COLUMN "from_record" boolean DEFAULT false NOT NULL;

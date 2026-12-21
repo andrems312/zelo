@@ -314,6 +314,100 @@ describe('selo de integridade', () => {
   });
 });
 
+describe('serviço avulso que conta como manutenção do plano', () => {
+  type Task = { id: string; title: string; nextDueDate: string; lastDoneOn: string | null };
+  const taskOf = async (c: Client, id: string) => (await c.get(`/api/tasks/${id}`)).json() as {
+    task: Task;
+    history: { id: string; fromRecord: boolean; record: { id: string } | null }[];
+  };
+
+  it('registrar já ligado à tarefa faz o plano andar, uma vez só', async () => {
+    const { c, propertyId, task } = await setup();
+    const record = await newRecord(c, propertyId, { title: 'Revisão feita pelo técnico', costCents: 18000, taskId: task.id });
+    expect(record).toMatchObject({ taskId: task.id, costCents: 18000, title: 'Revisão feita pelo técnico' });
+    expect(record.completionId).toBeTruthy();
+
+    const after = await taskOf(c, task.id);
+    expect(after.task.lastDoneOn).toBe(today);
+    expect(after.task.nextDueDate > today).toBe(true);
+    expect(after.history).toEqual([expect.objectContaining({ fromRecord: true, record: expect.objectContaining({ id: record.id }) })]);
+
+    // Contar de novo o mesmo serviço não gera outra execução.
+    const again = await c.post(`/api/records/${record.id}/count-as-task`, { taskId: task.id });
+    expect(again.statusCode).toBe(409);
+    expect((await taskOf(c, task.id)).history).toHaveLength(1);
+    // O gasto entra uma vez, agora como preventivo.
+    const finance = (await c.get(`/api/properties/${propertyId}/finance`)).json();
+    expect(finance.finance).toMatchObject({ totalCents: 18000, preventiveCents: 18000, count: 1 });
+  });
+
+  it('serviço já selado passa a contar sem mudar o selo; desfazer pela tarefa só desliga', async () => {
+    const { c, propertyId, task } = await setup();
+    const before = (await taskOf(c, task.id)).task;
+    const record = await newRecord(c, propertyId, { title: 'Revisão do técnico', performedOn: addDays(today, -10) });
+    const sealed = (await c.post(`/api/records/${record.id}/seal`)).json().record as ServiceRecord;
+
+    const res = await c.post(`/api/records/${record.id}/count-as-task`, { taskId: task.id });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().record).toMatchObject({ taskId: task.id, seal: sealed.seal });
+    expect((await taskOf(c, task.id)).task.lastDoneOn).toBe(addDays(today, -10));
+    expect(await verify(c, propertyId)).toMatchObject({ ok: true, records: 1 });
+
+    const { history } = await taskOf(c, task.id);
+    expect((await c.delete(`/api/tasks/${task.id}/completions/${history[0]!.id}`)).statusCode).toBe(204);
+    const kept = (await c.get(`/api/records/${record.id}`)).json().record as ServiceRecord;
+    expect(kept).toMatchObject({ id: record.id, taskId: null, completionId: null, seal: sealed.seal });
+    expect((await taskOf(c, task.id)).task).toMatchObject({ lastDoneOn: before.lastDoneOn, nextDueDate: before.nextDueDate });
+    expect((await verify(c, propertyId)).ok).toBe(true);
+  });
+
+  it('serviço mais antigo que a última execução entra no histórico sem mexer na próxima data', async () => {
+    const { c, propertyId, task } = await setup();
+    await c.post(`/api/tasks/${task.id}/complete`, { doneOn: today });
+    const current = (await taskOf(c, task.id)).task;
+    const old = await newRecord(c, propertyId, { performedOn: addDays(today, -30) });
+    expect((await c.post(`/api/records/${old.id}/count-as-task`, { taskId: task.id })).statusCode).toBe(200);
+    const after = await taskOf(c, task.id);
+    expect(after.task).toMatchObject({ lastDoneOn: current.lastDoneOn, nextDueDate: current.nextDueDate });
+    expect(after.history).toHaveLength(2);
+  });
+
+  it('dois pedidos ao mesmo tempo contam o serviço uma vez só', async () => {
+    const { c, propertyId, task } = await setup();
+    const record = await newRecord(c, propertyId);
+    const results = await Promise.all([
+      c.post(`/api/records/${record.id}/count-as-task`, { taskId: task.id }),
+      c.post(`/api/records/${record.id}/count-as-task`, { taskId: task.id }),
+    ]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    expect((await taskOf(c, task.id)).history).toHaveLength(1);
+  });
+
+  it('apagar o serviço ainda não selado desfaz a execução; tarefa de outro imóvel e registro anulado não servem', async () => {
+    const { c, propertyId, task } = await setup();
+    const before = (await taskOf(c, task.id)).task;
+    const record = await newRecord(c, propertyId, { taskId: task.id });
+    expect((await c.delete(`/api/records/${record.id}`)).statusCode).toBe(204);
+    expect((await taskOf(c, task.id)).task).toMatchObject({ lastDoneOn: before.lastDoneOn, nextDueDate: before.nextDueDate });
+    expect((await taskOf(c, task.id)).history).toHaveLength(0);
+
+    const other = await setup('outra@exemplo.com');
+    const res = await c.post(`/api/properties/${propertyId}/records`, {
+      title: 'Serviço',
+      category: 'other',
+      performedOn: today,
+      taskId: other.task.id,
+    });
+    expect(res.statusCode).toBe(400);
+    expect((await c.get(`/api/properties/${propertyId}/records`)).json().records).toHaveLength(0);
+
+    const voided = await newRecord(c, propertyId);
+    await c.post(`/api/records/${voided.id}/seal`);
+    await c.post(`/api/records/${voided.id}/void`, { reason: 'Lançado no imóvel errado' });
+    expect((await c.post(`/api/records/${voided.id}/count-as-task`, { taskId: task.id })).statusCode).toBe(409);
+  });
+});
+
 describe('prestadores e equipamentos', () => {
   it('apagar o prestador preserva o nome nos registros', async () => {
     const { c, propertyId } = await setup();

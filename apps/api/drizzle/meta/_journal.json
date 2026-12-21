@@ -127,6 +127,13 @@
       "when": 1797602105139,
       "tag": "0017_attachments_after_seal",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797821716418,
+      "tag": "0018_completion_from_record",
+      "breakpoints": true
     }
   ]
 }

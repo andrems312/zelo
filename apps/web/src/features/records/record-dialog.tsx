@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, CalendarDays, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wrench } from 'lucide-react';
+import { Ban, CalendarDays, ListChecks, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
   CATEGORIES,
@@ -22,21 +22,24 @@ import { Field, SelectField, TextareaField } from '@/components/ui/field';
 import { Alert } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
+import { propertyTasksQuery } from '@/features/properties/queries';
 import { CategoryIcon, formatIsoDate } from '@/features/properties/ui';
 import { errorMessage } from '@/lib/api';
 import { useForm } from '@/lib/use-form';
 import { AttachmentGallery, FilePicker, InstantUpload, usePendingFiles } from './attachments';
 import {
   EquipmentSelect,
+  PlanTaskSelect,
   ProviderSelect,
   RecordKindSelect,
   WarrantyFields,
   centsToText,
+  matchingTask,
   moneyText,
   warrantyUntil,
   type WarrantyMode,
 } from './fields';
-import { recordQuery, useCreateRecord, useDeleteRecord, useUpdateRecord, useVoidRecord } from './queries';
+import { recordQuery, useCountAsTask, useCreateRecord, useDeleteRecord, useUpdateRecord, useVoidRecord } from './queries';
 import { SealBadge, SealPanel } from './seal';
 import { WarrantyBadge } from './warranty';
 
@@ -91,6 +94,58 @@ export function RecordDialog({ recordId, onClose }: { recordId: string | null; o
         />
       )}
     </Dialog>
+  );
+}
+
+/** Liga um serviço avulso à manutenção do plano que ele cumpriu, ou mostra a ligação que já existe. */
+function PlanTaskLink({ record, canEdit }: { record: ServiceRecord; canEdit: boolean }) {
+  const toast = useToast();
+  const tasks = useQuery(propertyTasksQuery(record.propertyId));
+  const count = useCountAsTask(record.id);
+  const suggested = matchingTask(tasks.data, record.title);
+  const [taskId, setTaskId] = useState(suggested?.id ?? '');
+  useEffect(() => {
+    if (suggested && !taskId) setTaskId(suggested.id);
+  }, [suggested?.id]); // A lista de tarefas pode chegar depois do registro.
+
+  if (record.taskId) {
+    const task = tasks.data?.find((t) => t.id === record.taskId);
+    return task ? (
+      <p className="flex items-center gap-1.5 text-sm text-stone-600">
+        <ListChecks className="size-4 text-stone-400" aria-hidden /> Conta como a manutenção “{task.title}” do plano.
+      </p>
+    ) : null;
+  }
+  if (!canEdit || record.voided || !tasks.data?.length) return null;
+
+  return (
+    <section className="space-y-2 rounded-xl bg-stone-50 p-3" aria-labelledby="plan-task">
+      <h3 id="plan-task" className="text-sm font-semibold text-stone-900">
+        {suggested ? `Isso foi “${suggested.title}” do plano?` : 'Isso foi uma manutenção do plano?'}
+      </h3>
+      <PlanTaskSelect
+        propertyId={record.propertyId}
+        value={taskId}
+        onChange={(t) => setTaskId(t?.id ?? '')}
+        hint={`O plano conta a próxima vez a partir de ${formatIsoDate(record.performedOn)}. O serviço continua como está.`}
+      />
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={!taskId}
+        loading={count.isPending}
+        onClick={async () => {
+          try {
+            await count.mutateAsync(taskId);
+            toast.success('Pronto: o plano foi atualizado.');
+          } catch (err) {
+            toast.error(errorMessage(err));
+          }
+        }}
+      >
+        Contar como esta manutenção
+      </Button>
+    </section>
   );
 }
 
@@ -206,6 +261,8 @@ export function RecordDetails({
           )}
         </section>
       )}
+
+      <PlanTaskLink record={record} canEdit={canEdit} />
 
       <SealPanel record={record} canEdit={canEdit && !record.voided} />
 
@@ -372,6 +429,9 @@ export function RecordForm({
   const update = useUpdateRecord(record?.id ?? '');
   const pending = usePendingFiles();
   const fromTask = Boolean(record?.completionId);
+  // Serviço novo que já conta como uma manutenção do plano ("isso foi a revisão do aquecedor").
+  const [taskId, setTaskId] = useState('');
+  const tasks = useQuery({ ...propertyTasksQuery(propertyId), enabled: !record });
 
   const form = useForm({
     schema: formSchema,
@@ -402,7 +462,7 @@ export function RecordForm({
         onDone(saved);
         return;
       }
-      const saved = await create.mutateAsync(input);
+      const saved = await create.mutateAsync({ ...input, taskId: taskId || null });
       const failed = await pending.uploadAll(propertyId, { recordId: saved.id });
       if (failed) toast.error(`Serviço registrado, mas ${failed === 1 ? 'um arquivo não foi enviado' : `${failed} arquivos não foram enviados`}. Abra o registro para tentar de novo.`);
       else toast.success('Serviço registrado.');
@@ -468,6 +528,23 @@ export function RecordForm({
         hint="Contada a partir da data do serviço. Avisamos 30 dias antes de acabar."
       />
       <TextareaField label="Detalhes (opcional)" rows={3} placeholder="Peças trocadas, recomendações do técnico…" {...form.field('description')} />
+      {!record && (
+        <PlanTaskSelect
+          propertyId={propertyId}
+          value={taskId}
+          onChange={(t) => {
+            setTaskId(t?.id ?? '');
+            // Ainda no padrão do serviço avulso: assume o que a manutenção do plano é.
+            if (t && form.values.kind === 'repair') form.setValue('kind', 'maintenance');
+            if (t && form.values.category === 'other') form.setValue('category', t.category);
+          }}
+          hint={
+            !taskId && matchingTask(tasks.data, form.values.title ?? '')
+              ? `Parece ser “${matchingTask(tasks.data, form.values.title ?? '')!.title}” do plano. Se for, escolha aqui e o plano anda junto.`
+              : undefined
+          }
+        />
+      )}
       {!record && <FilePicker pending={pending} disabled={form.submitting} />}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button variant="secondary" onClick={onCancel}>

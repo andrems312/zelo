@@ -1,14 +1,21 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { CLASSIFICATION_FIELDS, recordInput, todayIn, updateRecordInput, voidRecordInput } from '@zelo/shared';
+import {
+  CLASSIFICATION_FIELDS,
+  countAsTaskInput,
+  createRecordInput,
+  todayIn,
+  updateRecordInput,
+  voidRecordInput,
+} from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, issues, maintenanceTasks, serviceRecords } from '../../db/schema';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { REOPENED_STATUS } from '../issues/routes';
-import { undoCompletion } from '../tasks/service';
+import { countRecordAsTask, undoCompletion } from '../tasks/service';
 import { sealRecord, verifyProperty } from './seal';
 import { assertNotSealed, assertWarrantyAfter, loadRecord, loadRecords, resolveEquipment, resolveProvider } from './service';
 
@@ -54,7 +61,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
   });
 
   /** Serviço avulso, fora do plano (ex.: troca de um chuveiro). */
-  app.post('/properties/:id/records', { schema: { params: idParams, body: recordInput } }, async (req, reply) => {
+  app.post('/properties/:id/records', { schema: { params: idParams, body: createRecordInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
     await requirePropertyRole(db, user.id, req.params.id, 'editor');
     assertNotFuture(req.body.performedOn, user.timezone);
@@ -62,23 +69,40 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const count = await db.$count(serviceRecords, eq(serviceRecords.propertyId, req.params.id));
     if (count >= MAX_RECORDS_PER_PROPERTY) throw errors.forbidden('Limite de registros deste imóvel atingido.');
 
-    const { providerId, equipmentId, ...rest } = req.body;
+    const { providerId, equipmentId, taskId, ...rest } = req.body;
     const provider = await resolveProvider(db, req.params.id, providerId);
-    const [row] = await db
-      .insert(serviceRecords)
-      .values({
-        ...rest,
-        kind: rest.kind ?? null,
-        equipmentId: (await resolveEquipment(db, req.params.id, equipmentId)) ?? null,
-        description: rest.description ?? null,
-        costCents: rest.costCents ?? null,
-        warrantyUntil: rest.warrantyUntil ?? null,
-        ...provider,
-        propertyId: req.params.id,
-        createdById: user.id,
-      })
-      .returning({ id: serviceRecords.id });
-    return reply.status(201).send({ record: await loadRecord(db, row!.id) });
+    const equipmentRef = (await resolveEquipment(db, req.params.id, equipmentId)) ?? null;
+    const id = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(serviceRecords)
+        .values({
+          ...rest,
+          kind: rest.kind ?? null,
+          equipmentId: equipmentRef,
+          description: rest.description ?? null,
+          costCents: rest.costCents ?? null,
+          warrantyUntil: rest.warrantyUntil ?? null,
+          ...provider,
+          propertyId: req.params.id,
+          createdById: user.id,
+        })
+        .returning({ id: serviceRecords.id });
+      if (taskId) await countRecordAsTask(tx, row!.id, taskId, user.id);
+      return row!.id;
+    });
+    return reply.status(201).send({ record: await loadRecord(db, id) });
+  });
+
+  /**
+   * "Isso foi a manutenção do plano": o serviço passa a contar como uma execução da tarefa,
+   * e o plano anda a partir da data dele. Vale também para serviço já selado (a ligação fica
+   * fora do selo). Desfazer pela tarefa só desliga os dois; o serviço continua no histórico.
+   */
+  app.post('/records/:id/count-as-task', { schema: { params: idParams, body: countAsTaskInput } }, async (req) => {
+    const { user } = currentAuth(req);
+    const record = await requireRecord(user.id, req.params.id, 'editor');
+    await db.transaction((tx) => countRecordAsTask(tx, record.id, req.body.taskId, user.id));
+    return { record: await loadRecord(db, record.id) };
   });
 
   /** Refaz as contas de todos os selos e confere cada arquivo. Pesado: limite próprio. */
