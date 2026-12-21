@@ -3,6 +3,11 @@ import { AlertTriangle, Home, KeyRound } from 'lucide-react';
 import {
   CATEGORIES,
   DOCUMENT_TYPES,
+  FEATURES,
+  formatInterval,
+  ISSUE_STATUSES,
+  PROPERTY_KIND_LABEL,
+  taskStatus,
   formatAddress,
   todayIn,
   type ManifestChange,
@@ -11,11 +16,14 @@ import {
 } from '@zelo/shared';
 import { Alert, Card } from '@/components/ui/misc';
 import { ValidityBadge } from '@/features/documents/documents-tab';
+import { IssueStatusBadge } from '@/features/issues/ui';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/format';
 
 const day = (iso: string | null) => (iso ? formatDate(`${iso}T12:00:00`) : null);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const FEATURE_LABEL = new Map<string, string>(FEATURES.map((f) => [f.key, f.label]));
 
 const CHANGE_TEXT: Record<Exclude<ManifestChange, 'unchanged'>, string> = {
   changed: 'alterado depois',
@@ -131,6 +139,29 @@ export function DossierContent({ content: c }: { content: PublicDossierContent }
         </p>
       )}
 
+      {c.profile && (
+        <Section title="Sobre o imóvel">
+          <dl className="divide-y divide-stone-100">
+            {(
+              [
+                ['Tipo', PROPERTY_KIND_LABEL[c.profile.kind]],
+                ['Ano de construção', c.profile.builtYear ? String(c.profile.builtYear) : null],
+                ['Entrega das chaves', day(c.profile.handoverDate)],
+                ['No Zelo desde', formatDate(c.profile.registeredAt)],
+                ['Características', c.profile.features.map((k) => FEATURE_LABEL.get(k) ?? k).join(' · ') || null],
+              ] as [string, string | null][]
+            )
+              .filter((r): r is [string, string] => Boolean(r[1]))
+              .map(([label, value]) => (
+                <div key={label} className="grid gap-1 px-5 py-2.5 text-sm sm:grid-cols-3 sm:px-6">
+                  <dt className="text-stone-500">{label}</dt>
+                  <dd className="text-stone-900 sm:col-span-2">{value}</dd>
+                </div>
+              ))}
+          </dl>
+        </Section>
+      )}
+
       <Section title="Proprietários" description="Só as datas: o Zelo não identifica os proprietários anteriores.">
         <ol className="space-y-3 px-5 py-4 sm:px-6" aria-label="Passagens de proprietário">
           {c.ownership.map((o, i) => {
@@ -243,6 +274,125 @@ export function DossierContent({ content: c }: { content: PublicDossierContent }
           </p>
         )}
       </Section>
+
     </>
+  );
+}
+
+type PublicRequest = NonNullable<PublicDossierContent['requests']>[number];
+
+function RequestRow({ r }: { r: PublicRequest }) {
+  const changed = r.now !== r.status;
+  return (
+    <li className="flex items-start gap-3 px-5 py-3 sm:px-6">
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium text-stone-900">{r.title}</span>
+        <span className="block text-sm text-stone-500">
+          {[
+            CATEGORIES[r.category],
+            `aberta em ${day(r.requestedOn)}`,
+            r.closedOn && `concluída em ${day(r.closedOn)}`,
+            r.status !== 'done' && r.scheduledOn && `marcada para ${day(r.scheduledOn)}`,
+            r.recordSeq && `serviço registrado, selo #${r.recordSeq}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        {changed && (
+          <span className="mt-1 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 ring-1 ring-inset ring-amber-200">
+            {r.now ? `hoje: ${ISSUE_STATUSES[r.now].toLowerCase()}` : 'removida depois'}
+          </span>
+        )}
+      </span>
+      <IssueStatusBadge status={r.status} />
+    </li>
+  );
+}
+
+/** Solicitações da emissão: concluídas separadas das em andamento, que não são serviço feito. */
+export function RequestsSection({ requests, openIncluded }: { requests: PublicRequest[]; openIncluded: boolean }) {
+  const done = requests.filter((r) => r.status === 'done');
+  const open = requests.filter((r) => r.status !== 'done');
+  return (
+    <Section
+      title="Solicitações"
+      description="Como estavam na emissão. Só as concluídas viraram serviço realizado; canceladas não aparecem."
+    >
+      <h3 className="px-5 pt-4 text-sm font-semibold text-stone-700 sm:px-6">Concluídas</h3>
+      {done.length ? (
+        <ul className="divide-y divide-stone-100">
+          {done.map((r, i) => (
+            <RequestRow key={i} r={r} />
+          ))}
+        </ul>
+      ) : (
+        <p className="px-5 py-3 text-sm text-stone-500 sm:px-6">Nenhuma solicitação concluída.</p>
+      )}
+      <h3 className="border-t border-stone-100 px-5 pt-4 text-sm font-semibold text-stone-700 sm:px-6">
+        Em andamento <span className="font-normal text-stone-500">· ainda não executadas</span>
+      </h3>
+      {!openIncluded ? (
+        <p className="px-5 py-3 text-sm text-stone-500 sm:px-6">O proprietário não incluiu as solicitações em andamento.</p>
+      ) : open.length ? (
+        <ul className="divide-y divide-stone-100">
+          {open.map((r, i) => (
+            <RequestRow key={i} r={r} />
+          ))}
+        </ul>
+      ) : (
+        <p className="px-5 py-3 text-sm text-stone-500 sm:px-6">Nenhuma solicitação em andamento.</p>
+      )}
+    </Section>
+  );
+}
+
+const TASK_STATUS = { overdue: 'Atrasada', due_soon: 'Próxima', scheduled: 'Em dia' } as const;
+
+/** O plano é previsão: a próxima data não é serviço feito. */
+export function PlanSection({ plan }: { plan: NonNullable<PublicDossierContent['plan']> }) {
+  const today = todayIn('America/Sao_Paulo');
+  return (
+    <Section
+      title="Plano de manutenção"
+      description={
+        plan.length
+          ? 'Como estava na emissão. "Próxima" é uma previsão; o que foi feito aparece nos serviços.'
+          : 'Nenhuma manutenção ativa no plano na emissão.'
+      }
+    >
+      {plan.length > 0 && (
+        <ul className="divide-y divide-stone-100">
+          {plan.map((t, i) => {
+            const status = taskStatus(t.nextDueDate, today);
+            return (
+              <li key={i} className="flex items-start gap-3 px-5 py-3 sm:px-6">
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-stone-900">{t.title}</span>
+                  <span className="block text-sm text-stone-500">
+                    {[
+                      formatInterval(t.intervalValue, t.intervalUnit).toLowerCase(),
+                      t.lastDoneOn ? `última execução registrada em ${day(t.lastDoneOn)}` : 'nenhuma execução registrada',
+                      `próxima prevista para ${day(t.nextDueDate)}`,
+                    ].join(' · ')}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset',
+                    status === 'overdue'
+                      ? 'bg-red-50 text-red-800 ring-red-200'
+                      : status === 'due_soon'
+                        ? 'bg-amber-50 text-amber-900 ring-amber-200'
+                        : 'bg-brand-50 text-brand-800 ring-brand-200',
+                  )}
+                >
+                  {TASK_STATUS[status]}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
   );
 }

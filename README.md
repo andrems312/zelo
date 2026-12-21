@@ -78,9 +78,10 @@ zelo/
 **Gastos:** totais por ano e por mês, por tipo de serviço e por prestador. Também mostra a parte preventiva (o que estava no plano) e a corretiva (reparos avulsos). A planilha CSV sai no formato do Excel em português, e células que começam com `=`, `+`, `-` ou `@` são neutralizadas para evitar injeção de fórmulas.
 
 **Dossiê em PDF:** é o "laudo" do imóvel para vender, alugar ou mostrar ao seguro.
-- **Conteúdo:** o plano, os serviços selados com o número e o selo de cada um, os equipamentos, os documentos, as garantias, o histórico de proprietários e até 12 fotos.
-- **Opcionais:** valores pagos e dados de identificação (endereço, matrícula e áreas) só entram se o proprietário escolher.
-- **Emissão:** o PDF é gerado no servidor (pdfkit) e guardado como foi emitido. Ele leva um código e um QR que abrem `/verificar/<código>`, uma página pública que refaz a verificação da corrente e mostra o que mudou desde a emissão.
+- **Organização:** capa, índice com links e nove seções numeradas: resumo e estado documental, identificação (dados, características, entrada no Zelo e passagens de dono), histórico de serviços (com equipamento, prestador, comprovantes e solicitação de origem), solicitações, equipamentos e garantias (dos equipamentos e dos serviços, vigentes e expiradas), documentação (com situação da validade), manutenção, fotos e autenticidade.
+- **Previsto × feito:** solicitações concluídas aparecem ligadas ao selo do serviço; as em andamento ficam à parte, rotuladas como não executadas; as canceladas nunca entram. O plano mostra a última execução registrada separada da próxima data prevista. Orçamento aprovado aparece como orçamento, e o total de gastos soma só os serviços registrados.
+- **Opcionais:** valores (gastos e orçamentos aprovados) e dados de identificação (endereço, matrícula e áreas) só entram se o proprietário escolher. As solicitações em andamento entram por padrão e podem ser deixadas de fora.
+- **Emissão:** o PDF é gerado no servidor (pdfkit) e guardado como foi emitido. Ele leva um código e um QR que abrem `/verificar/<código>`, uma página pública que refaz a verificação da corrente e mostra o que mudou desde a emissão. A página mostra o perfil do imóvel, os serviços, as solicitações e o plano da fotografia da emissão (manifesto versão 2), nunca valores. Dossiês antigos (versão 1) continuam conferindo.
 - **Validade:** o link vale 30, 90 ou 365 dias e pode ser prorrogado ou revogado. O proprietário também pode liberar os arquivos (notas, manuais, documentos) para quem tem o link.
 - **Limite:** a geração é limitada a 10 por hora por imóvel.
 

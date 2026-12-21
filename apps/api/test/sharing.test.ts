@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import {
   addDays,
+  formatMoney,
   canonicalJson,
   defaultFeatures,
   todayIn,
@@ -460,7 +461,7 @@ describe('dossiê', () => {
     // Qualquer pessoa com o manifesto recalcula a mesma impressão digital.
     expect(sha256(canonicalJson(manifest))).toBe(hash);
     expect(manifest).toMatchObject({
-      version: 1,
+      version: 2,
       issuedAt: dossier.createdAt,
       records: { count: 1, headHash: dossier.headHash },
       ownership: [{ kind: 'registered' }],
@@ -545,7 +546,7 @@ describe('dossiê', () => {
     for (const expected of [
       'O imóvel e seus proprietários',
       'Cadastro no Zelo',
-      'Documentos do imóvel',
+      'Documentação',
       'Habite-se da prefeitura',
       '(vencido)',
       `sha ${sha256(PDF).slice(0, 16)}`,
@@ -560,7 +561,7 @@ describe('dossiê', () => {
       expect(text, expected).toContain(expected);
     }
     // A manutenção de rotina fica só no histórico, não na lista de reformas.
-    const reformas = text.slice(text.indexOf('Reformas, instalações e trocas'), text.indexOf('Histórico de serviços'));
+    const reformas = text.slice(text.indexOf('Reformas, instalações e trocas'), text.indexOf('Todos os serviços selados'));
     expect(reformas).toContain('Reforma da cozinha');
     expect(reformas).not.toContain('Limpeza de calhas');
     expect(text).not.toContain('Hortênsias');
@@ -580,6 +581,67 @@ describe('dossiê', () => {
     const fullManifest = (await owner.get(`/api/dossiers/${full.id}/manifest`)).json();
     expect(fullManifest.intact).toBe(true);
     expect(fullManifest.manifest.identity).toMatchObject({ registryNumber: '78.910', postalCode: '12460-000' });
+  });
+
+  it('solicitações e plano: concluída ligada ao selo, em andamento à parte, cancelada fora e sem valores na página', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const provider = (await owner.post(`${p}/providers`, { name: 'João Encanador' })).json().provider;
+    const newIssue = async (title: string) =>
+      (await owner.post(`${p}/issues`, { title, category: 'hydraulic' })).json().issue as { id: string };
+
+    // Concluída com orçamento aprovado de R$ 200 e gasto efetivo de R$ 180.
+    const done = await newIssue('Vazamento na pia');
+    const quoted = (await owner.post(`/api/issues/${done.id}/quotes`, { providerId: provider.id, amountCents: 20000 })).json().issue;
+    await owner.post(`/api/issues/${done.id}/quotes/${quoted.quoteList[0].id}/approve`);
+    expect((await owner.post(`/api/issues/${done.id}/resolve`, { performedOn: today, costCents: 18000 })).statusCode).toBe(201);
+    await sealPendingRecords(t.db, 0);
+    // Em andamento e cancelada.
+    const open = await newIssue('Portão travando');
+    await owner.patch(`/api/issues/${open.id}`, { scheduledOn: addDays(today, 5) });
+    const canceled = await newIssue('Pintura da fachada');
+    await owner.post(`/api/issues/${canceled.id}/cancel`, { reason: 'Desistimos' });
+
+    const withCosts = (await owner.post(`${p}/dossiers`, { includePhotos: false, includeCosts: true })).json().dossier;
+    const text = pdfPlainText((await owner.get(`/api/dossiers/${withCosts.id}/pdf`)).rawPayload);
+    const requests = text.slice(text.indexOf('SEÇÃO 04'), text.indexOf('SEÇÃO 05'));
+    expect(requests).toContain('Vazamento na pia');
+    expect(requests).toContain('Selo #1');
+    expect(requests).toContain(formatMoney(20000));
+    expect(requests).toContain('Orçamento aprovado é o valor combinado');
+    expect(requests).toContain('Portão travando');
+    expect(text).not.toContain('Pintura da fachada');
+    // O total de gastos soma o serviço (R$ 180), nunca o orçamento.
+    expect(text).toContain(`Total registrado em serviços: ${formatMoney(18000)}`);
+    for (const expected of ['Conteúdo deste dossiê', 'Estado documental', 'Plano de manutenção', 'Manutenções realizadas', 'PREVISTA']) {
+      expect(text, expected).toContain(expected);
+    }
+
+    // Sem valores e sem as em andamento.
+    const plain = (await owner.post(`${p}/dossiers`, { includePhotos: false, includeOpenRequests: false })).json().dossier;
+    const plainText = pdfPlainText((await owner.get(`/api/dossiers/${plain.id}/pdf`)).rawPayload);
+    expect(plainText).toContain('Vazamento na pia');
+    expect(plainText).not.toContain('Portão travando');
+    expect(plainText).not.toContain(formatMoney(20000));
+    expect(plainText).toContain('não foram incluídas nesta emissão');
+
+    // A página pública mostra as solicitações e o plano da emissão, sem valores nem prestador do orçamento.
+    const anon = await t.client();
+    await owner.post(`/api/issues/${open.id}/cancel`, { reason: 'Resolvido pelo síndico' });
+    const pub = (await anon.get(`/api/public/dossiers/${withCosts.code}`)).json().dossier;
+    expect(pub.content.intact).toBe(true);
+    expect(pub.content.openRequestsIncluded).toBe(true);
+    expect(pub.content.requests).toEqual([
+      expect.objectContaining({ title: 'Vazamento na pia', status: 'done', recordSeq: 1, now: 'done' }),
+      expect.objectContaining({ title: 'Portão travando', status: 'open', scheduledOn: addDays(today, 5), now: 'canceled' }),
+    ]);
+    expect(pub.content.plan.length).toBeGreaterThan(0);
+    expect(pub.content.profile).toMatchObject({ kind: 'house' });
+    const json = JSON.stringify(pub);
+    // O prestador do serviço já aparece na lista de serviços selados; o que não pode sair são valores e canceladas.
+    for (const secret of ['20000', '18000', 'amountCents', 'Desistimos', 'Pintura da fachada']) {
+      expect(json, secret).not.toContain(secret);
+    }
   });
 
   it('o link vence, pode ser prorrogado e conta as visitas de quem não tem acesso', async () => {

@@ -307,6 +307,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
   const [includeCosts, setIncludeCosts] = useState(false);
   const [includePhotos, setIncludePhotos] = useState(true);
   const [includeIdentity, setIncludeIdentity] = useState(false);
+  const [includeOpenRequests, setIncludeOpenRequests] = useState(true);
   const [validDays, setValidDays] = useState<Validity>(DEFAULT_DOSSIER_VALIDITY);
   const [allowFiles, setAllowFiles] = useState(false);
   const [created, setCreated] = useState<Dossier | null>(null);
@@ -316,7 +317,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
 
   async function generate() {
     try {
-      const dossier = await create.mutateAsync({ includeCosts, includePhotos, includeIdentity, validDays, allowFiles });
+      const dossier = await create.mutateAsync({ includeCosts, includePhotos, includeIdentity, includeOpenRequests, validDays, allowFiles });
       setCreated(dossier);
       toast.success('Dossiê gerado.');
     } catch (err) {
@@ -374,9 +375,28 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
               onChange={(e) => setIncludePhotos(e.target.checked)}
             />
             <Checkbox
-              label="Incluir valores gastos"
+              label={
+                <>
+                  <span className="block">Incluir valores</span>
+                  <span className="block text-[13px] text-stone-500">
+                    Gastos dos serviços e orçamentos aprovados, só no PDF. A página de verificação nunca mostra valores.
+                  </span>
+                </>
+              }
               checked={includeCosts}
               onChange={(e) => setIncludeCosts(e.target.checked)}
+            />
+            <Checkbox
+              label={
+                <>
+                  <span className="block">Incluir solicitações em andamento</span>
+                  <span className="block text-[13px] text-stone-500">
+                    Aparecem separadas dos serviços feitos. As concluídas entram sempre; as canceladas, nunca.
+                  </span>
+                </>
+              }
+              checked={includeOpenRequests}
+              onChange={(e) => setIncludeOpenRequests(e.target.checked)}
             />
             <Checkbox
               label={

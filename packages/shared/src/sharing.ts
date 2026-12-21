@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { emailSchema } from './auth';
-import type { Category } from './catalog';
-import type { IsoDate } from './dates';
+import type { Category, PropertyKind } from './catalog';
+import type { IntervalUnit, IsoDate } from './dates';
+import type { IssueStatus } from './issues';
 import type { DocumentType, DocumentValidity } from './documents';
 import type { MemberRole, PropertyIdentity } from './properties';
 
@@ -132,6 +133,11 @@ export const createDossierInput = z.object({
   includePhotos: z.boolean().default(true),
   /** Endereço, matrícula, inscrição e áreas: dados sensíveis, só entram se o dono pedir. */
   includeIdentity: z.boolean().default(false),
+  /**
+   * Solicitações ainda em andamento (sem valores). As concluídas entram sempre, ligadas ao
+   * serviço; as canceladas nunca.
+   */
+  includeOpenRequests: z.boolean().default(true),
   /** Por quantos dias o código e o link funcionam, contando da emissão. */
   validDays: validDaysSchema.default(DEFAULT_DOSSIER_VALIDITY),
   /** Quem tem o link pode abrir os documentos, notas e manuais fotografados na emissão. */
@@ -180,7 +186,11 @@ export interface OwnershipEvent {
 // Fotografia do dossiê (manifesto)
 // ---------------------------------------------------------------------------
 
-export const DOSSIER_MANIFEST_VERSION = 1;
+/**
+ * 2: acrescenta perfil do imóvel, solicitações e plano de manutenção. São campos opcionais:
+ * um manifesto da versão 1 continua com a mesma impressão digital.
+ */
+export const DOSSIER_MANIFEST_VERSION = 2;
 
 /** Um arquivo como estava na emissão: a impressão digital (SHA-256) prova se mudou depois. */
 export interface ManifestFile {
@@ -213,6 +223,45 @@ export interface ManifestEquipment {
   files: ManifestFile[];
 }
 
+/** Dados gerais do imóvel, sem endereço nem registro (esses ficam em `identity`, opcional). */
+export interface ManifestProfile {
+  kind: PropertyKind;
+  builtYear: number | null;
+  handoverDate: IsoDate | null;
+  /** Chaves de FEATURES, em ordem alfabética. */
+  features: string[];
+  /** Entrada do imóvel no Zelo (ISO 8601). */
+  registeredAt: string;
+}
+
+/**
+ * Uma solicitação como estava na emissão. Sem descrição, valores nem pessoas: o orçamento
+ * aprovado só aparece no PDF, e só com os valores liberados.
+ */
+export interface ManifestRequest {
+  id: string;
+  title: string;
+  category: Category;
+  status: Exclude<IssueStatus, 'canceled'>;
+  requestedOn: IsoDate;
+  /** Dia da conclusão, no fuso de São Paulo. */
+  closedOn: IsoDate | null;
+  scheduledOn: IsoDate | null;
+  /** Número do selo do serviço registrado na conclusão, quando já selado. */
+  recordSeq: number | null;
+}
+
+/** Uma manutenção do plano: a última execução registrada e a próxima data prevista. */
+export interface ManifestPlanTask {
+  id: string;
+  title: string;
+  category: Category;
+  intervalValue: number;
+  intervalUnit: IntervalUnit;
+  lastDoneOn: IsoDate | null;
+  nextDueDate: IsoDate;
+}
+
 /**
  * O que o dossiê continha no momento da emissão, além dos serviços (que já têm a corrente de selos):
  * documentos em vigor, equipamentos com seus arquivos, as fotos impressas e as passagens de dono.
@@ -228,6 +277,12 @@ export interface DossierManifest {
   ownership: OwnershipEvent[];
   /** Só quando o dono escolheu incluir a identificação no dossiê. */
   identity?: PropertyIdentity;
+  /** Versão 2 em diante. */
+  profile?: ManifestProfile;
+  requests?: ManifestRequest[];
+  /** Se as solicitações em andamento entraram (as concluídas entram sempre). */
+  openRequestsIncluded?: boolean;
+  plan?: ManifestPlanTask[];
 }
 
 /** Resumo da fotografia para a lista de dossiês; null nos dossiês emitidos antes dela existir. */
@@ -369,6 +424,12 @@ export interface PublicDossierContent {
   identityChanged: string[];
   /** O que entrou depois da emissão. */
   added: { documents: number; equipment: number; transfers: number };
+  /** Null nos dossiês da versão 1. */
+  profile: ManifestProfile | null;
+  /** Como estavam na emissão; `now` diz como estão hoje (null = removida do Zelo). */
+  requests: (Omit<ManifestRequest, 'id'> & { now: IssueStatus | null })[] | null;
+  openRequestsIncluded: boolean;
+  plan: Omit<ManifestPlanTask, 'id'>[] | null;
 }
 
 export type PublicDossier =

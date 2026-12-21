@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Alert, Card, Logo } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
-import { DossierContent } from '@/features/sharing/public-content';
+import { DossierContent, PlanSection, RequestsSection } from '@/features/sharing/public-content';
 import { publicDossierFileUrl, publicDossierQuery } from '@/features/sharing/queries';
 import { errorMessage } from '@/lib/api';
 import { formatDate } from '@/lib/format';
@@ -309,6 +309,11 @@ export function VerifyDossierPage() {
         )}
       </Card>
 
+      {d.content?.requests && (
+        <RequestsSection requests={d.content.requests} openIncluded={d.content.openRequestsIncluded} />
+      )}
+      {d.content?.plan && <PlanSection plan={d.content.plan} />}
+
       {d.files.length > 0 && <FilesCard code={d.code} files={d.files} />}
 
       <section className="mt-8 text-sm leading-relaxed text-stone-600">
@@ -322,9 +327,9 @@ export function VerifyDossierPage() {
           fiscais e o contato dos prestadores.
         </p>
         <p className="mt-2">
-          Documentos, equipamentos e proprietários não têm selo próprio: na emissão, o Zelo guardou uma fotografia deles,
+          Documentos, equipamentos, solicitações, plano de manutenção e proprietários não têm selo próprio: na emissão, o Zelo guardou uma fotografia deles,
           com a impressão digital de cada arquivo. Esta página compara essa fotografia com o imóvel de hoje e aponta o que
-          mudou, sem mostrar os valores novos.
+          mudou, sem mostrar os valores novos. Valores de serviços e orçamentos nunca aparecem aqui.
         </p>
       </section>
     </Shell>

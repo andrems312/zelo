@@ -22,9 +22,12 @@ import {
   attachments,
   dossiers,
   equipment,
+  issueQuotes,
+  issues,
   maintenanceTasks,
   properties,
   propertyMembers,
+  providers,
   serviceRecords,
   users,
   type AttachmentRow,
@@ -155,7 +158,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const { user } = currentAuth(req);
         const propertyId = req.params.id;
         await requirePropertyRole(db, user.id, propertyId, 'owner');
-        const { includeCosts, includePhotos, includeIdentity, validDays, allowFiles } = req.body;
+        const { includeCosts, includePhotos, includeIdentity, includeOpenRequests, validDays, allowFiles } = req.body;
 
         const recent = await db.$count(
           dossiers,
@@ -189,8 +192,9 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
               .where(inArray(attachments.recordId, ids))
               .orderBy(desc(attachments.createdAt))
           : [];
-        const fileCount = new Map<string, number>();
-        for (const f of files) fileCount.set(f.recordId!, (fileCount.get(f.recordId!) ?? 0) + 1);
+        // Comprovantes de cada serviço, pelo nome, na ordem em que foram juntados.
+        const fileNames = new Map<string, string[]>();
+        for (const f of [...files].reverse()) fileNames.set(f.recordId!, [...(fileNames.get(f.recordId!) ?? []), f.filename]);
 
         const photos: { data: Buffer; caption: string }[] = [];
         const photoFiles: (AttachmentRow & { recordId: string })[] = [];
@@ -220,7 +224,25 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           records: { count: head?.sealSeq ?? 0, headHash: head?.sealHash ?? null },
           photos: photoFiles,
           identity: includeIdentity ? propertyIdentity(property) : undefined,
+          includeOpenRequests,
         });
+        // Orçamento aprovado: só no PDF, só com os valores liberados, e nunca somado como gasto.
+        const requestIds = (manifest.requests ?? []).map((r) => r.id);
+        const approvedQuotes =
+          includeCosts && requestIds.length
+            ? await db
+                .select({ issueId: issueQuotes.issueId, amountCents: issueQuotes.amountCents, providerName: providers.name })
+                .from(issueQuotes)
+                .leftJoin(providers, eq(providers.id, issueQuotes.providerId))
+                .where(and(inArray(issueQuotes.issueId, requestIds), eq(issueQuotes.status, 'approved')))
+            : [];
+        const requestOf = ids.length
+          ? await db
+              .select({ recordId: issues.recordId, title: issues.title })
+              .from(issues)
+              .where(and(eq(issues.propertyId, propertyId), inArray(issues.recordId, ids)))
+          : [];
+        const requestTitle = new Map(requestOf.map((r) => [r.recordId!, r.title]));
         const fingerprint = manifestHash(manifest);
         const equipmentNames = new Map(equipmentRows.map((e) => [e.id, e.name]));
         const pdf = await renderDossierPdf({
@@ -233,9 +255,13 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           tasks,
           records: sealed.map((r) => ({
             ...r,
-            attachmentCount: fileCount.get(r.id) ?? 0,
+            attachmentCount: fileNames.get(r.id)?.length ?? 0,
+            attachmentNames: fileNames.get(r.id) ?? [],
             equipmentName: r.equipmentId ? (equipmentNames.get(r.equipmentId) ?? null) : null,
+            requestTitle: requestTitle.get(r.id) ?? null,
           })),
+          approvedQuotes: new Map(approvedQuotes.map((q) => [q.issueId, q])),
+          allowFiles,
           unsealedCount,
           equipment: equipmentRows,
           photos,

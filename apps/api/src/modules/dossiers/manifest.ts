@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import {
   canonicalJson,
   documentValidity,
@@ -12,12 +12,25 @@ import {
   type DossierManifest,
   type ManifestFile,
   type IsoDate,
+  type IssueStatus,
   type ManifestChange,
+  type ManifestRequest,
+  type IntervalUnit,
   type PropertyIdentity,
   type PublicDossierContent,
+  todayIn,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { attachments, equipment, propertyDocuments, type AttachmentRow } from '../../db/schema';
+import {
+  attachments,
+  equipment,
+  issues,
+  maintenanceTasks,
+  properties,
+  propertyDocuments,
+  serviceRecords,
+  type AttachmentRow,
+} from '../../db/schema';
 import { ownershipHistory } from '../sharing/ownership';
 
 /** A impressão digital do manifesto: SHA-256 do JSON canônico, em hexadecimal. */
@@ -53,9 +66,11 @@ export async function buildManifest(
     records: { count: number; headHash: string | null };
     photos: (AttachmentRow & { recordId: string })[];
     identity?: PropertyIdentity;
+    /** Solicitações em andamento entram só se o dono deixar; as concluídas, sempre. */
+    includeOpenRequests: boolean;
   },
 ): Promise<DossierManifest> {
-  const [documents, equipmentRows, ownership] = await Promise.all([
+  const [documents, equipmentRows, ownership, property, requestRows, planRows] = await Promise.all([
     db
       .select()
       .from(propertyDocuments)
@@ -67,7 +82,35 @@ export async function buildManifest(
       .where(eq(equipment.propertyId, propertyId))
       .orderBy(asc(equipment.name), asc(equipment.id)),
     ownershipHistory(db, propertyId),
+    db.query.properties.findFirst({ where: eq(properties.id, propertyId) }),
+    // Cancelada nunca entra: não é serviço feito nem pendência do imóvel.
+    db
+      .select({ issue: issues, recordSeq: serviceRecords.sealSeq, recordVoided: serviceRecords.voidedAt })
+      .from(issues)
+      .leftJoin(serviceRecords, eq(serviceRecords.id, issues.recordId))
+      .where(and(eq(issues.propertyId, propertyId), ne(issues.status, 'canceled')))
+      .orderBy(asc(issues.requestedOn), asc(issues.createdAt), asc(issues.id)),
+    db
+      .select()
+      .from(maintenanceTasks)
+      .where(and(eq(maintenanceTasks.propertyId, propertyId), eq(maintenanceTasks.active, true)))
+      .orderBy(asc(maintenanceTasks.nextDueDate), asc(maintenanceTasks.title), asc(maintenanceTasks.id)),
   ]);
+
+  const requests: ManifestRequest[] = requestRows
+    .filter(({ issue }) => issue.status === 'done' || input.includeOpenRequests)
+    .map(({ issue, recordSeq, recordVoided }) => ({
+      id: issue.id,
+      title: issue.title,
+      category: issue.category as Category,
+      status: issue.status as ManifestRequest['status'],
+      requestedOn: issue.requestedOn,
+      closedOn: issue.status === 'done' && issue.resolvedAt ? todayIn('America/Sao_Paulo', issue.resolvedAt) : null,
+      scheduledOn: issue.status === 'done' ? null : issue.scheduledOn,
+      // Só aponta para o selo se o serviço está dentro deste dossiê (selado até aqui e não anulado).
+      recordSeq:
+        recordSeq !== null && recordSeq <= input.records.count && recordVoided === null ? recordSeq : null,
+    }));
 
   const docIds = documents.map((d) => d.id);
   const equipmentIds = equipmentRows.map((e) => e.id);
@@ -110,6 +153,24 @@ export async function buildManifest(
     photos: input.photos.map((p) => ({ ...toFile(p), recordId: p.recordId })),
     ownership,
     ...(input.identity ? { identity: input.identity } : {}),
+    profile: {
+      kind: property!.kind,
+      builtYear: property!.builtYear,
+      handoverDate: property!.handoverDate,
+      features: [...property!.features].sort(),
+      registeredAt: ownership[0]?.at ?? property!.createdAt.toISOString(),
+    },
+    requests,
+    openRequestsIncluded: input.includeOpenRequests,
+    plan: planRows.map((t) => ({
+      id: t.id,
+      title: t.title,
+      category: t.category as Category,
+      intervalValue: t.intervalValue,
+      intervalUnit: t.intervalUnit as IntervalUnit,
+      lastDoneOn: t.lastDoneOn,
+      nextDueDate: t.nextDueDate,
+    })),
   };
 }
 
@@ -140,7 +201,8 @@ export async function compareManifest(
     ...manifest.documents.flatMap((d) => d.files.map((f) => f.id)),
     ...manifest.equipment.flatMap((e) => e.files.map((f) => f.id)),
   ];
-  const [docs, equipmentRows, files, ownership] = await Promise.all([
+  const requestIds = manifest.requests?.map((r) => r.id) ?? [];
+  const [docs, equipmentRows, files, ownership, requestsNow] = await Promise.all([
     db.select().from(propertyDocuments).where(eq(propertyDocuments.propertyId, propertyId)),
     db.select().from(equipment).where(eq(equipment.propertyId, propertyId)),
     fileIds.length
@@ -150,7 +212,14 @@ export async function compareManifest(
           .where(and(eq(attachments.propertyId, propertyId), inArray(attachments.id, fileIds)))
       : Promise.resolve([]),
     ownershipHistory(db, propertyId),
+    requestIds.length
+      ? db
+          .select({ id: issues.id, status: issues.status })
+          .from(issues)
+          .where(and(eq(issues.propertyId, propertyId), inArray(issues.id, requestIds)))
+      : Promise.resolve([]),
   ]);
+  const requestStatus = new Map(requestsNow.map((r) => [r.id, r.status as IssueStatus]));
   const docById = new Map(docs.map((d) => [d.id, d]));
   const equipmentById = new Map(equipmentRows.map((e) => [e.id, e]));
   const shaById = new Map(files.map((f) => [f.id, f.sha256]));
@@ -222,5 +291,9 @@ export async function compareManifest(
       equipment: equipmentRows.filter((e) => !e.retiredOn && !inManifest.has(e.id)).length,
       transfers: Math.max(0, ownership.length - manifest.ownership.length),
     },
+    profile: manifest.profile ?? null,
+    requests: manifest.requests?.map(({ id, ...r }) => ({ ...r, now: requestStatus.get(id) ?? null })) ?? null,
+    openRequestsIncluded: manifest.openRequestsIncluded ?? false,
+    plan: manifest.plan?.map(({ id: _id, ...t }) => t) ?? null,
   };
 }
