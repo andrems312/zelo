@@ -211,7 +211,23 @@ export interface FinanceSummary {
 
 export const DOSSIERS_PER_HOUR = 10;
 
-/** Prazos do link de verificação, em dias; null = sem prazo. */
+/** Validade máxima de um dossiê: o link e o código funcionam até 5 anos depois da emissão. */
+export const DOSSIER_MAX_VALIDITY_YEARS = 5;
+
+/**
+ * Limite de validade a partir da emissão. Num 29 de fevereiro, o limite cai no último dia de
+ * fevereiro (como o `interval '5 years'` do Postgres usado na migração dos dossiês antigos).
+ */
+export function dossierValidityLimit(issuedAt: Date): Date {
+  const y = issuedAt.getUTCFullYear() + DOSSIER_MAX_VALIDITY_YEARS;
+  const m = issuedAt.getUTCMonth();
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  const out = new Date(issuedAt.getTime());
+  out.setUTCFullYear(y, m, Math.min(issuedAt.getUTCDate(), lastDay));
+  return out;
+}
+
+/** Prazos do link de verificação, em dias; null = o máximo (5 anos desde a emissão). */
 export const DOSSIER_VALIDITY_DAYS = [30, 90, 365] as const;
 export type DossierValidityDays = (typeof DOSSIER_VALIDITY_DAYS)[number];
 export const DOSSIER_VALIDITY_LABEL: Record<DossierValidityDays, string> = { 30: '30 dias', 90: '90 dias', 365: '1 ano' };
@@ -231,7 +247,7 @@ export const createDossierInput = z.object({
    * serviço; as canceladas nunca.
    */
   includeOpenRequests: z.boolean().default(true),
-  /** Por quantos dias o código e o link funcionam, contando da emissão. */
+  /** Por quantos dias o código e o link funcionam, contando da emissão; null = o máximo de 5 anos. */
   validDays: validDaysSchema.default(DEFAULT_DOSSIER_VALIDITY),
   /** Quem tem o link pode abrir os documentos, notas e manuais fotografados na emissão. */
   allowFiles: z.boolean().default(false),
@@ -438,8 +454,8 @@ export interface Dossier {
   createdByName: string | null;
   revokedAt: string | null;
   manifest: DossierManifestSummary | null;
-  /** Null = sem prazo. */
-  expiresAt: string | null;
+  /** Até quando o link funciona: no máximo 5 anos depois da emissão. */
+  expiresAt: string;
   allowFiles: boolean;
   /** Aberturas da página de verificação por quem não tem acesso ao imóvel. */
   views: { count: number; lastAt: string | null };
@@ -447,7 +463,7 @@ export interface Dossier {
 }
 
 export function dossierExpired(d: Pick<Dossier, 'expiresAt'>, now = new Date()) {
-  return d.expiresAt !== null && new Date(d.expiresAt).getTime() <= now.getTime();
+  return new Date(d.expiresAt).getTime() <= now.getTime();
 }
 
 export interface PublicDossierRecord {
@@ -536,11 +552,46 @@ export interface PublicDossierContent {
   comparedUntil: string | null;
 }
 
-export type PublicDossier =
-  | { status: 'revoked'; code: string; createdAt: string; revokedAt: string }
-  | { status: 'expired'; code: string; createdAt: string; expiredAt: string }
-  | {
-      status: 'active';
+/**
+ * Estado de um código de dossiê:
+ * - `active`: válido e com o conteúdo disponível;
+ * - `revoked`: o proprietário revogou;
+ * - `expired`: o prazo do link terminou;
+ * - `removed`: o imóvel foi excluído do Zelo; sobra só o registro de autenticidade.
+ */
+export type DossierState = 'active' | 'revoked' | 'expired' | 'removed';
+
+/**
+ * Camada de autenticidade: o que o Zelo pode afirmar sobre o código mesmo sem o conteúdo.
+ * Não traz imóvel, nomes nem endereço.
+ */
+export interface DossierAuthenticity {
+  code: string;
+  issuedAt: string;
+  state: DossierState;
+  revokedAt: string | null;
+  expiresAt: string | null;
+  removedAt: string | null;
+  recordsCount: number;
+  /** Selo do último serviço incluído; null se ainda não havia serviços selados. */
+  headHash: string | null;
+  /** Impressão digital da fotografia do conteúdo; null nos dossiês anteriores a ela. */
+  manifestHash: string | null;
+  /**
+   * SHA-256 do PDF, para conferir no navegador uma cópia recebida. `emission`: registrado na
+   * emissão; `backfill`: registrado depois, a partir do arquivo guardado no Zelo naquela data.
+   */
+  pdf: { sha256: string; source: 'emission' | 'backfill'; recordedAt: string } | null;
+}
+
+/** Resposta da página pública: a autenticidade sempre; os detalhes só com o dossiê ativo. */
+export interface PublicDossier {
+  authenticity: DossierAuthenticity;
+  details: PublicDossierDetails | null;
+}
+
+/** Camada de conteúdo, só enquanto o dossiê está ativo e o imóvel existe. */
+export type PublicDossierDetails = {
       code: string;
       createdAt: string;
       /** Como estava na emissão. Null nos dossiês antigos emitidos antes de uma transferência. */

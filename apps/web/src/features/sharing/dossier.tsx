@@ -70,7 +70,7 @@ function ValidityOptions() {
           {DOSSIER_VALIDITY_LABEL[d]}
         </option>
       ))}
-      <option value="none">Sem prazo</option>
+      <option value="none">Máximo (5 anos desde a emissão)</option>
     </>
   );
 }
@@ -113,11 +113,7 @@ function LinkLine({ dossier }: { dossier: Dossier }) {
       <Eye className="size-3.5 shrink-0 text-brand-700" aria-hidden />
       <span>
         <span className={cn('whitespace-nowrap', expired && 'font-medium text-red-700')}>
-          {expired
-            ? `link vencido em ${formatDate(dossier.expiresAt!)}`
-            : dossier.expiresAt
-              ? `link válido até ${formatDate(dossier.expiresAt)}`
-              : 'link sem prazo'}
+          {expired ? `link vencido em ${formatDate(dossier.expiresAt)}` : `link válido até ${formatDate(dossier.expiresAt)}`}
         </span>
         {parts.map((part) => (
           <Fragment key={part}>
@@ -130,18 +126,14 @@ function LinkLine({ dossier }: { dossier: Dossier }) {
   );
 }
 
-/** Prorrogar o link (o prazo conta a partir de hoje) e liberar ou fechar os arquivos. */
+/** Prorrogar o link (o prazo conta a partir de hoje, até 5 anos desde a emissão) e liberar ou fechar os arquivos. */
 function LinkSettingsDialog({ dossier, open, onClose }: { dossier: Dossier; open: boolean; onClose: () => void }) {
   const toast = useToast();
   const update = useUpdateDossier(dossier.id);
   const [validity, setValidity] = useState<'keep' | string>('keep');
   const [allowFiles, setAllowFiles] = useState(dossier.allowFiles);
   const expired = dossierExpired(dossier);
-  const current = expired
-    ? `vencido em ${formatDate(dossier.expiresAt!)}`
-    : dossier.expiresAt
-      ? `até ${formatDate(dossier.expiresAt)}`
-      : 'sem prazo';
+  const current = expired ? `vencido em ${formatDate(dossier.expiresAt)}` : `até ${formatDate(dossier.expiresAt)}`;
 
   return (
     <Dialog
@@ -414,7 +406,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
           <div className="space-y-3 rounded-lg bg-stone-50 p-4">
             <SelectField
               label="Prazo do código e do link"
-              hint="Depois do prazo, a página de verificação só informa que o dossiê venceu. Dá para prorrogar."
+              hint="Depois do prazo, a página de verificação só confirma a emissão e informa que o link venceu. Dá para prorrogar até 5 anos desde a emissão."
               value={validDays === null ? 'none' : String(validDays)}
               onChange={(e) => setValidDays(toValidity(e.target.value))}
             >

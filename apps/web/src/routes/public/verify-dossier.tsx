@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, CheckCircle2, Clock, Download, FileText, Image, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
-import { CATEGORIES, formatDossierCode, normalizeDossierCode, type PublicDossierFile } from '@zelo/shared';
+import { Archive, Ban, CheckCircle2, Clock, Download, FileCheck2, FileText, Image, Search, ShieldAlert, ShieldCheck, Upload } from 'lucide-react';
+import { CATEGORIES, formatDossierCode, normalizeDossierCode, type DossierAuthenticity, type PublicDossierFile } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Alert, Card, Logo } from '@/components/ui/misc';
@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { DossierContent, PlanSection, RequestsSection } from '@/features/sharing/public-content';
 import { publicDossierFileUrl, publicDossierQuery } from '@/features/sharing/queries';
 import { errorMessage } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/format';
 import { formatBytes } from '@/lib/image';
 
@@ -148,6 +149,206 @@ function FilesCard({ code, files }: { code: string; files: PublicDossierFile[] }
   );
 }
 
+/** Revogado, vencido ou removido: o Zelo ainda confirma a emissão, mas não mostra o conteúdo. */
+function InactiveHeader({ authenticity: a }: { authenticity: DossierAuthenticity }) {
+  const code = <span className="font-mono font-semibold">{formatDossierCode(a.code)}</span>;
+  const issued = formatDate(a.issuedAt);
+  const view =
+    a.state === 'revoked'
+      ? {
+          Icon: Ban,
+          tone: 'text-red-600',
+          title: 'Este dossiê foi revogado',
+          body: (
+            <>
+              O dossiê {code}, emitido pelo Zelo em {issued}, foi revogado pelo proprietário
+              {a.revokedAt ? ` em ${formatDate(a.revokedAt)}` : ''}. Não use este documento como referência; peça um
+              dossiê atualizado.
+            </>
+          ),
+        }
+      : a.state === 'removed'
+        ? {
+            Icon: Archive,
+            tone: 'text-stone-500',
+            title: 'O imóvel deste dossiê saiu do Zelo',
+            body: (
+              <>
+                O dossiê {code} foi emitido pelo Zelo em {issued}. O imóvel foi excluído
+                {a.removedAt ? ` em ${formatDate(a.removedAt)}` : ''}, e o conteúdo não está mais disponível. Ainda dá
+                para conferir se o PDF que você tem é o que foi emitido.
+              </>
+            ),
+          }
+        : {
+            Icon: Clock,
+            tone: 'text-amber-600',
+            title: 'O prazo deste dossiê terminou',
+            body: (
+              <>
+                O dossiê {code}, emitido pelo Zelo em {issued}, podia ser conferido até{' '}
+                {a.expiresAt ? formatDate(a.expiresAt) : '—'}. Peça ao proprietário que prorrogue o prazo ou envie um
+                dossiê atualizado.
+              </>
+            ),
+          };
+  return (
+    <div className="flex items-start gap-4">
+      <view.Icon className={cn('mt-1 size-9 shrink-0', view.tone)} aria-hidden />
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-stone-900">{view.title}</h1>
+        <p className="mt-2 leading-relaxed text-stone-600">{view.body}</p>
+      </div>
+    </div>
+  );
+}
+
+const shortHash = (h: string) => `${h.slice(0, 12)}…${h.slice(-8)}`;
+
+/** O que o registro de autenticidade guarda: datas e impressões digitais, sem dados do imóvel. */
+function AuthenticityFacts({ authenticity: a }: { authenticity: DossierAuthenticity }) {
+  return (
+    <Card className="mt-6 p-5 sm:p-6">
+      <h2 className="font-semibold text-stone-900">Registro da emissão</h2>
+      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+        <div>
+          <dt className="text-stone-500">Emitido em</dt>
+          <dd className="font-medium text-stone-900">{formatDate(a.issuedAt)}</dd>
+        </div>
+        <div>
+          <dt className="text-stone-500">Serviços selados incluídos</dt>
+          <dd className="font-medium text-stone-900">{a.recordsCount}</dd>
+        </div>
+        {a.headHash && (
+          <div>
+            <dt className="text-stone-500">Selo do último serviço</dt>
+            <dd className="font-mono text-xs break-all text-stone-900">{shortHash(a.headHash)}</dd>
+          </div>
+        )}
+        {a.manifestHash && (
+          <div>
+            <dt className="text-stone-500">Impressão digital do conteúdo</dt>
+            <dd className="font-mono text-xs break-all text-stone-900">{shortHash(a.manifestHash)}</dd>
+          </div>
+        )}
+      </dl>
+    </Card>
+  );
+}
+
+async function sha256Hex(file: File) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const MAX_CHECK_BYTES = 80 * 1024 * 1024;
+
+/**
+ * Conferência local: o navegador calcula o SHA-256 do PDF escolhido e compara com o registrado.
+ * O arquivo não sai do aparelho.
+ */
+function PdfCheck({ authenticity: a }: { authenticity: DossierAuthenticity }) {
+  const [result, setResult] = useState<
+    { kind: 'match' | 'mismatch'; name: string } | { kind: 'error'; message: string } | { kind: 'busy' } | null
+  >(null);
+  const [dragging, setDragging] = useState(false);
+  const expected = a.pdf;
+  const secure = typeof window !== 'undefined' && window.isSecureContext && Boolean(globalThis.crypto?.subtle);
+
+  async function check(file: File | undefined) {
+    if (!file || !expected) return;
+    if (file.size > MAX_CHECK_BYTES) return setResult({ kind: 'error', message: 'Arquivo grande demais para ser um dossiê do Zelo.' });
+    setResult({ kind: 'busy' });
+    try {
+      const hash = await sha256Hex(file);
+      setResult({ kind: hash === expected.sha256 ? 'match' : 'mismatch', name: file.name });
+    } catch {
+      setResult({ kind: 'error', message: 'Não foi possível ler o arquivo.' });
+    }
+  }
+
+  return (
+    <Card className="mt-6 p-5 sm:p-6">
+      <h2 className="flex items-center gap-2 font-semibold text-stone-900">
+        <FileCheck2 className="size-4 text-brand-700" aria-hidden /> Conferir o PDF que você recebeu
+      </h2>
+      {!expected ? (
+        <p className="mt-2 text-sm leading-relaxed text-stone-600">
+          Este dossiê é anterior à conferência do PDF. Confira o código, a data de emissão e os selos.
+        </p>
+      ) : !secure ? (
+        <p className="mt-2 text-sm leading-relaxed text-stone-600">
+          A conferência precisa de uma conexão segura (endereço com https). Abra esta página pelo endereço oficial.
+        </p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm leading-relaxed text-stone-600">
+            Escolha o arquivo: o seu navegador calcula a impressão digital (SHA-256) e compara com a registrada pelo Zelo.
+            O arquivo não é enviado.
+          </p>
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              void check(e.dataTransfer.files[0]);
+            }}
+            className={cn(
+              'mt-4 flex cursor-pointer flex-col items-center gap-1 rounded-xl border-2 border-dashed px-4 py-6 text-center text-sm transition-colors',
+              dragging ? 'border-brand-500 bg-brand-50' : 'border-stone-300 hover:border-stone-400',
+            )}
+          >
+            <Upload className="size-5 text-stone-500" aria-hidden />
+            <span className="font-medium text-stone-800">Arraste o PDF aqui ou clique para escolher</span>
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              className="sr-only"
+              aria-label="PDF do dossiê para conferir"
+              onChange={(e) => {
+                void check(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          <div aria-live="polite">
+            {result?.kind === 'busy' && <p className="mt-3 text-sm text-stone-500">Calculando…</p>}
+            {result?.kind === 'match' && (
+              <Alert tone="success" className="mt-4" title="O arquivo é idêntico ao PDF emitido">
+                “{result.name}” tem exatamente a mesma impressão digital do PDF emitido pelo Zelo com este código.
+              </Alert>
+            )}
+            {result?.kind === 'mismatch' && (
+              <Alert tone="error" className="mt-4" title="Este não é o PDF emitido com este código">
+                “{result.name}” é diferente: pode ter sido alterado depois da emissão ou ser de outro dossiê.
+              </Alert>
+            )}
+            {result?.kind === 'error' && (
+              <Alert tone="error" className="mt-4">
+                {result.message}
+              </Alert>
+            )}
+          </div>
+          <p className="mt-3 text-xs leading-relaxed text-stone-500">
+            {expected.source === 'backfill'
+              ? `Impressão digital registrada em ${formatDate(expected.recordedAt)}, depois da emissão, a partir do arquivo guardado no Zelo.`
+              : 'Impressão digital registrada na emissão.'}{' '}
+            <span className="font-mono break-all">{shortHash(expected.sha256)}</span>
+          </p>
+        </>
+      )}
+      <p className="mt-3 text-xs leading-relaxed text-stone-500">
+        A conferência mostra se o arquivo é igual ao que o Zelo gerou. Não é assinatura digital nem certificação
+        (ICP-Brasil), e não comprova que as informações declaradas pelos proprietários são verdadeiras.
+      </p>
+    </Card>
+  );
+}
+
 export function VerifyDossierPage() {
   const { code } = useParams({ from: '/verificar/$code' });
   const query = useQuery(publicDossierQuery(code));
@@ -176,39 +377,13 @@ export function VerifyDossierPage() {
     );
   }
 
-  const d = query.data;
-  if (d.status === 'revoked') {
+  const { authenticity: a, details: d } = query.data;
+  if (!d) {
     return (
       <Shell>
-        <div className="flex items-start gap-4">
-          <Ban className="mt-1 size-9 shrink-0 text-red-600" aria-hidden />
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-stone-900">Este dossiê foi revogado</h1>
-            <p className="mt-2 leading-relaxed text-stone-600">
-              O dossiê <span className="font-mono font-semibold">{formatDossierCode(d.code)}</span>, emitido em{' '}
-              {formatDate(d.createdAt)}, foi revogado pelo proprietário em {formatDate(d.revokedAt)}. Não use este documento
-              como referência; peça um dossiê atualizado.
-            </p>
-          </div>
-        </div>
-      </Shell>
-    );
-  }
-
-  if (d.status === 'expired') {
-    return (
-      <Shell>
-        <div className="flex items-start gap-4">
-          <Clock className="mt-1 size-9 shrink-0 text-amber-600" aria-hidden />
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-stone-900">O prazo deste dossiê terminou</h1>
-            <p className="mt-2 leading-relaxed text-stone-600">
-              O dossiê <span className="font-mono font-semibold">{formatDossierCode(d.code)}</span>, emitido em{' '}
-              {formatDate(d.createdAt)}, podia ser conferido até {formatDate(d.expiredAt)}. Peça ao proprietário que
-              prorrogue o prazo ou envie um dossiê atualizado.
-            </p>
-          </div>
-        </div>
+        <InactiveHeader authenticity={a} />
+        <AuthenticityFacts authenticity={a} />
+        <PdfCheck authenticity={a} />
       </Shell>
     );
   }
@@ -259,9 +434,11 @@ export function VerifyDossierPage() {
         </div>
         <div>
           <dt className="text-[13px] text-stone-500">Pode ser conferido</dt>
-          <dd className="font-semibold text-stone-900">{d.expiresAt ? `até ${formatDate(d.expiresAt)}` : 'sem prazo'}</dd>
+          <dd className="font-semibold text-stone-900">{d.expiresAt ? `até ${formatDate(d.expiresAt)}` : '—'}</dd>
         </div>
       </dl>
+
+      <PdfCheck authenticity={a} />
 
       {d.ownerChangedAt && (
         <Alert tone="info" title="O imóvel mudou de proprietário depois desta emissão" className="mt-6">

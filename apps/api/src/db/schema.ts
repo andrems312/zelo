@@ -649,8 +649,8 @@ export const dossiers = pgTable(
      */
     manifest: jsonb().$type<DossierManifest>(),
     manifestHash: text(),
-    /** Até quando o código e o link funcionam; null = sem prazo. */
-    expiresAt: timestamp({ withTimezone: true }),
+    /** Até quando o código e o link funcionam: no máximo 5 anos depois da emissão. */
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
     /** Quem tem o link pode abrir os arquivos fotografados na emissão. */
     allowFiles: boolean().notNull().default(false),
     /** Aberturas da página pública por quem não tem acesso ao imóvel. */
@@ -664,6 +664,39 @@ export const dossiers = pgTable(
   (t) => [uniqueIndex('dossiers_code_unique').on(t.code), index('dossiers_property_idx').on(t.propertyId, t.createdAt)],
 );
 
+/**
+ * Registro mínimo de autenticidade de cada dossiê, criado na emissão. É o que a página pública
+ * consulta primeiro: confirma que o código foi emitido pelo Zelo, quando, com quais impressões
+ * digitais (selo do último serviço, fotografia do conteúdo e o PDF), e em que estado está.
+ * Não guarda imóvel, nomes, endereço nem caminho de arquivo, para continuar existindo (por até
+ * 5 anos depois da emissão) mesmo quando o imóvel e o PDF já foram apagados.
+ */
+export const dossierReceipts = pgTable('dossier_receipts', {
+  code: text().primaryKey(),
+  dossierId: uuid()
+    .unique()
+    .references(() => dossiers.id, { onDelete: 'set null' }),
+  issuedAt: timestamp({ withTimezone: true }).notNull(),
+  headHash: text(),
+  manifestHash: text(),
+  recordsCount: integer().notNull(),
+  /** SHA-256 do PDF. `emission`: calculado na emissão; `backfill`: depois, a partir do arquivo guardado. */
+  pdfSha256: text(),
+  pdfSha256Source: text({ enum: ['emission', 'backfill'] }),
+  pdfSha256RecordedAt: timestamp({ withTimezone: true }),
+  /** Quando o dossiê deixou de existir (imóvel excluído definitivamente). */
+  closedAt: timestamp({ withTimezone: true }),
+  /** Estado congelado no fechamento: a revogação e o prazo que valiam. */
+  finalRevokedAt: timestamp({ withTimezone: true }),
+  finalExpiresAt: timestamp({ withTimezone: true }),
+  /** Depois desta data o registro pode ser apagado (5 anos após a emissão). */
+  retainUntil: timestamp({ withTimezone: true }).notNull(),
+}, (t) => [
+  check('dossier_receipts_pdf_source', sql`${t.pdfSha256Source} in ('emission', 'backfill')`),
+  check('dossier_receipts_pdf_complete', sql`(${t.pdfSha256} is null) = (${t.pdfSha256Source} is null)`),
+]);
+
+export type DossierReceiptRow = typeof dossierReceipts.$inferSelect;
 export type PropertyInviteRow = typeof propertyInvites.$inferSelect;
 export type DossierRow = typeof dossiers.$inferSelect;
 export type IssueRow = typeof issues.$inferSelect;

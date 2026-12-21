@@ -51,7 +51,7 @@ export interface DossierData {
   manifest: DossierManifest;
   manifestHash: string;
   /** Até quando o código funciona; null = sem prazo. */
-  expiresAt: Date | null;
+  expiresAt: Date;
   /** Orçamento aprovado de cada solicitação; vazio quando os valores não foram liberados. */
   approvedQuotes: Map<string, { amountCents: number; providerName: string | null }>;
   /** Quem tem o link pode abrir os arquivos na página de verificação. */
@@ -390,7 +390,7 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
     .text(
       text(
         `Emitido em ${brDateTime(d.createdAt)} por ${d.generatedByName}.${
-          d.expiresAt ? ` Verificação disponível até ${brDay(d.expiresAt)}; o proprietário pode prorrogar.` : ''
+          ` Verificação disponível até ${brDay(d.expiresAt)}; o proprietário pode prorrogar até 5 anos depois da emissão.`
         }`,
       ),
       MARGIN,

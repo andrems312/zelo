@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -8,11 +8,14 @@ import {
   DOSSIER_CODE_ALPHABET,
   DOSSIER_CODE_LENGTH,
   DOSSIERS_PER_HOUR,
+  dossierValidityLimit,
   normalizeDossierCode,
   summarizeManifest,
   todayIn,
   updateDossierInput,
+  type DossierAuthenticity,
   type DossierManifest,
+  type PublicDossierDetails,
   type PublicDossierFile,
   type Category,
   type Dossier,
@@ -20,6 +23,7 @@ import {
 } from '@zelo/shared';
 import {
   attachments,
+  dossierReceipts,
   dossiers,
   equipment,
   issueQuotes,
@@ -32,6 +36,7 @@ import {
   serviceRecords,
   users,
   type AttachmentRow,
+  type DossierReceiptRow,
   type DossierRow,
 } from '../../db/schema';
 import type { Db } from '../../db/client';
@@ -76,7 +81,7 @@ function toDossier(row: DossierRow & { createdByName: string | null }): Dossier 
     createdByName: row.createdByName,
     revokedAt: row.revokedAt?.toISOString() ?? null,
     manifest: row.manifest && row.manifestHash ? summarizeManifest(row.manifest, row.manifestHash) : null,
-    expiresAt: row.expiresAt?.toISOString() ?? null,
+    expiresAt: row.expiresAt.toISOString(),
     allowFiles: row.allowFiles,
     views: { count: row.viewCount, lastAt: row.lastViewedAt?.toISOString() ?? null },
     fileDownloads: row.fileDownloads,
@@ -84,7 +89,50 @@ function toDossier(row: DossierRow & { createdByName: string | null }): Dossier 
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const expiresFrom = (from: Date, days: number | null) => (days === null ? null : new Date(from.getTime() + days * DAY_MS));
+/** Prazo do link: `days` a partir de `from`, nunca além de 5 anos da emissão (null = o máximo). */
+function expiresFrom(issuedAt: Date, from: Date, days: number | null) {
+  const limit = dossierValidityLimit(issuedAt);
+  if (days === null) return limit;
+  const wanted = new Date(from.getTime() + days * DAY_MS);
+  return wanted < limit ? wanted : limit;
+}
+
+/** Camada de autenticidade a partir do registro mínimo (e do dossiê, enquanto ele existe). */
+function authenticityOf(receipt: DossierReceiptRow, row: DossierRow | undefined, now = new Date()): DossierAuthenticity {
+  const pdf =
+    receipt.pdfSha256 && receipt.pdfSha256Source
+      ? {
+          sha256: receipt.pdfSha256,
+          source: receipt.pdfSha256Source,
+          recordedAt: (receipt.pdfSha256RecordedAt ?? receipt.issuedAt).toISOString(),
+        }
+      : null;
+  const base = {
+    code: receipt.code,
+    issuedAt: receipt.issuedAt.toISOString(),
+    recordsCount: receipt.recordsCount,
+    headHash: receipt.headHash,
+    manifestHash: receipt.manifestHash,
+    pdf,
+  };
+  if (!row) {
+    // O imóvel foi excluído: o estado ficou congelado no fechamento.
+    return {
+      ...base,
+      state: 'removed',
+      revokedAt: receipt.finalRevokedAt?.toISOString() ?? null,
+      expiresAt: receipt.finalExpiresAt?.toISOString() ?? null,
+      removedAt: receipt.closedAt?.toISOString() ?? null,
+    };
+  }
+  return {
+    ...base,
+    state: publicState(row, now),
+    revokedAt: row.revokedAt?.toISOString() ?? null,
+    expiresAt: row.expiresAt.toISOString(),
+    removedAt: null,
+  };
+}
 
 /** Os arquivos da fotografia, com o documento, equipamento ou serviço a que cada um pertence. */
 function manifestFiles(manifest: DossierManifest, recordTitles: Map<string, string>) {
@@ -102,7 +150,7 @@ function manifestFiles(manifest: DossierManifest, recordTitles: Map<string, stri
 /** O dossiê público só abre se não foi revogado nem venceu. */
 function publicState(row: DossierRow, now = new Date()) {
   if (row.revokedAt) return 'revoked' as const;
-  if (row.expiresAt && row.expiresAt.getTime() <= now.getTime()) return 'expired' as const;
+  if (row.expiresAt.getTime() <= now.getTime()) return 'expired' as const;
   return 'active' as const;
 }
 
@@ -222,7 +270,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const head = sealed.at(-1);
         const code = generateDossierCode();
         const createdAt = new Date();
-        const expiresAt = expiresFrom(createdAt, validDays);
+        const expiresAt = expiresFrom(createdAt, createdAt, validDays);
         const manifest = await buildManifest(db, propertyId, {
           issuedAt: createdAt,
           records: { count: head?.sealSeq ?? 0, headHash: head?.sealHash ?? null },
@@ -279,7 +327,9 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const id = randomUUID();
         const storageKey = `properties/${propertyId}/dossiers/${id}`;
         const stored = await storage.put(storageKey, Readable.from(pdf), MAX_DOSSIER_BYTES);
-        const [row] = await db
+        const pdfSha256 = createHash('sha256').update(pdf).digest('hex');
+        const row = await db.transaction(async (tx) => {
+          const [inserted] = await tx
           .insert(dossiers)
           .values({
             id,
@@ -300,6 +350,21 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
             createdAt,
           })
           .returning();
+          // O registro de autenticidade nasce junto com o dossiê, já com a impressão digital do PDF.
+          await tx.insert(dossierReceipts).values({
+            code,
+            dossierId: id,
+            issuedAt: createdAt,
+            headHash: head?.sealHash ?? null,
+            manifestHash: fingerprint,
+            recordsCount: head?.sealSeq ?? 0,
+            pdfSha256,
+            pdfSha256Source: 'emission',
+            pdfSha256RecordedAt: createdAt,
+            retainUntil: dossierValidityLimit(createdAt),
+          });
+          return inserted;
+        });
         await audit(db, req, 'dossier_created', { userId: user.id, subject: propertyId, metadata: { code } });
         return reply.status(201).send({ dossier: toDossier({ ...row!, createdByName: user.name }) });
       },
@@ -339,17 +404,24 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       return { manifest: item.manifest, hash: item.manifestHash, intact: manifestHash(item.manifest) === item.manifestHash };
     });
 
-    /** Prorrogar o prazo (contado a partir de agora) e liberar ou fechar os arquivos. */
+    /**
+     * Prorrogar o prazo (contado a partir de agora, sem passar de 5 anos da emissão) e liberar
+     * ou fechar os arquivos.
+     */
     scoped.patch('/dossiers/:id', { schema: { params: idParams, body: updateDossierInput } }, async (req) => {
       const { user } = currentAuth(req);
       const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
       const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
       if (item.revokedAt) throw new AppError('CONFLICT', 'Este dossiê foi revogado. Gere um novo.');
       const { validDays, allowFiles } = req.body;
+      const limit = dossierValidityLimit(item.createdAt);
+      if (validDays !== undefined && limit.getTime() <= Date.now()) {
+        throw new AppError('CONFLICT', 'Este dossiê já chegou ao prazo máximo de 5 anos desde a emissão. Gere um novo.');
+      }
       const [updated] = await db
         .update(dossiers)
         .set({
-          ...(validDays !== undefined && { expiresAt: expiresFrom(new Date(), validDays) }),
+          ...(validDays !== undefined && { expiresAt: expiresFrom(item.createdAt, new Date(), validDays) }),
           ...(allowFiles !== undefined && { allowFiles }),
         })
         .where(eq(dossiers.id, item.id))
@@ -388,32 +460,18 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply): Promise<{ dossier: PublicDossier }> => {
       const code = normalizeDossierCode(req.params.code);
-      const row = code ? await db.query.dossiers.findFirst({ where: eq(dossiers.code, code) }) : undefined;
-      if (!row) throw errors.notFound('Não encontramos um dossiê com esse código. Confira se digitou certo.');
+      // A autenticidade vem do registro mínimo, que continua existindo depois que o imóvel sai do Zelo.
+      const receipt = code ? await db.query.dossierReceipts.findFirst({ where: eq(dossierReceipts.code, code) }) : undefined;
+      if (!receipt) throw errors.notFound('Não encontramos um dossiê com esse código. Confira se digitou certo.');
       reply.header('cache-control', 'no-store');
       reply.header('x-robots-tag', 'noindex');
 
-      const state = publicState(row);
-      if (state === 'revoked') {
-        return {
-          dossier: {
-            status: 'revoked',
-            code: row.code,
-            createdAt: row.createdAt.toISOString(),
-            revokedAt: row.revokedAt!.toISOString(),
-          },
-        };
-      }
-      if (state === 'expired') {
-        return {
-          dossier: {
-            status: 'expired',
-            code: row.code,
-            createdAt: row.createdAt.toISOString(),
-            expiredAt: row.expiresAt!.toISOString(),
-          },
-        };
-      }
+      const row = receipt.dossierId
+        ? await db.query.dossiers.findFirst({ where: eq(dossiers.id, receipt.dossierId) })
+        : undefined;
+      const authenticity = authenticityOf(receipt, row);
+      if (!row || authenticity.state !== 'active') return { dossier: { authenticity, details: null } };
+
       if (!(await isMember(db, req.auth?.user.id, row.propertyId))) {
         await db
           .update(dossiers)
@@ -491,9 +549,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         records.length === row.recordsCount &&
         lastHash === row.headHash;
 
-      return {
-        dossier: {
-          status: 'active',
+      const details: PublicDossierDetails = {
           code: row.code,
           createdAt: row.createdAt.toISOString(),
           property: issuedAs,
@@ -502,7 +558,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           intact,
           newerRecords: Math.max(0, total - row.recordsCount),
           ownerChangedAt: frozenAt?.toISOString() ?? null,
-          expiresAt: row.expiresAt?.toISOString() ?? null,
+          expiresAt: row.expiresAt.toISOString(),
           files,
           content:
             row.manifest && row.manifestHash
@@ -525,8 +581,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
             // A anulação acontece depois do selo e não altera o conteúdo selado.
             voided: r.voidedAt !== null,
           })),
-        },
       };
+      return { dossier: { authenticity, details } };
     },
   );
   /**

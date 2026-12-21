@@ -162,6 +162,13 @@
       "when": 1797863144923,
       "tag": "0022_transfer_handover",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797876911506,
+      "tag": "0023_dossier_receipts",
+      "breakpoints": true
     }
   ]
 }

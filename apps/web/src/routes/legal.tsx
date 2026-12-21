@@ -107,7 +107,12 @@ export function PrivacyPage() {
         <li>
           Quem tem o código de um dossiê que você emitiu vê, na página de verificação, o nome, a cidade do imóvel e a lista
           de serviços selados (título, data, categoria e prestador), sem valores. Você pode revogar o dossiê a qualquer
-          momento.
+          momento. O link vale no máximo 5 anos depois da emissão.
+        </li>
+        <li>
+          Para cada dossiê, guardamos um registro mínimo de autenticidade (código, datas e impressões digitais do
+          histórico e do PDF), sem nome, endereço ou dados do imóvel. Ele permite confirmar que um PDF foi emitido pelo
+          Zelo. Na página de verificação, a conferência do PDF é feita no seu aparelho: o arquivo não é enviado.
         </li>
       </ul>
       <h2>O que não fazemos</h2>

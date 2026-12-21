@@ -5,6 +5,7 @@ import {
   addDays,
   formatMoney,
   canonicalJson,
+  dossierValidityLimit,
   defaultFeatures,
   todayIn,
   type FinanceSummary,
@@ -15,10 +16,11 @@ import {
   type PropertyMember,
   type Dossier,
   type PublicDossier,
+  type PublicDossierDetails,
   type ServiceRecord,
   type TransferOverview,
 } from '@zelo/shared';
-import { attachments, dossiers, notifications, propertyInvites, serviceRecords } from '../src/db/schema';
+import { attachments, dossierReceipts, dossiers, notifications, propertyInvites, serviceRecords } from '../src/db/schema';
 import { csvCell } from '../src/modules/finance/routes';
 import { pdfText } from '../src/modules/dossiers/pdf';
 import { sealPendingRecords } from '../src/modules/records/seal';
@@ -464,7 +466,7 @@ describe('transferência', () => {
     await sealPendingRecords(t.db, 0);
 
     const anon = await t.client();
-    const pub = (await anon.get(`/api/public/dossiers/${old.code}`)).json().dossier as Extract<PublicDossier, { status: 'active' }>;
+    const pub = (await anon.get(`/api/public/dossiers/${old.code}`)).json().dossier.details as PublicDossierDetails;
     expect(pub.property.name).toBe('Casa da Praia');
     expect(pub.ownerChangedAt).not.toBeNull();
     expect(pub.newerRecords).toBe(1);
@@ -478,7 +480,7 @@ describe('transferência', () => {
     // O dossiê do novo dono, depois da transferência, compara normalmente.
     const fresh = (await buyer.post(`${p}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
     await buyer.post(`${p}/documents`, { type: 'other', title: 'Laudo novo' });
-    const pubFresh = (await anon.get(`/api/public/dossiers/${fresh.code}`)).json().dossier as Extract<PublicDossier, { status: 'active' }>;
+    const pubFresh = (await anon.get(`/api/public/dossiers/${fresh.code}`)).json().dossier.details as PublicDossierDetails;
     expect(pubFresh.ownerChangedAt).toBeNull();
     expect(pubFresh.property.name).toBe('Casa do Carlos, Rua Nova 10');
     expect(pubFresh.content!.comparedUntil).toBeNull();
@@ -657,8 +659,9 @@ describe('dossiê', () => {
     const formatted = dossier.code.toLowerCase().match(/.{4}/g).join('-');
     const pub = await anon.get(`/api/public/dossiers/${formatted}`);
     expect(pub.statusCode).toBe(200);
-    const body = pub.json().dossier as Extract<PublicDossier, { status: 'active' }>;
-    expect(body).toMatchObject({ status: 'active', intact: true, recordsCount: 2, newerRecords: 0 });
+    expect(pub.json().dossier.authenticity).toMatchObject({ state: 'active', recordsCount: 2 });
+    const body = pub.json().dossier.details as PublicDossierDetails;
+    expect(body).toMatchObject({ intact: true, recordsCount: 2, newerRecords: 0 });
     expect(body.property.name).toBe('Casa da Praia');
     expect(body.records.map((r) => r.seq)).toEqual([1, 2]);
     // A página pública não mostra valores.
@@ -667,13 +670,13 @@ describe('dossiê', () => {
     // Novos serviços depois da emissão não invalidam o dossiê.
     await owner.post(`/api/properties/${propertyId}/records`, { title: 'Novo serviço', category: 'other', performedOn: today });
     await sealPendingRecords(t.db, 0);
-    const later = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
+    const later = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.details;
     expect(later).toMatchObject({ intact: true, newerRecords: 1 });
     expect(later.records).toHaveLength(2);
 
     // Mexer num registro selado (direto no banco) é detectado.
     await t.db.update(serviceRecords).set({ costCents: 1 }).where(eq(serviceRecords.sealSeq, 1));
-    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.intact).toBe(false);
+    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.details.intact).toBe(false);
   });
 
   it('revogar mostra o aviso na verificação; só o dono gera e baixa', async () => {
@@ -688,9 +691,10 @@ describe('dossiê', () => {
     // A resposta traz o mesmo dossiê da lista, com o nome de quem emitiu (regressão: vinha vazio).
     expect(revoked.createdByName).toBe(dossier.createdByName);
     expect(revoked.createdByName).toBeTruthy();
-    const pub = (await (await t.client()).get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
-    expect(pub).toMatchObject({ status: 'revoked', code: dossier.code });
-    expect(pub.property).toBeUndefined();
+    const pub = (await (await t.client()).get(`/api/public/dossiers/${dossier.code}`)).json().dossier as PublicDossier;
+    expect(pub.authenticity).toMatchObject({ state: 'revoked', code: dossier.code, revokedAt: revoked.revokedAt });
+    expect(pub.details).toBeNull();
+    expect(JSON.stringify(pub)).not.toContain('Casa');
 
     expect((await stranger.get('/api/public/dossiers/AAAA-BBBB-CCCC')).statusCode).toBe(404);
     expect((await stranger.get('/api/public/dossiers/nada')).statusCode).toBe(404);
@@ -894,7 +898,7 @@ describe('dossiê', () => {
     // A página pública mostra as solicitações e o plano da emissão, sem valores nem prestador do orçamento.
     const anon = await t.client();
     await owner.post(`/api/issues/${open.id}/cancel`, { reason: 'Resolvido pelo síndico' });
-    const pub = (await anon.get(`/api/public/dossiers/${withCosts.code}`)).json().dossier;
+    const pub = (await anon.get(`/api/public/dossiers/${withCosts.code}`)).json().dossier.details;
     expect(pub.content.intact).toBe(true);
     expect(pub.content.openRequestsIncluded).toBe(true);
     expect(pub.content.requests).toEqual([
@@ -919,15 +923,17 @@ describe('dossiê', () => {
     expect(days).toBeGreaterThan(89.99);
     expect(days).toBeLessThan(90.01);
     expect(dossier).toMatchObject({ allowFiles: false, views: { count: 0, lastAt: null }, fileDownloads: 0 });
-    expect((await owner.post(`${p}/dossiers`, { includePhotos: false, validDays: null })).json().dossier.expiresAt).toBeNull();
+    const longest = (await owner.post(`${p}/dossiers`, { includePhotos: false, validDays: null })).json().dossier as Dossier;
+    expect(longest.expiresAt).toBe(dossierValidityLimit(new Date(longest.createdAt)).toISOString());
     expect((await owner.post(`${p}/dossiers`, { validDays: 7 })).statusCode).toBe(400);
     const text = pdfPlainText((await owner.get(`/api/dossiers/${dossier.id}/pdf`)).rawPayload);
     expect(text).toContain('Verificação disponível até');
 
     // Duas visitas de fora contam; o dono conferindo o próprio link, não.
     const anon = await t.client();
-    const pub = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
-    expect(pub).toMatchObject({ status: 'active', expiresAt: dossier.expiresAt, files: [] });
+    const pub = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier as PublicDossier;
+    expect(pub.authenticity).toMatchObject({ state: 'active', expiresAt: dossier.expiresAt });
+    expect(pub.details).toMatchObject({ expiresAt: dossier.expiresAt, files: [] });
     await anon.get(`/api/public/dossiers/${dossier.code}`);
     await owner.get(`/api/public/dossiers/${dossier.code}`);
     const listed = () =>
@@ -938,9 +944,9 @@ describe('dossiê', () => {
 
     // Vencido: a página só diz que venceu, sem mostrar o imóvel, e não conta visita.
     await t.db.update(dossiers).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(dossiers.id, dossier.id));
-    const expired = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier;
-    expect(expired).toMatchObject({ status: 'expired', code: dossier.code });
-    expect(expired.property).toBeUndefined();
+    const expired = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier as PublicDossier;
+    expect(expired.authenticity).toMatchObject({ state: 'expired', code: dossier.code });
+    expect(expired.details).toBeNull();
     expect((await listed()).views.count).toBe(2);
 
     // Prorrogar conta o prazo a partir de agora.
@@ -948,8 +954,11 @@ describe('dossiê', () => {
     expect(renewed.statusCode).toBe(200);
     const left = (new Date(renewed.json().dossier.expiresAt).getTime() - Date.now()) / 86_400_000;
     expect(left).toBeGreaterThan(29.99);
-    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.status).toBe('active');
-    expect((await owner.patch(`/api/dossiers/${dossier.id}`, { validDays: null })).json().dossier.expiresAt).toBeNull();
+    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.authenticity.state).toBe('active');
+    // "Sem prazo" agora é o máximo: 5 anos contados da emissão, não de hoje.
+    expect((await owner.patch(`/api/dossiers/${dossier.id}`, { validDays: null })).json().dossier.expiresAt).toBe(
+      dossierValidityLimit(new Date(dossier.createdAt)).toISOString(),
+    );
     expect((await owner.patch(`/api/dossiers/${dossier.id}`, {})).statusCode).toBe(400);
 
     // Só o dono altera; revogado não volta.
@@ -978,11 +987,11 @@ describe('dossiê', () => {
     const anon = await t.client();
     const dossier = (await owner.post(`${p}/dossiers`, {})).json().dossier as Dossier;
     const fileUrl = (id: string) => `/api/public/dossiers/${dossier.code}/files/${id}`;
-    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.files).toEqual([]);
+    expect((await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.details.files).toEqual([]);
     expect((await anon.get(fileUrl(docFile.id))).statusCode).toBe(404);
 
     expect((await owner.patch(`/api/dossiers/${dossier.id}`, { allowFiles: true })).json().dossier.allowFiles).toBe(true);
-    const files = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.files;
+    const files = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.details.files;
     expect(files).toEqual([
       expect.objectContaining({ id: docFile.id, group: 'document', context: 'Escritura', name: 'escritura.pdf', available: true }),
       expect.objectContaining({ id: eqFile.id, group: 'equipment', context: 'Bomba da piscina', available: true }),
@@ -1006,7 +1015,7 @@ describe('dossiê', () => {
     // Arquivo apagado ou alterado depois: aparece como indisponível e não é servido.
     expect((await owner.delete(`/api/attachments/${docFile.id}`)).statusCode).toBe(204);
     await t.db.update(attachments).set({ sha256: 'x'.repeat(64) }).where(eq(attachments.id, eqFile.id));
-    const after = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.files;
+    const after = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier.details.files;
     expect(after.map((f: { available: boolean }) => f.available)).toEqual([false, false, true]);
     expect((await anon.get(fileUrl(docFile.id))).statusCode).toBe(404);
     expect((await anon.get(fileUrl(eqFile.id))).statusCode).toBe(404);
@@ -1037,7 +1046,7 @@ describe('dossiê', () => {
     const plain = (await owner.post(`${p}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
     const anon = await t.client();
     const content = async (code: string) =>
-      ((await anon.get(`/api/public/dossiers/${code}`)).json().dossier as Extract<PublicDossier, { status: 'active' }>).content!;
+      ((await anon.get(`/api/public/dossiers/${code}`)).json().dossier.details as PublicDossierDetails).content!;
 
     const fresh = await content(full.code);
     expect(fresh).toMatchObject({
@@ -1105,7 +1114,62 @@ describe('dossiê', () => {
 
     // Dossiês anteriores à fotografia não têm conteúdo para comparar.
     await t.db.update(dossiers).set({ manifest: null, manifestHash: null }).where(eq(dossiers.id, plain.id));
-    expect((await anon.get(`/api/public/dossiers/${plain.code}`)).json().dossier.content).toBeNull();
+    expect((await anon.get(`/api/public/dossiers/${plain.code}`)).json().dossier.details.content).toBeNull();
+  });
+
+  it('o registro de autenticidade guarda o SHA-256 do PDF e responde mesmo sem o imóvel', async () => {
+    const { owner, propertyId } = await sealedHistory();
+    const dossier = (await owner.post(`/api/properties/${propertyId}/dossiers`, {})).json().dossier as Dossier;
+    const pdf = await owner.get(`/api/dossiers/${dossier.id}/pdf`);
+    const anon = await t.client();
+    const pub = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier as PublicDossier;
+    expect(pub.authenticity).toMatchObject({
+      code: dossier.code,
+      issuedAt: dossier.createdAt,
+      state: 'active',
+      recordsCount: 2,
+      headHash: dossier.headHash,
+      manifestHash: dossier.manifest!.hash,
+      removedAt: null,
+    });
+    // A impressão digital confere com o arquivo que o dono baixa: é o que o navegador compara.
+    expect(pub.authenticity.pdf).toEqual({ sha256: sha256(pdf.rawPayload), source: 'emission', recordedAt: dossier.createdAt });
+    // O registro mínimo não guarda imóvel, autor nem caminho de arquivo.
+    const [receipt] = await t.db.select().from(dossierReceipts).where(eq(dossierReceipts.code, dossier.code));
+    expect(Object.keys(receipt!)).not.toEqual(expect.arrayContaining(['propertyId']));
+    expect(JSON.stringify(receipt)).not.toMatch(/Casa|Dona|properties\//);
+    expect(receipt!.retainUntil.toISOString()).toBe(dossierValidityLimit(new Date(dossier.createdAt)).toISOString());
+
+    // Sem o dossiê (o que a exclusão definitiva do imóvel vai fazer), a autenticidade continua.
+    await t.db.update(dossierReceipts).set({ closedAt: new Date(), finalExpiresAt: new Date(dossier.expiresAt) }).where(eq(dossierReceipts.code, dossier.code));
+    await t.db.delete(dossiers).where(eq(dossiers.id, dossier.id));
+    const gone = (await anon.get(`/api/public/dossiers/${dossier.code}`)).json().dossier as PublicDossier;
+    expect(gone.details).toBeNull();
+    expect(gone.authenticity).toMatchObject({ state: 'removed', headHash: dossier.headHash, expiresAt: dossier.expiresAt });
+    expect(gone.authenticity.removedAt).not.toBeNull();
+    expect(gone.authenticity.pdf!.sha256).toBe(sha256(pdf.rawPayload));
+    expect(JSON.stringify(gone)).not.toContain('Casa');
+  });
+
+  it('o link vale no máximo 5 anos desde a emissão, também ao prorrogar', async () => {
+    const { owner, propertyId } = await sealedHistory();
+    const forever = (await owner.post(`/api/properties/${propertyId}/dossiers`, { validDays: null })).json().dossier as Dossier;
+    expect(forever.expiresAt).toBe(dossierValidityLimit(new Date(forever.createdAt)).toISOString());
+    // Emitido há quase 5 anos: prorrogar por 1 ano para no limite, sem reiniciar o prazo.
+    const issued = new Date(Date.now() - (5 * 365 - 10) * 86_400_000);
+    await t.db.update(dossiers).set({ createdAt: issued }).where(eq(dossiers.id, forever.id));
+    const capped = (await owner.patch(`/api/dossiers/${forever.id}`, { validDays: 365 })).json().dossier as Dossier;
+    expect(capped.expiresAt).toBe(dossierValidityLimit(issued).toISOString());
+    // Passados os 5 anos, não dá mais para prorrogar.
+    await t.db.update(dossiers).set({ createdAt: new Date(Date.now() - 6 * 365 * 86_400_000) }).where(eq(dossiers.id, forever.id));
+    const late = await owner.patch(`/api/dossiers/${forever.id}`, { validDays: 30 });
+    expect(late.statusCode).toBe(409);
+    expect(late.json().error.message).toContain('5 anos');
+  });
+
+  it('dossierValidityLimit: 29 de fevereiro vira 28', () => {
+    expect(dossierValidityLimit(new Date('2024-02-29T15:00:00Z')).toISOString()).toBe('2029-02-28T15:00:00.000Z');
+    expect(dossierValidityLimit(new Date('2026-12-21T10:00:00Z')).toISOString()).toBe('2031-12-21T10:00:00.000Z');
   });
 
   it('limita a geração a 10 por hora por imóvel', async () => {
