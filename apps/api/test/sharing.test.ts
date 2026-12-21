@@ -24,6 +24,7 @@ import { attachments, dossierReceipts, dossiers, notifications, propertyInvites,
 import { csvCell } from '../src/modules/finance/routes';
 import { pdfText } from '../src/modules/dossiers/pdf';
 import { sealPendingRecords } from '../src/modules/records/seal';
+import { backfillDossierPdfHashes } from '../src/modules/dossiers/receipts';
 import { runReminderScan } from '../src/modules/notifications/reminders';
 import { setupTestApp, tokenFromEmail, validUser } from './helpers';
 import { pdfPlainText } from './pdf-text';
@@ -1149,6 +1150,29 @@ describe('dossiê', () => {
     expect(gone.authenticity.removedAt).not.toBeNull();
     expect(gone.authenticity.pdf!.sha256).toBe(sha256(pdf.rawPayload));
     expect(JSON.stringify(gone)).not.toContain('Casa');
+  });
+
+  it('dossiês antigos ganham o SHA-256 do PDF a partir do arquivo guardado, marcado como posterior', async () => {
+    const { owner, propertyId } = await sealedHistory();
+    const kept = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    const lost = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    const pdf = (await owner.get(`/api/dossiers/${kept.id}/pdf`)).rawPayload;
+    // Como os emitidos antes da conferência: sem impressão do PDF. Um deles perdeu o arquivo.
+    await t.db.update(dossierReceipts).set({ pdfSha256: null, pdfSha256Source: null, pdfSha256RecordedAt: null });
+    const { storage } = await t.appPromise;
+    const [lostRow] = await t.db.select().from(dossiers).where(eq(dossiers.id, lost.id));
+    await storage.delete(lostRow!.storageKey);
+
+    const at = new Date('2027-01-05T12:00:00Z');
+    expect(await backfillDossierPdfHashes(t.db, storage, { now: at })).toEqual({ hashed: 1, unreadable: 1, remaining: 1 });
+    const anon = await t.client();
+    const pub = (await anon.get(`/api/public/dossiers/${kept.code}`)).json().dossier as PublicDossier;
+    expect(pub.authenticity.pdf).toEqual({ sha256: sha256(pdf), source: 'backfill', recordedAt: at.toISOString() });
+    expect(((await anon.get(`/api/public/dossiers/${lost.code}`)).json().dossier as PublicDossier).authenticity.pdf).toBeNull();
+    // Rodar de novo não muda o que já foi registrado.
+    expect(await backfillDossierPdfHashes(t.db, storage)).toEqual({ hashed: 0, unreadable: 1, remaining: 1 });
+    const again = (await anon.get(`/api/public/dossiers/${kept.code}`)).json().dossier as PublicDossier;
+    expect(again.authenticity.pdf!.recordedAt).toBe(at.toISOString());
   });
 
   it('o link vale no máximo 5 anos desde a emissão, também ao prorrogar', async () => {

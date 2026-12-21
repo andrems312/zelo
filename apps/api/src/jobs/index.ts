@@ -11,6 +11,7 @@ import { pruneAuditEvents } from '../lib/audit';
 import { deleteExpiredSessions } from '../modules/auth/sessions';
 import { runReminderScan } from '../modules/notifications/reminders';
 import { sealPendingRecords } from '../modules/records/seal';
+import { backfillDossierPdfHashes } from '../modules/dossiers/receipts';
 
 /**
  * Jobs agendados, numa fila guardada no próprio PostgreSQL (pg-boss): sem Redis nem
@@ -42,6 +43,12 @@ export async function startJobs(deps: {
     },
     // De hora em hora: sela os registros que passaram do prazo de correção.
     { name: 'records-seal', cron: '23 * * * *', run: () => sealPendingRecords(deps.db, SEAL_AFTER_HOURS) },
+    // Diário: registra o SHA-256 do PDF dos dossiês antigos que ainda não têm (não faz nada quando acabar).
+    {
+      name: 'dossier-pdf-backfill',
+      cron: '13 4 * * *',
+      run: () => backfillDossierPdfHashes(deps.db, deps.storage),
+    },
   ];
 
   if (config.BACKUP_ENABLED) {
