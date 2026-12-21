@@ -24,6 +24,7 @@ import {
   users,
   type PropertyInviteRow,
 } from '../../db/schema';
+import { fromPreviousOwnerSql } from '../../lib/access';
 
 /** Garantia que acaba nos próximos 90 dias merece atenção de quem recebe. */
 const WARRANTY_SOON_DAYS = 90;
@@ -100,7 +101,9 @@ export async function transferPreparation(db: Db, propertyId: string, today: str
           and(
             eq(dossiers.propertyId, propertyId),
             isNull(dossiers.revokedAt),
-            sql`(${dossiers.expiresAt} is null or ${dossiers.expiresAt} > now())`,
+            sql`${dossiers.expiresAt} > now()`,
+            // Só os emitidos na posse de quem vende.
+            sql`not ${fromPreviousOwnerSql(dossiers.propertyId, dossiers.createdAt)}`,
           ),
         )
         .orderBy(desc(dossiers.createdAt))
@@ -203,8 +206,12 @@ export async function handoverCounts(db: Db, propertyId: string) {
   return { documents, equipment: equipmentCount, openRequests, otherMembers: members };
 }
 
-/** Dossiê que pode ir junto com a entrega: do mesmo imóvel, não revogado e dentro do prazo. */
-export async function usableDossier(db: Db, propertyId: string, dossierId: string) {
+/** Dossiê que pode ir junto com a entrega: do mesmo imóvel, emitido na posse de quem vende, não revogado e dentro do prazo. */
+export async function usableDossier(db: Db, propertyId: string, dossierId: string, acceptingInviteId?: string) {
+  // No aceite, a própria transferência já consta como aceita: a posse de quem vende começou antes dela.
+  const sellerSince = sql`(select max(st.accepted_at) from ${propertyInvites} st
+    where st.property_id = ${propertyId} and st.kind = 'transfer'
+      ${acceptingInviteId ? sql`and st.id <> ${acceptingInviteId}` : sql``})`;
   const [row] = await db
     .select({ id: dossiers.id, code: dossiers.code })
     .from(dossiers)
@@ -213,7 +220,8 @@ export async function usableDossier(db: Db, propertyId: string, dossierId: strin
         eq(dossiers.id, dossierId),
         eq(dossiers.propertyId, propertyId),
         isNull(dossiers.revokedAt),
-        sql`(${dossiers.expiresAt} is null or ${dossiers.expiresAt} > now())`,
+        sql`${dossiers.expiresAt} > now()`,
+        sql`not coalesce(${dossiers.createdAt} < ${sellerSince}, false)`,
       ),
     );
   return row ?? null;

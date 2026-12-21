@@ -511,7 +511,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
             .orderBy(desc(serviceRecords.sealSeq))
             .limit(1),
           tx.query.users.findFirst({ where: eq(users.id, seller.userId), columns: { name: true } }),
-          invite.dossierId ? usableDossier(tx as unknown as Db, invite.propertyId, invite.dossierId) : null,
+          invite.dossierId ? usableDossier(tx as unknown as Db, invite.propertyId, invite.dossierId, invite.id) : null,
         ]);
         await tx
           .update(propertyInvites)

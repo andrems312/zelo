@@ -445,6 +445,53 @@ describe('transferência', () => {
     expect(byId.get(second.id)).toMatchObject({ createdByName: null, fromPreviousOwner: true });
   });
 
+  it('o novo dono vê só os próprios dossiês e o que veio anexado à entrega', async () => {
+    const { owner, propertyId } = await setup();
+    await owner.post(`/api/properties/${propertyId}/records`, { title: 'Pintura', category: 'structure', performedOn: today });
+    await sealPendingRecords(t.db, 0);
+    const kept = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    const sent = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'b@exemplo.com', dossierId: sent.id });
+    let token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const b = await account('b@exemplo.com', 'Bruno Segundo');
+    expect((await b.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
+
+    const listB = (await b.get(`/api/properties/${propertyId}/dossiers`)).json().dossiers as Dossier[];
+    expect(listB.map((d) => [d.code, d.fromPreviousOwner])).toEqual([[sent.code, true]]);
+    expect((await b.get(`/api/dossiers/${sent.id}/pdf`)).statusCode).toBe(200);
+    expect((await b.get(`/api/dossiers/${sent.id}/manifest`)).statusCode).toBe(200);
+    // O da entrega é só para consulta: o link segue as regras de quem o emitiu.
+    expect((await b.patch(`/api/dossiers/${sent.id}`, { allowFiles: true })).statusCode).toBe(403);
+    expect((await b.post(`/api/dossiers/${sent.id}/revoke`)).statusCode).toBe(403);
+    // O que não foi entregue não existe para o novo dono.
+    for (const res of [
+      await b.get(`/api/dossiers/${kept.id}/pdf`),
+      await b.get(`/api/dossiers/${kept.id}/manifest`),
+      await b.patch(`/api/dossiers/${kept.id}`, { validDays: 30 }),
+      await b.post(`/api/dossiers/${kept.id}/revoke`),
+    ]) {
+      expect(res.statusCode).toBe(404);
+    }
+    // O link público antigo continua com as próprias regras.
+    const anon = await t.client();
+    expect(((await anon.get(`/api/public/dossiers/${kept.code}`)).json().dossier as PublicDossier).authenticity.state).toBe('active');
+
+    // O dossiê herdado não pode ir junto numa nova entrega; um emitido pelo novo dono, sim.
+    const inherited = await b.post(`/api/properties/${propertyId}/transfer`, { email: 'c@exemplo.com', dossierId: sent.id });
+    expect(inherited.statusCode).toBe(400);
+    const own = (await b.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    expect(own.fromPreviousOwner).toBe(false);
+    expect((await b.get(`/api/properties/${propertyId}/dossiers`)).json().dossiers.map((d: Dossier) => d.code)).toEqual([own.code, sent.code]);
+    await b.post(`/api/properties/${propertyId}/transfer`, { email: 'c@exemplo.com', dossierId: own.id });
+    token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const c = await account('c@exemplo.com', 'Clara Terceira');
+    await c.post('/api/invites/accept', { token, confirmTransfer: true });
+    // O terceiro dono vê só o da segunda entrega.
+    const listC = (await c.get(`/api/properties/${propertyId}/dossiers`)).json().dossiers as Dossier[];
+    expect(listC.map((d) => d.code)).toEqual([own.code]);
+    expect((await c.get(`/api/dossiers/${sent.id}/pdf`)).statusCode).toBe(404);
+  });
+
   it('o link de um dossiê emitido antes da transferência não acompanha a posse nova', async () => {
     const { owner, propertyId } = await setup();
     const p = `/api/properties/${propertyId}`;

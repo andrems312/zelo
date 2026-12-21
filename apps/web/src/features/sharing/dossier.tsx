@@ -209,6 +209,12 @@ function DossierRow({ dossier }: { dossier: Dossier }) {
           {dossier.includeIdentity && ' · com endereço'}
           {revoked && ' · revogado'}
         </span>
+        {dossier.fromPreviousOwner && (
+          <span className="mt-0.5 block text-xs text-stone-500">
+            Veio com a entrega: emitido pelo proprietário anterior, só para consulta. O link segue as regras de quem o
+            emitiu.
+          </span>
+        )}
         <LinkLine dossier={dossier} />
         {dossier.manifest && <ManifestLine summary={dossier.manifest} />}
       </span>
@@ -239,18 +245,22 @@ function DossierRow({ dossier }: { dossier: Dossier }) {
             >
               <Copy className="size-4" aria-hidden />
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={`Prazo e arquivos do link ${formatDossierCode(dossier.code)}`}
-              title="Prazo e arquivos do link"
-              onClick={() => setSettings(true)}
-            >
-              <Settings2 className="size-4" aria-hidden />
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setConfirm(true)}>
-              Revogar
-            </Button>
+            {!dossier.fromPreviousOwner && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Prazo e arquivos do link ${formatDossierCode(dossier.code)}`}
+                  title="Prazo e arquivos do link"
+                  onClick={() => setSettings(true)}
+                >
+                  <Settings2 className="size-4" aria-hidden />
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setConfirm(true)}>
+                  Revogar
+                </Button>
+              </>
+            )}
           </>
         )}
       </span>

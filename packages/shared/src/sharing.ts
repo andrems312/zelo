@@ -444,6 +444,8 @@ export function canonicalJson(value: unknown): string {
 export interface Dossier {
   id: string;
   code: string;
+  /** Emitido por um proprietário anterior e anexado à entrega: só para consulta e download. */
+  fromPreviousOwner: boolean;
   recordsCount: number;
   headHash: string | null;
   includeCosts: boolean;

@@ -62,6 +62,19 @@ export const currentOwnershipSince = (propertyId: Ref) =>
 export const fromPreviousOwnerSql = (propertyId: Ref, at: Ref) =>
   sql<boolean>`coalesce(${at} < ${currentOwnershipSince(propertyId)}, false)`;
 
+/** Dossiê anexado à transferência que iniciou a posse atual (o que veio com a entrega), se houver. */
+export const handoverDossierSql = (propertyId: Ref) =>
+  sql`(select hd.dossier_id from ${propertyInvites} hd
+    where hd.property_id = ${propertyId} and hd.kind = 'transfer' and hd.accepted_at is not null
+    order by hd.accepted_at desc limit 1)`;
+
+/**
+ * Dossiês que o proprietário atual vê: os emitidos na posse dele e o que veio anexado à entrega.
+ * Os demais, de proprietários anteriores, não aparecem (os links públicos seguem as próprias regras).
+ */
+export const dossierVisibleSql = (d: { id: Ref; propertyId: Ref; createdAt: Ref }) =>
+  sql<boolean>`(not ${fromPreviousOwnerSql(d.propertyId, d.createdAt)} or ${d.id} = ${handoverDossierSql(d.propertyId)})`;
+
 /** Quando começou a posse atual (última transferência aceita), ou null. */
 export async function ownershipSince(db: Db, propertyId: string): Promise<Date | null> {
   const [row] = await db

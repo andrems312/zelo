@@ -40,7 +40,7 @@ import {
   type DossierRow,
 } from '../../db/schema';
 import type { Db } from '../../db/client';
-import { periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
+import { dossierVisibleSql, fromPreviousOwnerSql, periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
 import { audit } from '../../lib/audit';
 import { AppError, errors } from '../../lib/errors';
 import type { Storage } from '../../lib/storage';
@@ -67,9 +67,10 @@ async function creatorName(db: Db, createdById: string | null) {
   return creator?.name ?? null;
 }
 
-function toDossier(row: DossierRow & { createdByName: string | null }): Dossier {
+function toDossier(row: DossierRow & { createdByName: string | null; fromPreviousOwner?: boolean }): Dossier {
   return {
     id: row.id,
+    fromPreviousOwner: row.fromPreviousOwner ?? false,
     code: row.code,
     recordsCount: row.recordsCount,
     headHash: row.headHash,
@@ -186,6 +187,19 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
     const scoped = instance.withTypeProvider<ZodTypeProvider>();
     scoped.addHook('onRequest', requireAuth);
 
+    /**
+     * Dossiê que o proprietário atual pode ver (os da posse dele e o que veio com a entrega).
+     * `inherited`: emitido por um proprietário anterior, só para consulta.
+     */
+    async function visibleDossier(id: string) {
+      const [found] = await db
+        .select({ row: dossiers, inherited: fromPreviousOwnerSql(dossiers.propertyId, dossiers.createdAt) })
+        .from(dossiers)
+        .where(and(eq(dossiers.id, id), dossierVisibleSql(dossiers)));
+      return found;
+    }
+    const INHERITED = 'Este dossiê veio com a entrega e foi emitido pelo proprietário anterior: você pode consultar e baixar, mas o link segue as regras de quem o emitiu.';
+
     scoped.get('/properties/:id/dossiers', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
       await requirePropertyRole(db, user.id, req.params.id, 'owner');
@@ -193,13 +207,16 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         .select({
           dossier: dossiers,
           createdByName: periodName(users.name, dossiers.propertyId, dossiers.createdAt, dossiers.createdById, null),
+          fromPreviousOwner: fromPreviousOwnerSql(dossiers.propertyId, dossiers.createdAt),
         })
         .from(dossiers)
         .leftJoin(users, eq(users.id, dossiers.createdById))
-        .where(eq(dossiers.propertyId, req.params.id))
+        .where(and(eq(dossiers.propertyId, req.params.id), dossierVisibleSql(dossiers)))
         .orderBy(desc(dossiers.createdAt))
         .limit(50);
-      return { dossiers: rows.map((r) => toDossier({ ...r.dossier, createdByName: r.createdByName })) };
+      return {
+        dossiers: rows.map((r) => toDossier({ ...r.dossier, createdByName: r.createdByName, fromPreviousOwner: r.fromPreviousOwner })),
+      };
     });
 
     /** Gera o PDF na hora e guarda como foi emitido: baixar de novo devolve exatamente o mesmo arquivo. */
@@ -372,8 +389,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
 
     scoped.get('/dossiers/:id/pdf', { schema: { params: idParams } }, async (req, reply) => {
       const { user } = currentAuth(req);
-      const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
-      const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
+      const found = await visibleDossier(req.params.id);
+      const { item } = await requireItemRole(db, user.id, found?.row, 'owner', 'Dossiê não encontrado.');
       const property = await db.query.properties.findFirst({ where: eq(properties.id, item.propertyId) });
       const slug = (property?.name ?? 'imovel')
         .normalize('NFD')
@@ -396,8 +413,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
      */
     scoped.get('/dossiers/:id/manifest', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
-      const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
-      const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
+      const found = await visibleDossier(req.params.id);
+      const { item } = await requireItemRole(db, user.id, found?.row, 'owner', 'Dossiê não encontrado.');
       if (!item.manifest || !item.manifestHash) {
         throw errors.notFound('Este dossiê foi emitido antes da fotografia do conteúdo existir.');
       }
@@ -410,8 +427,9 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
      */
     scoped.patch('/dossiers/:id', { schema: { params: idParams, body: updateDossierInput } }, async (req) => {
       const { user } = currentAuth(req);
-      const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
-      const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
+      const found = await visibleDossier(req.params.id);
+      const { item } = await requireItemRole(db, user.id, found?.row, 'owner', 'Dossiê não encontrado.');
+      if (found!.inherited) throw errors.forbidden(INHERITED);
       if (item.revokedAt) throw new AppError('CONFLICT', 'Este dossiê foi revogado. Gere um novo.');
       const { validDays, allowFiles } = req.body;
       const limit = dossierValidityLimit(item.createdAt);
@@ -437,8 +455,9 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
     /** Revogar não apaga o PDF de quem já recebeu, mas a página de verificação passa a dizer que foi revogado. */
     scoped.post('/dossiers/:id/revoke', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
-      const row = await db.query.dossiers.findFirst({ where: eq(dossiers.id, req.params.id) });
-      const { item } = await requireItemRole(db, user.id, row, 'owner', 'Dossiê não encontrado.');
+      const found = await visibleDossier(req.params.id);
+      const { item } = await requireItemRole(db, user.id, found?.row, 'owner', 'Dossiê não encontrado.');
+      if (found!.inherited) throw errors.forbidden(INHERITED);
       const [updated] = await db
         .update(dossiers)
         .set({ revokedAt: sql`coalesce(${dossiers.revokedAt}, now())` })
