@@ -32,6 +32,8 @@ const PropertiesPage = lazyRouteComponent(() => import('@/routes/app/properties/
 const NewPropertyPage = lazyRouteComponent(() => import('@/routes/app/properties/new'), 'NewPropertyPage');
 const PropertyDetailPage = lazyRouteComponent(() => import('@/routes/app/properties/detail'), 'PropertyDetailPage');
 const AgendaPage = lazyRouteComponent(() => import('@/routes/app/agenda'), 'AgendaPage');
+const RequestsPage = lazyRouteComponent(() => import('@/routes/app/requests'), 'RequestsPage');
+const RequestDetailPage = lazyRouteComponent(() => import('@/routes/app/request-detail'), 'RequestDetailPage');
 const InvitePage = lazyRouteComponent(() => import('@/routes/public/invite'), 'InvitePage');
 const VerifyDossierPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierPage');
 const VerifyDossierFormPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierFormPage');
@@ -143,13 +145,24 @@ const propertyRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/imoveis/$propertyId',
   validateSearch: z.object({
-    aba: z.enum(['plano', 'pendencias', 'historico', 'documentos', 'gastos', 'equipamentos', 'prestadores', 'sobre']).optional().catch(undefined),
+    // "pendencias" é o nome antigo da aba Solicitações: links antigos continuam funcionando.
+    aba: z
+      .enum(['plano', 'solicitacoes', 'pendencias', 'historico', 'documentos', 'gastos', 'equipamentos', 'prestadores', 'sobre'])
+      .transform((a) => (a === 'pendencias' ? 'solicitacoes' : a))
+      .optional()
+      .catch(undefined),
     /** Abre direto a janela de pessoas ou do dossiê (atalhos dos primeiros passos). */
     abrir: z.enum(['pessoas', 'dossie', 'passaporte']).optional().catch(undefined),
   }),
   component: PropertyDetailPage,
 });
 const agendaRoute = createRoute({ getParentRoute: () => appRoute, path: '/agenda', component: AgendaPage });
+const requestsRoute = createRoute({ getParentRoute: () => appRoute, path: '/solicitacoes', component: RequestsPage });
+const requestDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/solicitacoes/$issueId',
+  component: RequestDetailPage,
+});
 
 const routeTree = rootRoute.addChildren([
   landingRoute,
@@ -163,7 +176,16 @@ const routeTree = rootRoute.addChildren([
   verifyDossierRoute,
   termsRoute,
   privacyRoute,
-  appRoute.addChildren([appHomeRoute, settingsRoute, propertiesRoute, newPropertyRoute, propertyRoute, agendaRoute]),
+  appRoute.addChildren([
+    appHomeRoute,
+    settingsRoute,
+    propertiesRoute,
+    newPropertyRoute,
+    propertyRoute,
+    agendaRoute,
+    requestsRoute,
+    requestDetailRoute,
+  ]),
 ]);
 
 export function createAppRouter(queryClient: QueryClient) {

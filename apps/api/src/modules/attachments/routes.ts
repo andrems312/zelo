@@ -9,7 +9,7 @@ import {
   MAX_ATTACHMENTS_PER_ITEM,
   PROPERTY_STORAGE_QUOTA_BYTES,
 } from '@zelo/shared';
-import { attachments, equipment, serviceRecords } from '../../db/schema';
+import { attachments, equipment, issues, serviceRecords } from '../../db/schema';
 import { assertWithinUndoWindow, requireOpenDocument } from '../documents/routes';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
@@ -18,6 +18,7 @@ import { queryBoolean } from '../../lib/sanitize';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertNotSealed, toAttachment } from '../records/service';
 import { logEquipmentEvent } from '../equipment/routes';
+import { logIssueEvent } from '../issues/routes';
 
 const idParams = z.object({ id: z.uuid() });
 const COMPLEMENT_HINT = 'Ele fica junto do registro, fora do selo.';
@@ -32,7 +33,7 @@ function assertAcceptsFiles(record: { voidedAt: Date | null }) {
   if (record.voidedAt) throw new AppError('CONFLICT', 'Este registro foi anulado e não recebe mais arquivos.');
 }
 
-/** Fotos e documentos de registros de serviço, de equipamentos e dos documentos do imóvel. */
+/** Fotos e documentos de registros de serviço, de equipamentos, dos documentos do imóvel e de solicitações. */
 export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
@@ -47,9 +48,14 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         params: idParams,
         querystring: z
-          .object({ recordId: z.uuid().optional(), equipmentId: z.uuid().optional(), documentId: z.uuid().optional() })
-          .refine((q) => [q.recordId, q.equipmentId, q.documentId].filter(Boolean).length === 1, {
-            error: 'Informe o registro, o equipamento ou o documento.',
+          .object({
+            recordId: z.uuid().optional(),
+            equipmentId: z.uuid().optional(),
+            documentId: z.uuid().optional(),
+            issueId: z.uuid().optional(),
+          })
+          .refine((q) => [q.recordId, q.equipmentId, q.documentId, q.issueId].filter(Boolean).length === 1, {
+            error: 'Informe o registro, o equipamento, o documento ou a solicitação.',
           }),
       },
       config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
@@ -58,7 +64,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
       await requirePropertyRole(db, user.id, propertyId, 'editor');
-      const { recordId, equipmentId, documentId } = req.query;
+      const { recordId, equipmentId, documentId, issueId } = req.query;
 
       if (recordId) {
         const record = await db.query.serviceRecords.findFirst({
@@ -68,6 +74,12 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
         assertAcceptsFiles(record);
       } else if (documentId) {
         await requireOpenDocument(db, propertyId, documentId);
+      } else if (issueId) {
+        const issue = await db.query.issues.findFirst({
+          where: and(eq(issues.id, issueId), eq(issues.propertyId, propertyId)),
+          columns: { id: true },
+        });
+        if (!issue) throw errors.notFound('Solicitação não encontrada.');
       } else {
         const item = await db.query.equipment.findFirst({
           where: and(eq(equipment.id, equipmentId!), eq(equipment.propertyId, propertyId)),
@@ -79,7 +91,9 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
         ? eq(attachments.recordId, recordId)
         : documentId
           ? eq(attachments.documentId, documentId)
-          : eq(attachments.equipmentId, equipmentId!);
+          : issueId
+            ? eq(attachments.issueId, issueId)
+            : eq(attachments.equipmentId, equipmentId!);
       if ((await db.$count(attachments, owner)) >= MAX_ATTACHMENTS_PER_ITEM) {
         throw new AppError('VALIDATION_ERROR', `Cada item aceita até ${MAX_ATTACHMENTS_PER_ITEM} arquivos.`);
       }
@@ -141,6 +155,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
               recordId: recordId ?? null,
               equipmentId: equipmentId ?? null,
               documentId: documentId ?? null,
+              issueId: issueId ?? null,
               filename: cleanFilename(file.filename, mimeType),
               mimeType,
               sizeBytes: stored.sizeBytes,
@@ -151,6 +166,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
             })
             .returning();
           if (equipmentId) await logEquipmentEvent(tx, equipmentId, user.id, 'file_added', { filename: inserted!.filename });
+          if (issueId) await logIssueEvent(tx, issueId, user.id, 'file_added', { filename: inserted!.filename });
           return inserted!;
         })
         .catch(async (err: unknown) => {
@@ -207,6 +223,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     await db.transaction(async (tx) => {
       await tx.delete(attachments).where(eq(attachments.id, item.id));
       if (item.equipmentId) await logEquipmentEvent(tx, item.equipmentId, user.id, 'file_removed', { filename: item.filename });
+      if (item.issueId) await logIssueEvent(tx, item.issueId, user.id, 'file_removed', { filename: item.filename });
     });
     await storage.delete(item.storageKey);
     return reply.status(204).send();

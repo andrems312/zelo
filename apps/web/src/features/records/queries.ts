@@ -46,7 +46,7 @@ export function attachmentUrl(a: Pick<Attachment, 'id'>, download = false) {
 }
 
 /** Registros, prestadores e equipamentos aparecem em várias telas: atualiza tudo junto. */
-/** Tudo o que um serviço, arquivo, documento ou pendência pode mudar. */
+/** Tudo o que um serviço, arquivo, documento ou solicitação pode mudar. */
 export function useInvalidateProof() {
   const qc = useQueryClient();
   return () =>
@@ -56,7 +56,7 @@ export function useInvalidateProof() {
         'providers',
         'equipment',
         'documents',
-        // Excluir ou anular o registro de uma pendência resolvida a reabre.
+        // Excluir ou anular o registro de uma solicitação desfaz o vínculo dela.
         'issues',
         'tasks',
         'overview',
@@ -135,7 +135,7 @@ export function useDeleteAttachment() {
   return useMutation({ mutationFn: (id: string) => api('DELETE', `/attachments/${id}`), onSuccess: invalidate });
 }
 
-export type UploadTarget = { recordId: string } | { equipmentId: string } | { documentId: string };
+export type UploadTarget = { recordId: string } | { equipmentId: string } | { documentId: string } | { issueId: string };
 
 export function uploadAttachment(
   propertyId: string,
@@ -149,7 +149,9 @@ export function uploadAttachment(
       ? `recordId=${target.recordId}`
       : 'documentId' in target
         ? `documentId=${target.documentId}`
-        : `equipmentId=${target.equipmentId}`;
+        : 'issueId' in target
+          ? `issueId=${target.issueId}`
+          : `equipmentId=${target.equipmentId}`;
   return uploadFile<{ attachment: Attachment }>(`/properties/${propertyId}/attachments?${query}`, blob, name, onProgress).then(
     (r) => r.attachment,
   );

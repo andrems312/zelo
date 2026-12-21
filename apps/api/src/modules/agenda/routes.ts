@@ -16,11 +16,13 @@ import {
   type ExpiringDocument,
   type IsoDate,
   type OpenIssueItem,
+  type IssuePriority,
   type OpenIssueStatus,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
   equipment,
+  issueQuotes,
   issues,
   maintenanceTasks,
   properties,
@@ -107,7 +109,7 @@ export const agendaRoutes: FastifyPluginAsyncZod = async (app) => {
       const today = todayIn(user.timezone);
       const until = addMonths(today, req.query.months);
       const tasks = await activeTasksForUser(db, user.id, req.query.propertyId);
-      // Pendências com data marcada no período (e as que passaram da data sem ser resolvidas).
+      // Solicitações com data marcada no período (e as que passaram da data sem ser concluídas).
       const scheduled = await openIssuesForUser(db, user.id, {
         propertyId: req.query.propertyId,
         where: and(isNotNull(issues.scheduledOn), lte(issues.scheduledOn, until)),
@@ -207,7 +209,7 @@ async function expiringDocuments(db: Db, userId: string, today: IsoDate): Promis
   return rows.map((r) => ({ ...r, type: r.type as DocumentType, expiresOn: r.expiresOn! }));
 }
 
-/** Pendências ainda não resolvidas, as com data marcada mais próxima primeiro. */
+/** Solicitações em andamento, as com data marcada mais próxima primeiro. */
 async function openIssuesForUser(
   db: Db,
   userId: string,
@@ -222,17 +224,28 @@ async function openIssuesForUser(
       category: issues.category,
       status: issues.status,
       scheduledOn: issues.scheduledOn,
-      quoteCents: issues.quoteCents,
+      priority: issues.priority,
+      quoteCents: issueQuotes.amountCents,
       providerName: providers.name,
     })
     .from(issues)
     .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), eq(propertyMembers.userId, userId)))
     .innerJoin(properties, eq(properties.id, issues.propertyId))
     .leftJoin(providers, eq(providers.id, issues.providerId))
+    .leftJoin(issueQuotes, and(eq(issueQuotes.issueId, issues.id), eq(issueQuotes.status, 'approved')))
     .where(and(isNull(issues.resolvedAt), opts.propertyId ? eq(issues.propertyId, opts.propertyId) : undefined, opts.where))
-    .orderBy(sql`${issues.scheduledOn} asc nulls last`, desc(issues.createdAt))
+    .orderBy(
+      sql`case when ${issues.priority} = 'high' then 0 else 1 end`,
+      sql`${issues.scheduledOn} asc nulls last`,
+      desc(issues.createdAt),
+    )
     .limit(opts.limit ?? 200);
-  return rows.map((r) => ({ ...r, category: r.category as Category, status: r.status as OpenIssueStatus }));
+  return rows.map((r) => ({
+    ...r,
+    category: r.category as Category,
+    status: r.status as OpenIssueStatus,
+    priority: r.priority as IssuePriority,
+  }));
 }
 
 async function countOpenIssues(db: Db, userId: string) {

@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { inferIssueStatus, issueInput, resolveIssueInput, updateIssueInput } from './index';
+import { isActiveIssue, issueInput, issueNoteInput, issueQuoteInput, resolveIssueInput, updateIssueInput } from './index';
 
-describe('pendências', () => {
-  it('a situação inferida segue os dados: data marcada > orçamento > aberta', () => {
-    expect(inferIssueStatus({})).toBe('open');
-    expect(inferIssueStatus({ quoteCents: 0 })).toBe('quoted');
-    expect(inferIssueStatus({ quoteCents: 100, scheduledOn: '2027-01-10' })).toBe('scheduled');
-  });
-
-  it('"resolvida" não é escolhida à mão; o resolver assume conserto por padrão', () => {
-    expect(issueInput.safeParse({ title: 'Pia', status: 'resolved' }).success).toBe(false);
-    expect(issueInput.parse({ title: 'Pia' })).toMatchObject({ category: 'other' });
+describe('solicitações', () => {
+  it('"concluída" e "cancelada" não são escolhidas à mão; o padrão é prioridade normal', () => {
+    expect(issueInput.safeParse({ title: 'Pia', status: 'done' }).success).toBe(false);
+    expect(issueInput.safeParse({ title: 'Pia', status: 'canceled' }).success).toBe(false);
+    expect(issueInput.parse({ title: 'Pia' })).toMatchObject({ category: 'other', priority: 'normal' });
     expect(updateIssueInput.parse({ title: 'Pia' })).toEqual({ title: 'Pia' });
     expect(resolveIssueInput.parse({ performedOn: '2026-12-01' })).toMatchObject({ kind: 'repair' });
+    expect(isActiveIssue('in_progress')).toBe(true);
+    expect(isActiveIssue('done')).toBe(false);
+  });
+
+  it('orçamento exige valor; prazo em dias inteiros; observação não pode ser vazia', () => {
+    expect(issueQuoteInput.safeParse({}).success).toBe(false);
+    expect(issueQuoteInput.safeParse({ amountCents: 1000, estimatedDays: 2.5 }).success).toBe(false);
+    expect(issueQuoteInput.parse({ amountCents: 1000, estimatedDays: 3 })).toMatchObject({ amountCents: 1000, estimatedDays: 3 });
+    expect(issueNoteInput.safeParse({ text: '   ' }).success).toBe(false);
   });
 });

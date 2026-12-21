@@ -14,7 +14,7 @@ docker compose up --build -d
 docker compose exec app node dist/tools/demo.js
 ```
 
-Abra http://localhost:3333 e entre com `demo@zelo.local` e a senha `casa-azul-2026!`. A conta de demonstração já tem um apartamento com plano de manutenção, serviços selados, documentos, equipamentos, garantias, pendências, gastos e um dossiê emitido. Rodar o comando de novo recria a conta do zero. Os e-mails que o app enviar aparecem no Mailpit, em http://localhost:8025.
+Abra http://localhost:3333 e entre com `demo@zelo.local` e a senha `casa-azul-2026!`. A conta de demonstração já tem um apartamento com plano de manutenção, serviços selados, documentos, equipamentos, garantias, solicitações com orçamentos para comparar, gastos e um dossiê emitido. Rodar o comando de novo recria a conta do zero. Os e-mails que o app enviar aparecem no Mailpit, em http://localhost:8025.
 
 Sem Docker, veja [Rodando localmente](#rodando-localmente).
 
@@ -25,12 +25,12 @@ Sem Docker, veja [Rodando localmente](#rodando-localmente).
 | **Plano de manutenção** | Montado a partir do que existe no imóvel, com 57 manutenções do catálogo (inspiradas nas ABNT NBR 5674 e NBR 14037). Tarefas personalizadas, pausa, conclusão com valor, prestador e garantia. |
 | **Lembretes** | Avisos no app e um e-mail-resumo diário: tarefa chegando e atrasada, garantia acabando, documento vencendo. |
 | **Histórico com provas** | Cada serviço vira um registro com tipo, equipamento, prestador, valor, garantia, fotos e notas. Depois de 48 horas, ele é selado numa corrente de hashes verificável. |
-| **Pendências** | Problemas fora do plano (vazamento, tomada solta): aberta, orçada, agendada. Ao resolver, viram um serviço no histórico. |
+| **Solicitações** | Consertos e serviços fora do plano (vazamento, tomada solta), do pedido à conclusão: prioridade, fotos, orçamentos opcionais para comparar e aprovar, situação (aberta, aguardando orçamento, aguardando aprovação, aprovada, em execução, concluída, cancelada), observações e linha do tempo. Têm área própria e uma aba em cada imóvel. Ao concluir, a pessoa escolhe registrar o serviço no histórico, com o valor pago confirmado por ela. |
 | **Equipamentos** | Marca, modelo, série, local, nota, manual e garantia. Cada um tem a linha do tempo dos serviços que recebeu e pode ser tirado de uso sem perder o histórico. |
 | **Documentos** | Matrícula, escritura, habite-se, manual, ART, laudos, AVCB, seguro, IPTU. Validade com aviso antes de vencer. |
 | **Passaporte do imóvel** | Mostra quanto da documentação e da história já está guardado, item por item, com atalho para completar. É separado de "em dia", que olha só o plano. |
 | **Gastos** | Por ano, por tipo e por prestador, separando preventiva e corretiva. Exporta CSV para o Excel. |
-| **Agenda** | Manutenções, pendências agendadas, garantias e documentos de todos os imóveis numa lista só. |
+| **Agenda** | Manutenções, solicitações com data marcada, garantias e documentos de todos os imóveis numa lista só. |
 | **Compartilhamento e transferência** | Convite como editor ou leitor. Transferência para o comprador com todo o histórico e os selos válidos. |
 | **Dossiê em PDF** | O "laudo" do imóvel para vender, alugar ou mostrar ao seguro. Tem código, QR e página pública de verificação, com prazo, revogação e liberação opcional dos arquivos. |
 
@@ -57,7 +57,7 @@ zelo/
 
 **Lembretes:** uma fila de jobs no próprio PostgreSQL ([pg-boss](https://github.com/timgit/pg-boss)) roda todo dia às 7h55 (horário de Brasília). Ela gera avisos no app 7 dias antes do vencimento e quando a tarefa atrasa, 30 dias antes de uma garantia acabar e 60 dias antes de um documento vencer. Também manda um único e-mail-resumo por pessoa. Cada aviso é criado uma vez só, mesmo que o job rode duas vezes. O e-mail só vai para contas confirmadas e pode ser desligado nas configurações.
 
-**Histórico com provas:** cada manutenção concluída vira um registro de serviço, e também dá para registrar consertos avulsos ou resolver uma pendência. Cada registro guarda tipo (manutenção, conserto, troca...), equipamento atendido, prestador, valor, garantia, fotos e documentos (nota fiscal, laudo). Um serviço registrado à parte que foi, na verdade, uma manutenção do plano pode contar como ela, na hora de registrar ou depois, mesmo selado: o plano anda a partir da data do serviço, o gasto entra uma vez só, como preventivo, e desfazer pela tarefa só desliga o serviço dela, sem apagá-lo.
+**Histórico com provas:** cada manutenção concluída vira um registro de serviço, e também dá para registrar consertos avulsos ou concluir uma solicitação e registrá-la. O orçamento aprovado de uma solicitação não é gasto: só o registro, com o valor que a pessoa confirma, entra nos gastos, e uma solicitação tem no máximo um registro. Cada registro guarda tipo (manutenção, conserto, troca...), equipamento atendido, prestador, valor, garantia, fotos e documentos (nota fiscal, laudo). Um serviço registrado à parte que foi, na verdade, uma manutenção do plano pode contar como ela, na hora de registrar ou depois, mesmo selado: o plano anda a partir da data do serviço, o gasto entra uma vez só, como preventivo, e desfazer pela tarefa só desliga o serviço dela, sem apagá-lo.
 
 **Selo de integridade:** funciona como o livro de um cartório, com páginas numeradas em que cada página carrega a impressão digital da anterior.
 - Durante 48 horas, o registro fica aberto para correções.
@@ -197,7 +197,7 @@ pnpm --filter @zelo/e2e exec playwright install chromium
 pnpm e2e
 ```
 
-Cobrem o cadastro com os primeiros passos, a conclusão de uma manutenção com valor, o selo e o comprovante complementar, documentos, equipamentos, pendências, a identificação do imóvel, o convite, a transferência, o dossiê com a verificação pública e o layout no celular. Rodam também no CI, a cada push.
+Cobrem o cadastro com os primeiros passos, a conclusão de uma manutenção com valor, o selo e o comprovante complementar, documentos, equipamentos, solicitações com orçamentos, a identificação do imóvel, o convite, a transferência, o dossiê com a verificação pública e o layout no celular. Rodam também no CI, a cada push.
 
 ## Produção
 

@@ -9,7 +9,7 @@ import { Alert, Card, PageHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { agendaQuery, propertiesQuery } from '@/features/properties/queries';
 import { TaskDialog } from '@/features/properties/task-dialog';
-import { IssueStatusBadge } from '@/features/issues/issues-tab';
+import { IssueStatusBadge } from '@/features/issues/ui';
 import { CategoryIcon, DueBadge, EmptyState, formatIsoDate, formatMonth } from '@/features/properties/ui';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -25,7 +25,7 @@ export function AgendaPage() {
   const sections = useMemo(() => {
     if (!agenda.data) return [];
     const today = agenda.data.today;
-    // Manutenções e pendências com data marcada, na mesma linha do tempo.
+    // Manutenções e solicitações com data marcada, na mesma linha do tempo.
     const entries: Entry[] = [
       ...agenda.data.items.map((item) => ({ kind: 'task' as const, date: item.dueDate, late: item.status === 'overdue', item })),
       ...agenda.data.issues.map((issue) => ({ kind: 'issue' as const, date: issue.scheduledOn!, late: issue.scheduledOn! < today, issue })),
@@ -167,15 +167,14 @@ type Entry =
   | { kind: 'task'; date: string; late: boolean; item: AgendaItem }
   | { kind: 'issue'; date: string; late: boolean; issue: OpenIssueItem };
 
-/** Pendência com data marcada: leva à aba Pendências do imóvel. */
+/** Solicitação com data marcada: abre a página dela. */
 function IssueEntry({ issue, late, showProperty }: { issue: OpenIssueItem; late: boolean; showProperty: boolean }) {
   const date = issue.scheduledOn!;
   return (
     <li>
       <Link
-        to="/app/imoveis/$propertyId"
-        params={{ propertyId: issue.propertyId }}
-        search={{ aba: 'pendencias' }}
+        to="/app/solicitacoes/$issueId"
+        params={{ issueId: issue.id }}
         className="flex w-full items-center gap-3 px-4 py-3.5 text-left hover:bg-stone-50 sm:px-5"
       >
         <div className="w-11 shrink-0 text-center">
@@ -187,7 +186,7 @@ function IssueEntry({ issue, late, showProperty }: { issue: OpenIssueItem; late:
           <p className="font-medium text-stone-900">{issue.title}</p>
           <p className={cn('mt-0.5 truncate text-sm', late ? 'font-medium text-red-700' : 'text-stone-500')}>
             {showProperty && `${issue.propertyName} · `}
-            {late ? 'Pendência: a data marcada passou' : 'Pendência com data marcada'}
+            {late ? 'Solicitação: a data marcada passou' : 'Solicitação com data marcada'}
             {issue.providerName && ` · ${issue.providerName}`}
           </p>
         </div>

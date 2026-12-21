@@ -134,6 +134,20 @@
       "when": 1797821716418,
       "tag": "0018_completion_from_record",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797858323687,
+      "tag": "0019_issue_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797858338337,
+      "tag": "0020_issue_quote_moved",
+      "breakpoints": true
     }
   ]
 }

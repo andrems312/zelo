@@ -1,54 +1,143 @@
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
-  inferIssueStatus,
+  cancelIssueInput,
+  isActiveIssue,
   issueInput,
+  issueNoteInput,
+  issueQuoteInput,
+  MAX_EVENTS_PER_ISSUE,
   MAX_ISSUES_PER_PROPERTY,
+  MAX_QUOTES_PER_ISSUE,
   resolveIssueInput,
   todayIn,
   updateIssueInput,
+  type ActiveIssueStatus,
   type Category,
   type Issue,
+  type IssueDetail,
+  type IssueEventAction,
+  type IssuePriority,
   type IssueStatus,
+  type QuoteStatus,
   type RecordKind,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { equipment, issues, providers, serviceRecords, users, type IssueRow } from '../../db/schema';
+import {
+  attachments,
+  equipment,
+  issueEvents,
+  issueQuotes,
+  issues,
+  properties,
+  providers,
+  serviceRecords,
+  users,
+  type IssueRow,
+} from '../../db/schema';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
-import { assertWarrantyAfter, resolveEquipment, resolveProvider } from '../records/service';
+import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
 
 const idParams = z.object({ id: z.uuid() });
-const listQuery = z.object({ status: z.enum(['open', 'resolved', 'all']).default('all') });
+const quoteParams = z.object({ id: z.uuid(), quoteId: z.uuid() });
+/** active = em andamento; closed = concluídas e canceladas. */
+const listQuery = z.object({
+  status: z.enum(['active', 'open', 'done', 'canceled', 'closed', 'resolved', 'all']).default('all'),
+  propertyId: z.uuid().optional(),
+});
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
+/** Registra um acontecimento na linha do tempo da solicitação. */
+export async function logIssueEvent(
+  db: Executor,
+  issueId: string,
+  userId: string | null,
+  action: IssueEventAction,
+  data: Record<string, unknown> | null = null,
+) {
+  // clock_timestamp(), e não now(): vários acontecimentos na mesma transação ficam na ordem certa.
+  await db.insert(issueEvents).values({ issueId, userId, action, data, createdAt: sql`clock_timestamp()` });
+}
+
 /**
- * Pendências do imóvel. As abertas vêm primeiro (as com data marcada mais próxima no topo),
- * depois as resolvidas, da mais recente para a mais antiga.
+ * O registro de uma solicitação foi excluído (ainda sem selo) ou anulado: a solicitação
+ * continua concluída (o serviço aconteceu) e só perde o vínculo; dá para registrar de novo.
+ */
+export async function unlinkIssueRecord(tx: Executor, recordId: string, userId: string) {
+  const unlinked = await tx
+    .update(issues)
+    .set({ recordId: null })
+    .where(eq(issues.recordId, recordId))
+    .returning({ id: issues.id });
+  for (const i of unlinked) await logIssueEvent(tx, i.id, userId, 'record_unlinked');
+}
+
+const creator = alias(users, 'creator');
+const approvedQuote = alias(issueQuotes, 'approved_quote');
+const approvedProvider = alias(providers, 'approved_provider');
+
+/** Filtro de situação da lista. */
+function statusFilter(status: z.infer<typeof listQuery>['status']): SQL | undefined {
+  switch (status) {
+    case 'active':
+    case 'open':
+      return sql`${issues.resolvedAt} is null`;
+    case 'closed':
+    case 'resolved':
+      return sql`${issues.resolvedAt} is not null`;
+    case 'done':
+    case 'canceled':
+      return eq(issues.status, status);
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Solicitações com o resumo dos orçamentos. As em andamento primeiro (urgentes no topo,
+ * depois pela data marcada), em seguida as encerradas, da mais recente para a mais antiga.
  */
 export async function loadIssues(db: Executor, where: SQL | undefined): Promise<Issue[]> {
-  const creator = alias(users, 'creator');
   const rows = await db
     .select({
       i: issues,
+      propertyName: properties.name,
       providerName: providers.name,
       equipmentName: equipment.name,
       createdByName: creator.name,
-      performedOn: serviceRecords.performedOn,
-      kind: serviceRecords.kind,
+      recordPerformedOn: serviceRecords.performedOn,
+      recordKind: serviceRecords.kind,
+      approvedId: approvedQuote.id,
+      approvedCents: approvedQuote.amountCents,
+      approvedProviderName: approvedProvider.name,
+      quoteCount: sql<number>`(select count(*) from ${issueQuotes} q where q.issue_id = ${issues.id})`.mapWith(Number),
+      pendingCount:
+        sql<number>`(select count(*) from ${issueQuotes} q where q.issue_id = ${issues.id} and q.status = 'pending')`.mapWith(
+          Number,
+        ),
+      lowestCents: sql<
+        number | null
+      >`(select min(q.amount_cents) from ${issueQuotes} q where q.issue_id = ${issues.id} and q.status <> 'rejected')`.mapWith(
+        (v) => (v === null ? null : Number(v)),
+      ),
     })
     .from(issues)
+    .innerJoin(properties, eq(properties.id, issues.propertyId))
     .leftJoin(providers, eq(providers.id, issues.providerId))
     .leftJoin(equipment, eq(equipment.id, issues.equipmentId))
     .leftJoin(creator, eq(creator.id, issues.createdById))
     .leftJoin(serviceRecords, eq(serviceRecords.id, issues.recordId))
+    .leftJoin(approvedQuote, and(eq(approvedQuote.issueId, issues.id), eq(approvedQuote.status, 'approved')))
+    .leftJoin(approvedProvider, eq(approvedProvider.id, approvedQuote.providerId))
     .where(where)
     .orderBy(
       sql`${issues.resolvedAt} is not null`,
+      sql`case when ${issues.resolvedAt} is null and ${issues.priority} = 'high' then 0 else 1 end`,
       sql`case when ${issues.resolvedAt} is null then ${issues.scheduledOn} end asc nulls last`,
       desc(issues.resolvedAt),
       desc(issues.createdAt),
@@ -58,67 +147,108 @@ export async function loadIssues(db: Executor, where: SQL | undefined): Promise<
 
 function toIssue(
   i: IssueRow,
-  extra: {
+  x: {
+    propertyName: string;
     providerName: string | null;
     equipmentName: string | null;
     createdByName: string | null;
-    performedOn: string | null;
-    kind: string | null;
+    recordPerformedOn: string | null;
+    recordKind: string | null;
+    approvedId: string | null;
+    approvedCents: number | null;
+    approvedProviderName: string | null;
+    quoteCount: number;
+    pendingCount: number;
+    lowestCents: number | null;
   },
 ): Issue {
   return {
     id: i.id,
     propertyId: i.propertyId,
+    propertyName: x.propertyName,
     title: i.title,
     description: i.description,
     category: i.category as Category,
     status: i.status as IssueStatus,
-    provider: i.providerId && extra.providerName ? { id: i.providerId, name: extra.providerName } : null,
-    equipment: i.equipmentId && extra.equipmentName ? { id: i.equipmentId, name: extra.equipmentName } : null,
-    quoteCents: i.quoteCents,
+    priority: i.priority as IssuePriority,
+    requestedOn: i.requestedOn,
+    provider: i.providerId && x.providerName ? { id: i.providerId, name: x.providerName } : null,
+    equipment: i.equipmentId && x.equipmentName ? { id: i.equipmentId, name: x.equipmentName } : null,
     scheduledOn: i.scheduledOn,
     createdAt: i.createdAt.toISOString(),
-    createdByName: extra.createdByName,
-    resolved: i.resolvedAt
-      ? {
-          at: i.resolvedAt.toISOString(),
-          recordId: i.recordId,
-          performedOn: extra.performedOn,
-          kind: (extra.kind as RecordKind | null) ?? null,
-        }
-      : null,
+    createdByName: x.createdByName,
+    closedAt: i.resolvedAt?.toISOString() ?? null,
+    quotes: {
+      count: x.quoteCount,
+      pending: x.pendingCount,
+      lowestCents: x.lowestCents,
+      approved:
+        x.approvedId && x.approvedCents !== null
+          ? { id: x.approvedId, amountCents: x.approvedCents, providerName: x.approvedProviderName }
+          : null,
+    },
+    record:
+      i.recordId && x.recordPerformedOn && x.recordKind
+        ? { id: i.recordId, performedOn: x.recordPerformedOn, kind: x.recordKind as RecordKind }
+        : null,
   };
 }
 
-function assertScheduled(status: IssueStatus, scheduledOn: string | null) {
-  if (status === 'scheduled' && !scheduledOn) {
-    throw new AppError('VALIDATION_ERROR', 'Informe a data marcada.', { scheduledOn: 'Informe a data marcada.' });
-  }
-}
-
-/** Uma pendência resolvida virou registro: só muda pelo registro (ou excluindo-o, o que a reabre). */
-function assertOpen(issue: { resolvedAt: Date | null }) {
-  if (issue.resolvedAt) {
-    throw new AppError('CONFLICT', 'Esta pendência já foi resolvida e virou um registro no histórico.');
+/** Solicitação encerrada (concluída ou cancelada) não muda mais, a não ser pelos botões próprios. */
+function assertActive(issue: { status: string; resolvedAt: Date | null }) {
+  if (issue.resolvedAt || !isActiveIssue(issue.status as IssueStatus)) {
+    throw new AppError(
+      'CONFLICT',
+      issue.status === 'canceled'
+        ? 'Esta solicitação foi cancelada. Reabra para continuar.'
+        : 'Esta solicitação já foi concluída.',
+    );
   }
 }
 
 /**
- * Situação de uma pendência reaberta (o registro dela foi excluído): volta para o ponto em
- * que estava, pelo que ela tem de dados.
+ * Situação depois de mudar um orçamento. Só mexe nas situações que dependem de orçamento:
+ * se o serviço já está em execução, continua.
  */
-export const REOPENED_STATUS = sql`case
-  when ${issues.scheduledOn} is not null then 'scheduled'
-  when ${issues.quoteCents} is not null then 'quoted'
-  else 'open' end`;
+async function quoteDrivenStatus(tx: Executor, issueId: string, current: IssueStatus): Promise<ActiveIssueStatus | null> {
+  if (!['open', 'awaiting_quote', 'awaiting_approval', 'approved'].includes(current)) return null;
+  const quotes = await tx.select({ status: issueQuotes.status }).from(issueQuotes).where(eq(issueQuotes.issueId, issueId));
+  if (quotes.some((q) => q.status === 'approved')) return 'approved';
+  if (quotes.some((q) => q.status === 'pending')) return 'awaiting_approval';
+  return current === 'open' ? 'open' : 'awaiting_quote';
+}
+
+async function setStatus(tx: Executor, issue: { id: string; status: string }, to: IssueStatus, userId: string) {
+  if (issue.status === to) return;
+  await tx.update(issues).set({ status: to }).where(eq(issues.id, issue.id));
+  await logIssueEvent(tx, issue.id, userId, 'status_changed', { from: issue.status, to });
+}
+
+/** Trava a solicitação para mudar orçamentos e situação sem corrida. */
+async function lockIssue(tx: Executor, id: string) {
+  const [row] = await tx.select().from(issues).where(eq(issues.id, id)).for('update');
+  if (!row) throw errors.notFound('Solicitação não encontrada.');
+  return row;
+}
+
+const FIELD_LABELS: Record<string, string> = {
+  title: 'título',
+  description: 'descrição',
+  category: 'categoria',
+  priority: 'prioridade',
+  requestedOn: 'data do pedido',
+  providerId: 'prestador',
+  equipmentId: 'equipamento',
+  scheduledOn: 'data marcada',
+};
 
 export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { db } = app;
+  const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
 
   async function requireIssue(userId: string, id: string, minRole: 'viewer' | 'editor') {
     const row = await db.query.issues.findFirst({ where: eq(issues.id, id) });
-    return (await requireItemRole(db, userId, row, minRole, 'Pendência não encontrada.')).item;
+    return (await requireItemRole(db, userId, row, minRole, 'Solicitação não encontrada.')).item;
   }
 
   async function one(id: string) {
@@ -126,13 +256,70 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     return issue!;
   }
 
+  async function detail(id: string): Promise<IssueDetail> {
+    const base = await one(id);
+    const [quotes, events, files] = await Promise.all([
+      db
+        .select({ q: issueQuotes, providerName: providers.name })
+        .from(issueQuotes)
+        .leftJoin(providers, eq(providers.id, issueQuotes.providerId))
+        .where(eq(issueQuotes.issueId, id))
+        .orderBy(asc(issueQuotes.amountCents), asc(issueQuotes.createdAt)),
+      db
+        .select({ e: issueEvents, userName: users.name })
+        .from(issueEvents)
+        .leftJoin(users, eq(users.id, issueEvents.userId))
+        .where(eq(issueEvents.issueId, id))
+        .orderBy(desc(issueEvents.createdAt), desc(issueEvents.id)),
+      db.select().from(attachments).where(eq(attachments.issueId, id)).orderBy(asc(attachments.createdAt)),
+    ]);
+    return {
+      ...base,
+      quoteList: quotes.map(({ q, providerName }) => ({
+        id: q.id,
+        provider: q.providerId && providerName ? { id: q.providerId, name: providerName } : null,
+        amountCents: q.amountCents,
+        description: q.description,
+        estimatedDays: q.estimatedDays,
+        quotedOn: q.quotedOn,
+        status: q.status as QuoteStatus,
+        decidedAt: q.decidedAt?.toISOString() ?? null,
+        createdAt: q.createdAt.toISOString(),
+      })),
+      events: events.map(({ e, userName }) => ({
+        id: e.id,
+        action: e.action as IssueEventAction,
+        data: e.data ?? null,
+        at: e.createdAt.toISOString(),
+        userName,
+      })),
+      attachments: files.map(toAttachment),
+    };
+  }
+
+  /** Visão geral: as solicitações de todos os imóveis da pessoa. */
+  app.get('/issues', { schema: { querystring: listQuery } }, async (req) => {
+    const { user } = currentAuth(req);
+    const { status, propertyId } = req.query;
+    const member = sql`${issues.propertyId} in (select property_id from property_members where user_id = ${user.id})`;
+    return {
+      issues: await loadIssues(
+        db,
+        and(member, propertyId ? eq(issues.propertyId, propertyId) : undefined, statusFilter(status)),
+      ),
+    };
+  });
+
   app.get('/properties/:id/issues', { schema: { params: idParams, querystring: listQuery } }, async (req) => {
     const { user } = currentAuth(req);
     await requirePropertyRole(db, user.id, req.params.id, 'viewer');
-    const { status } = req.query;
-    const filter =
-      status === 'open' ? sql`${issues.resolvedAt} is null` : status === 'resolved' ? sql`${issues.resolvedAt} is not null` : undefined;
-    return { issues: await loadIssues(db, and(eq(issues.propertyId, req.params.id), filter)) };
+    return { issues: await loadIssues(db, and(eq(issues.propertyId, req.params.id), statusFilter(req.query.status))) };
+  });
+
+  app.get('/issues/:id', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'viewer');
+    return { issue: await detail(item.id) };
   });
 
   app.post('/properties/:id/issues', { schema: { params: idParams, body: issueInput } }, async (req, reply) => {
@@ -140,69 +327,215 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     const propertyId = req.params.id;
     await requirePropertyRole(db, user.id, propertyId, 'editor');
     if ((await db.$count(issues, eq(issues.propertyId, propertyId))) >= MAX_ISSUES_PER_PROPERTY) {
-      throw errors.forbidden(`Limite de ${MAX_ISSUES_PER_PROPERTY} pendências por imóvel atingido.`);
+      throw errors.forbidden(`Limite de ${MAX_ISSUES_PER_PROPERTY} solicitações por imóvel atingido.`);
     }
     const b = req.body;
-    const status = b.status ?? inferIssueStatus(b);
-    assertScheduled(status, b.scheduledOn ?? null);
     const { providerId } = await resolveProvider(db, propertyId, b.providerId);
     const equipmentId = (await resolveEquipment(db, propertyId, b.equipmentId)) ?? null;
-    const [row] = await db
-      .insert(issues)
-      .values({
-        propertyId,
-        title: b.title,
-        description: b.description ?? null,
-        category: b.category,
-        status,
-        providerId,
-        equipmentId,
-        quoteCents: b.quoteCents ?? null,
-        scheduledOn: b.scheduledOn ?? null,
-        createdById: user.id,
-      })
-      .returning({ id: issues.id });
-    return reply.status(201).send({ issue: await one(row!.id) });
+    const id = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(issues)
+        .values({
+          propertyId,
+          title: b.title,
+          description: b.description ?? null,
+          category: b.category,
+          priority: b.priority,
+          requestedOn: b.requestedOn ?? todayIn(user.timezone),
+          status: b.status ?? 'open',
+          providerId,
+          equipmentId,
+          scheduledOn: b.scheduledOn ?? null,
+          createdById: user.id,
+        })
+        .returning({ id: issues.id });
+      await logIssueEvent(tx, row!.id, user.id, 'created');
+      return row!.id;
+    });
+    return reply.status(201).send({ issue: await one(id) });
   });
 
   app.patch('/issues/:id', { schema: { params: idParams, body: updateIssueInput } }, async (req) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'editor');
-    assertOpen(item);
+    assertActive(item);
     const b = req.body;
     const patch: Partial<typeof issues.$inferInsert> = {};
     if (b.title !== undefined) patch.title = b.title;
     if (b.description !== undefined) patch.description = b.description ?? null;
     if (b.category !== undefined) patch.category = b.category;
-    if (b.status !== undefined) patch.status = b.status;
-    if (b.quoteCents !== undefined) patch.quoteCents = b.quoteCents;
+    if (b.priority !== undefined) patch.priority = b.priority;
+    if (b.requestedOn !== undefined) patch.requestedOn = b.requestedOn;
     if (b.scheduledOn !== undefined) patch.scheduledOn = b.scheduledOn;
     if (b.providerId !== undefined) patch.providerId = (await resolveProvider(db, item.propertyId, b.providerId)).providerId;
     if (b.equipmentId !== undefined) patch.equipmentId = (await resolveEquipment(db, item.propertyId, b.equipmentId)) ?? null;
-    assertScheduled(
-      (patch.status ?? item.status) as IssueStatus,
-      patch.scheduledOn !== undefined ? patch.scheduledOn : item.scheduledOn,
-    );
-    if (Object.keys(patch).length) {
-      // A condição `resolved_at is null` impede editar uma pendência resolvida ao mesmo tempo.
-      const updated = await db
-        .update(issues)
-        .set(patch)
-        .where(and(eq(issues.id, item.id), sql`${issues.resolvedAt} is null`))
-        .returning({ id: issues.id });
-      if (updated.length === 0) assertOpen({ resolvedAt: new Date() });
+
+    await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      assertActive(current);
+      const changed = Object.keys(patch).filter(
+        (k) => (patch as Record<string, unknown>)[k] !== (current as Record<string, unknown>)[k],
+      );
+      if (changed.length) {
+        await tx.update(issues).set(patch).where(eq(issues.id, current.id));
+        await logIssueEvent(tx, current.id, user.id, 'updated', { fields: changed.map((k) => FIELD_LABELS[k] ?? k) });
+      }
+      if (b.status !== undefined) await setStatus(tx, current, b.status, user.id);
+    });
+    return { issue: await one(item.id) };
+  });
+
+  // -------------------------------------------------------------------------
+  // Acompanhamento
+  // -------------------------------------------------------------------------
+
+  /** Observação na linha do tempo. Vale também depois de encerrada (ex.: "voltou a pingar"). */
+  app.post('/issues/:id/notes', { schema: { params: idParams, body: issueNoteInput } }, async (req, reply) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'editor');
+    if ((await db.$count(issueEvents, eq(issueEvents.issueId, item.id))) >= MAX_EVENTS_PER_ISSUE) {
+      throw errors.forbidden('Esta solicitação já tem observações demais.');
     }
+    await logIssueEvent(db, item.id, user.id, 'note', { text: req.body.text });
+    return reply.status(201).send({ issue: await detail(item.id) });
+  });
+
+  app.post('/issues/:id/quotes', { schema: { params: idParams, body: issueQuoteInput } }, async (req, reply) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'editor');
+    assertActive(item);
+    const b = req.body;
+    const { providerId, providerName } = await resolveProvider(db, item.propertyId, b.providerId);
+    await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      assertActive(current);
+      if ((await tx.$count(issueQuotes, eq(issueQuotes.issueId, current.id))) >= MAX_QUOTES_PER_ISSUE) {
+        throw new AppError('VALIDATION_ERROR', `Cada solicitação aceita até ${MAX_QUOTES_PER_ISSUE} orçamentos.`);
+      }
+      await tx.insert(issueQuotes).values({
+        issueId: current.id,
+        providerId,
+        amountCents: b.amountCents,
+        description: b.description ?? null,
+        estimatedDays: b.estimatedDays ?? null,
+        quotedOn: b.quotedOn ?? todayIn(user.timezone),
+        createdById: user.id,
+      });
+      await logIssueEvent(tx, current.id, user.id, 'quote_added', { amountCents: b.amountCents, providerName });
+      const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
+      if (next) await setStatus(tx, current, next, user.id);
+    });
+    return reply.status(201).send({ issue: await detail(item.id) });
+  });
+
+  /**
+   * Aprovar um orçamento: os outros que ainda aguardavam decisão ficam rejeitados, e o
+   * prestador do aprovado passa a ser o da solicitação.
+   */
+  app.post('/issues/:id/quotes/:quoteId/approve', { schema: { params: quoteParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'editor');
+    await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      assertActive(current);
+      const quote = await tx.query.issueQuotes.findFirst({
+        where: and(eq(issueQuotes.id, req.params.quoteId), eq(issueQuotes.issueId, current.id)),
+      });
+      if (!quote) throw errors.notFound('Orçamento não encontrado.');
+      if (quote.status === 'approved') return;
+      const now = new Date();
+      const others = await tx
+        .update(issueQuotes)
+        .set({ status: 'rejected', decidedAt: now })
+        .where(and(eq(issueQuotes.issueId, current.id), sql`${issueQuotes.status} in ('pending', 'approved')`))
+        .returning({ id: issueQuotes.id });
+      await tx.update(issueQuotes).set({ status: 'approved', decidedAt: now }).where(eq(issueQuotes.id, quote.id));
+      const provider = quote.providerId
+        ? await tx.query.providers.findFirst({ where: eq(providers.id, quote.providerId), columns: { name: true } })
+        : undefined;
+      if (quote.providerId && quote.providerId !== current.providerId) {
+        await tx.update(issues).set({ providerId: quote.providerId }).where(eq(issues.id, current.id));
+      }
+      await logIssueEvent(tx, current.id, user.id, 'quote_approved', {
+        amountCents: quote.amountCents,
+        providerName: provider?.name ?? null,
+        othersRejected: others.filter((o) => o.id !== quote.id).length,
+      });
+      const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
+      if (next) await setStatus(tx, current, next, user.id);
+    });
+    return { issue: await detail(item.id) };
+  });
+
+  /** Rejeitar (também desfaz uma aprovação, se a pessoa mudou de ideia). */
+  app.post('/issues/:id/quotes/:quoteId/reject', { schema: { params: quoteParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'editor');
+    await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      assertActive(current);
+      const [quote] = await tx
+        .update(issueQuotes)
+        .set({ status: 'rejected', decidedAt: new Date() })
+        .where(and(eq(issueQuotes.id, req.params.quoteId), eq(issueQuotes.issueId, current.id)))
+        .returning();
+      if (!quote) throw errors.notFound('Orçamento não encontrado.');
+      const provider = quote.providerId
+        ? await tx.query.providers.findFirst({ where: eq(providers.id, quote.providerId), columns: { name: true } })
+        : undefined;
+      await logIssueEvent(tx, current.id, user.id, 'quote_rejected', {
+        amountCents: quote.amountCents,
+        providerName: provider?.name ?? null,
+      });
+      const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
+      if (next) await setStatus(tx, current, next, user.id);
+    });
+    return { issue: await detail(item.id) };
+  });
+
+  app.delete('/issues/:id/quotes/:quoteId', { schema: { params: quoteParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'editor');
+    await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      assertActive(current);
+      const [quote] = await tx
+        .delete(issueQuotes)
+        .where(and(eq(issueQuotes.id, req.params.quoteId), eq(issueQuotes.issueId, current.id)))
+        .returning();
+      if (!quote) throw errors.notFound('Orçamento não encontrado.');
+      await logIssueEvent(tx, current.id, user.id, 'quote_removed', { amountCents: quote.amountCents });
+      const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
+      if (next) await setStatus(tx, current, next, user.id);
+    });
+    return { issue: await detail(item.id) };
+  });
+
+  // -------------------------------------------------------------------------
+  // Encerramento
+  // -------------------------------------------------------------------------
+
+  /** Concluir sem registrar no histórico (dá para registrar depois). */
+  app.post('/issues/:id/complete', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'editor');
+    await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      assertActive(current);
+      await tx.update(issues).set({ status: 'done', resolvedAt: new Date() }).where(eq(issues.id, current.id));
+      await logIssueEvent(tx, current.id, user.id, 'completed', { from: current.status });
+    });
     return { issue: await one(item.id) };
   });
 
   /**
-   * Resolver: grava o serviço feito como registro no histórico (que depois é selado como
-   * qualquer outro) e liga a pendência a ele.
+   * Registrar no histórico: grava o serviço feito como registro (que depois é selado como
+   * qualquer outro) e liga a solicitação a ele. Conclui a solicitação, se ainda estava em
+   * andamento. Só acontece por este pedido explícito: concluir não cria registro sozinho.
    */
   app.post('/issues/:id/resolve', { schema: { params: idParams, body: resolveIssueInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'editor');
-    assertOpen(item);
     const b = req.body;
     if (b.performedOn > todayIn(user.timezone)) {
       throw new AppError('VALIDATION_ERROR', 'A data não pode estar no futuro.', {
@@ -215,10 +548,12 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       (await resolveEquipment(db, item.propertyId, b.equipmentId !== undefined ? b.equipmentId : item.equipmentId)) ?? null;
 
     const recordId = await db.transaction(async (tx) => {
-      // Trava a pendência: dois "resolver" ao mesmo tempo geram um registro só.
-      const [current] = await tx.select().from(issues).where(eq(issues.id, item.id)).for('update');
-      if (!current) throw errors.notFound('Pendência não encontrada.');
-      assertOpen(current);
+      // Trava a solicitação: dois "registrar" ao mesmo tempo geram um registro só.
+      const current = await lockIssue(tx, item.id);
+      if (current.status === 'canceled') {
+        throw new AppError('CONFLICT', 'Esta solicitação foi cancelada. Reabra para continuar.');
+      }
+      if (current.recordId) throw new AppError('CONFLICT', 'Esta solicitação já está registrada no histórico.');
       const [record] = await tx
         .insert(serviceRecords)
         .values({
@@ -236,26 +571,63 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
           createdById: user.id,
         })
         .returning({ id: serviceRecords.id });
+      const wasActive = !current.resolvedAt;
       await tx
         .update(issues)
-        .set({ status: 'resolved', resolvedAt: new Date(), recordId: record!.id })
+        .set({ status: 'done', resolvedAt: current.resolvedAt ?? new Date(), recordId: record!.id })
         .where(eq(issues.id, current.id));
+      if (wasActive) await logIssueEvent(tx, current.id, user.id, 'completed', { from: current.status });
+      await logIssueEvent(tx, current.id, user.id, 'registered', { recordId: record!.id, costCents: b.costCents ?? null });
       return record!.id;
     });
     return reply.status(201).send({ issue: await one(item.id), recordId });
   });
 
-  /** Pendência ainda aberta pode ser descartada; a resolvida já é parte do histórico. */
+  app.post('/issues/:id/cancel', { schema: { params: idParams, body: cancelIssueInput } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'editor');
+    await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      assertActive(current);
+      await tx.update(issues).set({ status: 'canceled', resolvedAt: new Date() }).where(eq(issues.id, current.id));
+      await logIssueEvent(tx, current.id, user.id, 'canceled', { from: current.status, reason: req.body.reason ?? null });
+    });
+    return { issue: await one(item.id) };
+  });
+
+  /** Uma cancelada pode voltar; a situação é a que os orçamentos indicam. */
+  app.post('/issues/:id/reopen', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireIssue(user.id, req.params.id, 'editor');
+    await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      if (current.status !== 'canceled') throw new AppError('CONFLICT', 'Só uma solicitação cancelada pode ser reaberta.');
+      const status = (await quoteDrivenStatus(tx, current.id, 'open')) ?? 'open';
+      await tx.update(issues).set({ status, resolvedAt: null }).where(eq(issues.id, current.id));
+      await logIssueEvent(tx, current.id, user.id, 'reopened', { to: status });
+    });
+    return { issue: await one(item.id) };
+  });
+
+  /**
+   * Excluir de vez (anotada por engano). Só em andamento; o normal é cancelar, que guarda
+   * o motivo na linha do tempo. Leva junto os orçamentos e os arquivos.
+   */
   app.delete('/issues/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'editor');
-    assertOpen(item);
-    const deleted = await db
-      .delete(issues)
-      .where(and(eq(issues.id, item.id), sql`${issues.resolvedAt} is null`))
-      .returning({ id: issues.id });
-    if (deleted.length === 0) assertOpen({ resolvedAt: new Date() });
+    assertActive(item);
+    const keys = await db.transaction(async (tx) => {
+      const current = await lockIssue(tx, item.id);
+      assertActive(current);
+      const files = await tx
+        .select({ key: attachments.storageKey })
+        .from(attachments)
+        .where(eq(attachments.issueId, current.id));
+      await tx.delete(issues).where(eq(issues.id, current.id));
+      return files.map((f) => f.key);
+    });
+    await Promise.all(keys.map((k) => storage.delete(k)));
     return reply.status(204).send();
   });
 };
-

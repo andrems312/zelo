@@ -1,0 +1,194 @@
+import { useEffect } from 'react';
+import { useNavigate } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
+import { z } from 'zod';
+import {
+  ACTIVE_ISSUE_STATUSES,
+  CATEGORIES,
+  ISSUE_PRIORITIES,
+  ISSUE_STATUSES,
+  isoDateSchema,
+  issueInput,
+  todayIn,
+  type Category,
+  type Issue,
+} from '@zelo/shared';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { Field, SelectField, TextareaField } from '@/components/ui/field';
+import { Alert } from '@/components/ui/misc';
+import { useToast } from '@/components/ui/toast';
+import { propertiesQuery } from '@/features/properties/queries';
+import { EquipmentSelect, ProviderSelect } from '@/features/records/fields';
+import { useForm } from '@/lib/use-form';
+import { useSaveIssue } from './queries';
+
+/**
+ * Nova solicitação ou edição. Sem `propertyId` (a partir da área Solicitações), a pessoa
+ * escolhe o imóvel entre os que pode editar.
+ */
+export function IssueFormDialog({
+  open,
+  onClose,
+  propertyId,
+  issue,
+}: {
+  open: boolean;
+  onClose: () => void;
+  propertyId?: string;
+  issue?: Issue | null;
+}) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => !o && onClose()}
+      size="lg"
+      title={issue ? 'Editar solicitação' : 'Nova solicitação'}
+      description={issue ? undefined : 'O que precisa de conserto. Orçamentos, datas e fotos você completa depois.'}
+    >
+      {open && <IssueForm key={issue?.id ?? 'new'} propertyId={propertyId ?? issue?.propertyId} issue={issue ?? null} onDone={onClose} />}
+    </Dialog>
+  );
+}
+
+const issueForm = issueInput.extend({
+  propertyId: z.string().min(1, 'Escolha o imóvel.'),
+  status: z.enum(ACTIVE_ISSUE_STATUSES),
+  providerId: z.string().optional(),
+  equipmentId: z.string().optional(),
+  requestedOn: isoDateSchema,
+  scheduledOn: z.string().optional(),
+  description: z.string().max(2000, 'Descrição longa demais.').optional(),
+});
+
+function IssueForm({ propertyId, issue, onDone }: { propertyId?: string; issue: Issue | null; onDone: () => void }) {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const today = todayIn();
+  const properties = useQuery({ ...propertiesQuery, enabled: !propertyId });
+  const editable = properties.data?.filter((p) => p.role !== 'viewer') ?? [];
+  const form = useForm({
+    schema: issueForm,
+    initial: {
+      propertyId: propertyId ?? (editable.length === 1 ? editable[0]!.id : ''),
+      title: issue?.title ?? '',
+      category: issue?.category ?? 'other',
+      priority: issue?.priority ?? 'normal',
+      status: issue && issue.status !== 'done' && issue.status !== 'canceled' ? issue.status : 'open',
+      requestedOn: issue?.requestedOn ?? today,
+      providerId: issue?.provider?.id ?? '',
+      equipmentId: issue?.equipment?.id ?? '',
+      scheduledOn: issue?.scheduledOn ?? '',
+      description: issue?.description ?? '',
+    },
+    onSubmit: async ({ propertyId: _target, providerId, equipmentId, scheduledOn, status, ...data }) => {
+      const saved = await save.mutateAsync({
+        ...data,
+        ...(issue ? {} : { status }),
+        providerId: providerId || null,
+        equipmentId: equipmentId || null,
+        scheduledOn: scheduledOn || null,
+      });
+      toast.success(issue ? 'Solicitação atualizada.' : 'Solicitação criada.');
+      onDone();
+      if (!issue) await navigate({ to: '/app/solicitacoes/$issueId', params: { issueId: saved.id } });
+    },
+  });
+  const save = useSaveIssue(form.values.propertyId, issue?.id);
+  const chosen = form.values.propertyId;
+  // Um imóvel só: já vem escolhido.
+  const onlyOne = !propertyId && editable.length === 1 ? editable[0]!.id : null;
+  useEffect(() => {
+    if (onlyOne && !form.values.propertyId) form.setValue('propertyId', onlyOne);
+  }, [onlyOne]); // Só quando a lista de imóveis chega.
+
+  return (
+    <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
+      {form.formError && <Alert tone="error">{form.formError}</Alert>}
+      {!propertyId && (
+        <SelectField
+          label="Imóvel"
+          {...form.field('propertyId')}
+          onChange={(e) => {
+            form.setValue('propertyId', e.target.value);
+            // Prestador e equipamento são de cada imóvel.
+            form.setValue('providerId', '');
+            form.setValue('equipmentId', '');
+          }}
+        >
+          <option value="">Escolha o imóvel</option>
+          {editable.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </SelectField>
+      )}
+      <Field label="O que precisa de conserto" placeholder="Ex.: Vazamento embaixo da pia da cozinha" {...form.field('title')} />
+      <div className="grid gap-5 sm:grid-cols-2">
+        <SelectField label="Categoria" {...form.field('category')}>
+          {Object.entries(CATEGORIES).map(([key, text]) => (
+            <option key={key} value={key}>
+              {text}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField label="Prioridade" {...form.field('priority')}>
+          {Object.entries(ISSUE_PRIORITIES).map(([key, text]) => (
+            <option key={key} value={key}>
+              {text}
+            </option>
+          ))}
+        </SelectField>
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <Field label="Quando foi notado" type="date" max={today} {...form.field('requestedOn')} />
+        <Field label="Data marcada (opcional)" type="date" hint="Visita ou serviço combinado. Aparece na Agenda." {...form.field('scheduledOn')} />
+      </div>
+      {!issue && (
+        <SelectField label="Situação" hint="Já pediu orçamento ou o serviço já começou? Ajuste aqui." {...form.field('status')}>
+          {ACTIVE_ISSUE_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {ISSUE_STATUSES[s]}
+            </option>
+          ))}
+        </SelectField>
+      )}
+      {chosen && (
+        <div className="grid gap-5 sm:grid-cols-2">
+          <ProviderSelect
+            propertyId={chosen}
+            label="Prestador (opcional)"
+            emptyLabel="Ainda não definido"
+            value={form.values.providerId ?? ''}
+            onChange={(id) => form.setValue('providerId', id)}
+            error={form.errors.providerId}
+          />
+          <EquipmentSelect
+            propertyId={chosen}
+            value={form.values.equipmentId ?? ''}
+            error={form.errors.equipmentId}
+            onChange={(id, category) => {
+              form.setValue('equipmentId', id);
+              if (category && form.values.category === 'other') form.setValue('category', category as Category);
+            }}
+          />
+        </div>
+      )}
+      <TextareaField
+        label="Detalhes (opcional)"
+        rows={3}
+        placeholder="Onde fica, desde quando, o que já foi tentado…"
+        {...form.field('description')}
+      />
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button variant="secondary" onClick={onDone}>
+          Cancelar
+        </Button>
+        <Button type="submit" loading={form.submitting}>
+          {issue ? 'Salvar' : 'Criar solicitação'}
+        </Button>
+      </div>
+    </form>
+  );
+}

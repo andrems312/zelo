@@ -158,7 +158,7 @@ export function PropertyDetailPage() {
         {(
           [
             ['plano', 'Plano'],
-            ['pendencias', 'Pendências'],
+            ['solicitacoes', 'Solicitações'],
             ['historico', 'Histórico'],
             ['documentos', 'Documentos'],
             ['gastos', 'Gastos'],
@@ -185,7 +185,7 @@ export function PropertyDetailPage() {
       </nav>
 
       {tab === 'plano' && <PlanTab property={p} canEdit={canEdit} />}
-      {tab === 'pendencias' && <IssuesTab propertyId={p.id} canEdit={canEdit} />}
+      {tab === 'solicitacoes' && <IssuesTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={canEdit} />}
       {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={canEdit} />}
       {tab === 'gastos' && <FinanceTab propertyId={p.id} />}

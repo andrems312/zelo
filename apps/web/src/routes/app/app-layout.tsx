@@ -1,6 +1,6 @@
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
-import { Building2, CalendarDays, ChevronsUpDown, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
+import { Building2, CalendarDays, ChevronsUpDown, ClipboardList, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
 import { NotificationBell } from '@/features/properties/notification-bell';
 import { Avatar, Logo } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
@@ -21,6 +21,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { to: '/app', label: 'Início', icon: Home, exact: true },
   { to: '/app/imoveis', label: 'Imóveis', icon: Building2 },
+  { to: '/app/solicitacoes', label: 'Solicitações', icon: ClipboardList },
   { to: '/app/agenda', label: 'Agenda', icon: CalendarDays },
   { to: '/app/configuracoes', label: 'Configurações', icon: Settings },
 ];

@@ -396,6 +396,8 @@ export const attachments = pgTable(
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'cascade' }),
     equipmentId: uuid().references(() => equipment.id, { onDelete: 'cascade' }),
     documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'cascade' }),
+    /** Fotos e orçamentos em papel de uma solicitação (material de trabalho, fora do selo). */
+    issueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: 'cascade' }),
     filename: text().notNull(),
     mimeType: text().notNull(),
     sizeBytes: integer().notNull(),
@@ -415,14 +417,21 @@ export const attachments = pgTable(
     index('attachments_equipment_idx').on(t.equipmentId),
     index('attachments_document_idx').on(t.documentId),
     index('attachments_property_idx').on(t.propertyId),
-    check('attachments_single_owner', sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}) = 1`),
+    index('attachments_issue_idx').on(t.issueId),
+    check(
+      'attachments_single_owner',
+      sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}, ${t.issueId}) = 1`,
+    ),
   ],
 );
 
 /**
- * Pendências: problemas fora do plano (vazamento, tomada solta) em acompanhamento.
- * Ao resolver, viram um registro de serviço (`recordId`). Se esse registro for excluído
- * ainda sem selo, a pendência volta a ficar aberta.
+ * Solicitações de serviço (antes chamadas de pendências): um problema do imóvel acompanhado
+ * da abertura até a conclusão, com orçamentos (`issueQuotes`) e linha do tempo (`issueEvents`).
+ * `resolvedAt` marca o encerramento: concluída ou cancelada. Enquanto vazio, a solicitação
+ * está ativa (é o que o Início e a Agenda mostram). Ao concluir, a pessoa pode registrar o
+ * serviço no histórico (`recordId`); se esse registro for excluído ou anulado, a solicitação
+ * continua concluída e só perde o vínculo.
  */
 export const issues = pgTable(
   'issues',
@@ -435,9 +444,12 @@ export const issues = pgTable(
     description: text(),
     category: text().notNull(),
     status: text().notNull().default('open'),
+    priority: text().notNull().default('normal'),
+    /** Quando o problema foi notado ou o pedido foi feito. */
+    requestedOn: date({ mode: 'string' }).notNull(),
     providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
     equipmentId: uuid().references(() => equipment.id, { onDelete: 'set null' }),
-    quoteCents: bigint({ mode: 'number' }),
+    /** Data marcada para o serviço (aparece na Agenda). */
     scheduledOn: date({ mode: 'string' }),
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'set null' }),
     resolvedAt: timestamp({ withTimezone: true }),
@@ -449,6 +461,52 @@ export const issues = pgTable(
     index('issues_scheduled_idx').on(t.scheduledOn).where(sql`${t.resolvedAt} is null`),
     uniqueIndex('issues_record_unique').on(t.recordId),
   ],
+);
+
+/**
+ * Orçamentos de uma solicitação. Opcionais: uma solicitação simples vai até o fim sem nenhum.
+ * Orçamento não é gasto: o gasto só existe no registro de serviço, que a pessoa confirma.
+ */
+export const issueQuotes = pgTable(
+  'issue_quotes',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    issueId: uuid()
+      .notNull()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
+    amountCents: bigint({ mode: 'number' }).notNull(),
+    description: text(),
+    /** Prazo estimado para executar, em dias. */
+    estimatedDays: integer(),
+    quotedOn: date({ mode: 'string' }).notNull(),
+    /** pending | approved | rejected */
+    status: text().notNull().default('pending'),
+    decidedAt: timestamp({ withTimezone: true }),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('issue_quotes_issue_idx').on(t.issueId),
+    // No máximo um aprovado por solicitação.
+    uniqueIndex('issue_quotes_one_approved').on(t.issueId).where(sql`${t.status} = 'approved'`),
+  ],
+);
+
+/** Linha do tempo da solicitação: mudanças, orçamentos, arquivos e observações. */
+export const issueEvents = pgTable(
+  'issue_events',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    issueId: uuid()
+      .notNull()
+      .references(() => issues.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    action: text().notNull(),
+    data: jsonb().$type<Record<string, unknown>>(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('issue_events_issue_idx').on(t.issueId, t.createdAt)],
 );
 
 export const notificationKind = pgEnum('notification_kind', [
@@ -583,6 +641,7 @@ export const dossiers = pgTable(
 export type PropertyInviteRow = typeof propertyInvites.$inferSelect;
 export type DossierRow = typeof dossiers.$inferSelect;
 export type IssueRow = typeof issues.$inferSelect;
+export type IssueQuoteRow = typeof issueQuotes.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // Backup independente

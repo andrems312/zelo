@@ -2,58 +2,125 @@ import { z } from 'zod';
 import { CATEGORIES, type Category } from './catalog';
 import type { IsoDate } from './dates';
 import { costCentsSchema, isoDateSchema, optionalText, patchSchema } from './properties';
-import { recordKindEnum, type RecordKind } from './records';
+import { recordKindEnum, type Attachment, type RecordKind } from './records';
 
 /**
- * Pendências: o que apareceu fora do plano (um vazamento, uma tomada solta) e está sendo
- * resolvido. Acompanham o orçamento e a data marcada; ao resolver, viram um registro de
- * serviço no histórico, pelo mesmo caminho da conclusão de uma tarefa.
+ * Solicitações de serviço (o código ainda as chama de "issues", o nome de quando eram
+ * pendências). Uma solicitação acompanha um problema do imóvel do pedido até a conclusão:
+ * orçamentos (opcionais), aprovação, execução e, no fim, se a pessoa confirmar, o registro
+ * do serviço no histórico, pelo mesmo caminho da conclusão de uma tarefa.
  */
 
 export const ISSUE_STATUSES = {
   open: 'Aberta',
-  quoted: 'Orçada',
-  scheduled: 'Agendada',
-  resolved: 'Resolvida',
+  awaiting_quote: 'Aguardando orçamento',
+  awaiting_approval: 'Aguardando aprovação',
+  approved: 'Aprovada',
+  in_progress: 'Em execução',
+  done: 'Concluída',
+  canceled: 'Cancelada',
 } as const;
 export type IssueStatus = keyof typeof ISSUE_STATUSES;
-/** Situações que a pessoa escolhe; "resolvida" só pelo "resolver", que cria o registro. */
-export const OPEN_ISSUE_STATUSES = ['open', 'quoted', 'scheduled'] as const;
-export type OpenIssueStatus = (typeof OPEN_ISSUE_STATUSES)[number];
+
+/**
+ * Situações de uma solicitação em andamento, que a pessoa escolhe à vontade (não há ordem
+ * obrigatória: uma solicitação simples vai de "aberta" direto para "em execução").
+ * "Concluída" e "cancelada" só pelos botões próprios, que registram o encerramento.
+ */
+export const ACTIVE_ISSUE_STATUSES = ['open', 'awaiting_quote', 'awaiting_approval', 'approved', 'in_progress'] as const;
+export type ActiveIssueStatus = (typeof ACTIVE_ISSUE_STATUSES)[number];
+/** Nome antigo, mantido para quem já usava. */
+export const OPEN_ISSUE_STATUSES = ACTIVE_ISSUE_STATUSES;
+export type OpenIssueStatus = ActiveIssueStatus;
+
+/** O que cada situação quer dizer, em palavras simples (aparece na tela). */
+export const ISSUE_STATUS_HINTS: Record<IssueStatus, string> = {
+  open: 'Anotada. Ainda não foi pedido orçamento nem chamado ninguém.',
+  awaiting_quote: 'Você pediu orçamento e está esperando a resposta.',
+  awaiting_approval: 'Chegou orçamento. Falta decidir qual aprovar.',
+  approved: 'Orçamento aprovado. Falta o serviço começar.',
+  in_progress: 'O serviço está sendo feito.',
+  done: 'O serviço terminou.',
+  canceled: 'Não vai mais ser feito.',
+};
+
+export const ISSUE_PRIORITIES = {
+  low: 'Baixa',
+  normal: 'Normal',
+  high: 'Urgente',
+} as const;
+export type IssuePriority = keyof typeof ISSUE_PRIORITIES;
+
+export const QUOTE_STATUSES = {
+  pending: 'Aguardando decisão',
+  approved: 'Aprovado',
+  rejected: 'Rejeitado',
+} as const;
+export type QuoteStatus = keyof typeof QUOTE_STATUSES;
 
 export const MAX_ISSUES_PER_PROPERTY = 1000;
+export const MAX_QUOTES_PER_ISSUE = 20;
+export const MAX_EVENTS_PER_ISSUE = 500;
 
 const categoryEnum = z.enum(Object.keys(CATEGORIES) as [Category, ...Category[]]);
+const priorityEnum = z.enum(Object.keys(ISSUE_PRIORITIES) as [IssuePriority, ...IssuePriority[]], {
+  error: 'Escolha a prioridade.',
+});
 
 export const issueInput = z.object({
   title: z
-    .string({ error: 'Descreva a pendência.' })
+    .string({ error: 'Descreva a solicitação.' })
     .trim()
     .min(3, 'Use pelo menos 3 caracteres.')
     .max(120, 'Use no máximo 120 caracteres.'),
   description: optionalText(2000, 'Descrição longa demais.'),
   category: categoryEnum.default('other'),
-  /** Sem situação, vale a que os dados indicam: com data, agendada; com orçamento, orçada. */
-  status: z.enum(OPEN_ISSUE_STATUSES, { error: 'Escolha a situação.' }).optional(),
+  priority: priorityEnum.default('normal'),
+  /** Quando o problema foi notado. Sem data, vale hoje. */
+  requestedOn: isoDateSchema.optional(),
+  /** Sem situação, a solicitação nasce aberta. */
+  status: z.enum(ACTIVE_ISSUE_STATUSES, { error: 'Escolha a situação.' }).optional(),
   providerId: z.uuid().nullable().optional(),
   equipmentId: z.uuid().nullable().optional(),
-  quoteCents: costCentsSchema.nullable().optional(),
   scheduledOn: isoDateSchema.nullable().optional(),
 });
 export type IssueInput = z.input<typeof issueInput>;
 export const updateIssueInput = patchSchema(issueInput);
 export type UpdateIssueInput = z.input<typeof updateIssueInput>;
 
-/** A situação de uma pendência nova, quando a pessoa não escolheu. */
-export function inferIssueStatus(input: { scheduledOn?: string | null; quoteCents?: number | null }): OpenIssueStatus {
-  if (input.scheduledOn) return 'scheduled';
-  if (input.quoteCents !== null && input.quoteCents !== undefined) return 'quoted';
-  return 'open';
-}
+export const issueQuoteInput = z.object({
+  providerId: z.uuid().nullable().optional(),
+  amountCents: costCentsSchema,
+  description: optionalText(2000, 'Descrição longa demais.'),
+  estimatedDays: z
+    .number({ error: 'Informe o prazo em dias.' })
+    .int('Informe o prazo em dias inteiros.')
+    .min(0, 'O prazo não pode ser negativo.')
+    .max(3650, 'Prazo longo demais.')
+    .nullable()
+    .optional(),
+  /** Dia em que o orçamento foi recebido. Sem data, vale hoje. */
+  quotedOn: isoDateSchema.optional(),
+});
+export type IssueQuoteInput = z.input<typeof issueQuoteInput>;
+
+export const issueNoteInput = z.object({
+  text: z
+    .string({ error: 'Escreva a observação.' })
+    .trim()
+    .min(1, 'Escreva a observação.')
+    .max(2000, 'Observação longa demais.'),
+});
+export type IssueNoteInput = z.input<typeof issueNoteInput>;
+
+export const cancelIssueInput = z.object({
+  reason: optionalText(500, 'Motivo longo demais.'),
+});
+export type CancelIssueInput = z.input<typeof cancelIssueInput>;
 
 /**
- * Resolver: o serviço que foi feito. Prestador e equipamento vêm da pendência quando não
- * informados; o valor pago não é copiado do orçamento (quem diz quanto pagou é a pessoa).
+ * Registrar no histórico: o serviço que foi feito. Prestador e valor vêm do orçamento aprovado
+ * quando não informados na tela; o valor pago é o que a pessoa confirma (o orçamento não é gasto).
  */
 export const resolveIssueInput = z.object({
   performedOn: isoDateSchema,
@@ -66,32 +133,94 @@ export const resolveIssueInput = z.object({
 });
 export type ResolveIssueInput = z.input<typeof resolveIssueInput>;
 
+export interface IssueQuote {
+  id: string;
+  provider: { id: string; name: string } | null;
+  amountCents: number;
+  description: string | null;
+  estimatedDays: number | null;
+  quotedOn: IsoDate;
+  status: QuoteStatus;
+  decidedAt: string | null;
+  createdAt: string;
+}
+
+export type IssueEventAction =
+  | 'created'
+  | 'updated'
+  | 'status_changed'
+  | 'note'
+  | 'quote_added'
+  | 'quote_approved'
+  | 'quote_rejected'
+  | 'quote_removed'
+  | 'file_added'
+  | 'file_removed'
+  | 'completed'
+  | 'registered'
+  | 'record_unlinked'
+  | 'canceled'
+  | 'reopened';
+
+export interface IssueEvent {
+  id: string;
+  action: IssueEventAction;
+  /** Detalhes: { from, to } numa mudança de situação, o texto da observação, o valor do orçamento... */
+  data: Record<string, unknown> | null;
+  at: string;
+  userName: string | null;
+}
+
 export interface Issue {
   id: string;
   propertyId: string;
+  propertyName: string;
   title: string;
   description: string | null;
   category: Category;
   status: IssueStatus;
+  priority: IssuePriority;
+  requestedOn: IsoDate;
   provider: { id: string; name: string } | null;
   equipment: { id: string; name: string } | null;
-  quoteCents: number | null;
   scheduledOn: IsoDate | null;
   createdAt: string;
   createdByName: string | null;
-  /** Quando resolvida: o registro de serviço que ela virou. */
-  resolved: { at: string; recordId: string | null; performedOn: IsoDate | null; kind: RecordKind | null } | null;
+  /** Quando foi concluída ou cancelada. */
+  closedAt: string | null;
+  /** Resumo dos orçamentos, para a lista. */
+  quotes: {
+    count: number;
+    pending: number;
+    lowestCents: number | null;
+    approved: { id: string; amountCents: number; providerName: string | null } | null;
+  };
+  /** O registro de serviço no histórico, quando a pessoa registrou. */
+  record: { id: string; performedOn: IsoDate; kind: RecordKind } | null;
 }
 
-/** Pendência em aberto no painel e na agenda, com o imóvel. */
+/** A solicitação aberta na sua página: com orçamentos, arquivos e linha do tempo. */
+export interface IssueDetail extends Issue {
+  quoteList: IssueQuote[];
+  events: IssueEvent[];
+  attachments: Attachment[];
+}
+
+/** Solicitação em andamento no painel e na agenda, com o imóvel. */
 export interface OpenIssueItem {
   id: string;
   propertyId: string;
   propertyName: string;
   title: string;
   category: Category;
-  status: OpenIssueStatus;
+  status: ActiveIssueStatus;
+  priority: IssuePriority;
   scheduledOn: IsoDate | null;
+  /** Valor do orçamento aprovado, quando há. */
   quoteCents: number | null;
   providerName: string | null;
+}
+
+export function isActiveIssue(status: IssueStatus): status is ActiveIssueStatus {
+  return (ACTIVE_ISSUE_STATUSES as readonly string[]).includes(status);
 }

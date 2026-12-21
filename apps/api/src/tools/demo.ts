@@ -225,22 +225,50 @@ try {
   await done('Limpar ralos, sifões e caixas sifonadas', { doneOn: ago(20) });
   await done('Trocar o refil do filtro de água', { doneOn: ago(20), costCents: 9500 });
 
-  // Pendências em andamento
-  await call('POST', `/properties/${pid}/issues`, {
+  // Solicitações: uma esperando decidir entre dois orçamentos, uma aprovada com visita marcada,
+  // uma simples (sem orçamento) e uma concluída e registrada no histórico.
+  const { issue: infiltracao } = await call('POST', `/properties/${pid}/issues`, {
     title: 'Mancha de infiltração no teto do banheiro',
     category: 'hydraulic',
+    priority: 'high',
+    requestedOn: ago(6),
     description: 'Provavelmente vem do apartamento de cima. Avisar o síndico.',
-    quoteCents: 85000,
-    providerId: hidraulica,
   });
-  await call('POST', `/properties/${pid}/issues`, {
+  await call('POST', `/issues/${infiltracao.id}/quotes`, {
+    providerId: hidraulica,
+    amountCents: 85000,
+    estimatedDays: 2,
+    quotedOn: ago(4),
+    description: 'Abrir o forro, localizar o vazamento e refazer a vedação. Pintura à parte.',
+  });
+  const outra = await provider('Reforma Rápida', 'hydraulic', '(11) 96666-4444', 3);
+  await call('POST', `/issues/${infiltracao.id}/quotes`, {
+    providerId: outra,
+    amountCents: 120000,
+    estimatedDays: 4,
+    quotedOn: ago(2),
+    description: 'Inclui a pintura do teto.',
+  });
+  await call('POST', `/issues/${infiltracao.id}/notes`, { text: 'Síndico avisado. O vizinho de cima vai deixar entrar na sexta.' });
+
+  const { issue: tomada } = await call('POST', `/properties/${pid}/issues`, {
     title: 'Tomada da cozinha esquentando',
     category: 'electrical',
+    requestedOn: ago(3),
     scheduledOn: ahead(5),
-    providerId: eletricista,
   });
-  const { issue } = await call('POST', `/properties/${pid}/issues`, { title: 'Porta do quarto raspando no piso', category: 'finishes' });
-  await call('POST', `/issues/${issue.id}/resolve`, { performedOn: today, kind: 'repair', costCents: 9000, notes: 'Dobradiças ajustadas.' });
+  const quoted = await call('POST', `/issues/${tomada.id}/quotes`, { providerId: eletricista, amountCents: 18000, estimatedDays: 1 });
+  await call('POST', `/issues/${tomada.id}/quotes/${quoted.issue.quoteList[0].id}/approve`);
+
+  await call('POST', `/properties/${pid}/issues`, {
+    title: 'Trocar o vedante da descarga',
+    category: 'hydraulic',
+    priority: 'low',
+  });
+
+  const { issue: porta } = await call('POST', `/properties/${pid}/issues`, { title: 'Porta do quarto raspando no piso', category: 'finishes' });
+  await call('PATCH', `/issues/${porta.id}`, { status: 'in_progress' });
+  await call('POST', `/issues/${porta.id}/resolve`, { performedOn: today, kind: 'repair', costCents: 9000, notes: 'Dobradiças ajustadas.' });
 
   // Um dossiê já emitido, para ver a página pública de verificação.
   const { dossier } = await call('POST', `/properties/${pid}/dossiers`, { includePhotos: false });

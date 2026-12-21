@@ -25,7 +25,7 @@ import { GettingStarted } from '@/features/onboarding/getting-started';
 import { CategoryIcon, DueBadge, EmptyState, formatIsoDate } from '@/features/properties/ui';
 import { WarrantyBadge } from '@/features/records/warranty';
 import { ValidityBadge } from '@/features/documents/documents-tab';
-import { IssueStatusBadge, scheduleText } from '@/features/issues/issues-tab';
+import { IssueStatusBadge, PriorityBadge, scheduleText } from '@/features/issues/ui';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 
@@ -85,7 +85,7 @@ export function HomePage() {
           {overview.data.overdue.length === 0 && overview.data.upcoming.length === 0 && overview.data.issues.length === 0 ? (
             <Card>
               <EmptyState icon={CheckCircle2} title="Tudo em dia!">
-                Nenhuma pendência em aberto e nenhuma manutenção atrasada nem prevista para os próximos 30 dias.
+                Nenhuma solicitação em andamento e nenhuma manutenção atrasada nem prevista para os próximos 30 dias.
               </EmptyState>
             </Card>
           ) : (
@@ -94,7 +94,7 @@ export function HomePage() {
                 title="O que fazer agora"
                 description={
                   overview.data.issues.length > 0
-                    ? 'Pendências em aberto e manutenções atrasadas e dos próximos 30 dias, em todos os seus imóveis.'
+                    ? 'Solicitações em andamento e manutenções atrasadas e dos próximos 30 dias, em todos os seus imóveis.'
                     : 'Manutenções atrasadas e dos próximos 30 dias, em todos os seus imóveis.'
                 }
                 action={
@@ -114,8 +114,11 @@ export function HomePage() {
                 ))}
                 {overview.data.totals.issues > 5 && (
                   <li className="px-4 py-2.5 text-sm text-stone-500 sm:px-6">
-                    E mais {overview.data.totals.issues - 5} {overview.data.totals.issues - 5 === 1 ? 'pendência' : 'pendências'}{' '}
-                    na aba Pendências de cada imóvel.
+                    E mais {overview.data.totals.issues - 5}{' '}
+                    {overview.data.totals.issues - 5 === 1 ? 'solicitação' : 'solicitações'} em andamento.{' '}
+                    <Link to="/app/solicitacoes" className="font-semibold text-brand-700 hover:underline">
+                      Ver todas
+                    </Link>
                   </li>
                 )}
                 {[...overview.data.overdue, ...overview.data.upcoming].slice(0, 12).map((item) => (
@@ -275,14 +278,13 @@ function AgendaRow({
   );
 }
 
-/** Pendência em aberto no painel: leva à aba Pendências do imóvel. */
+/** Solicitação em andamento no painel: abre a página dela. */
 function IssueRow({ issue, today, showProperty }: { issue: OpenIssueItem; today: string; showProperty: boolean }) {
   return (
     <li>
       <Link
-        to="/app/imoveis/$propertyId"
-        params={{ propertyId: issue.propertyId }}
-        search={{ aba: 'pendencias' }}
+        to="/app/solicitacoes/$issueId"
+        params={{ issueId: issue.id }}
         className="flex items-center gap-3 px-4 py-3.5 hover:bg-stone-50/70 sm:px-6"
       >
         <CategoryIcon category={issue.category} />
@@ -290,6 +292,7 @@ function IssueRow({ issue, today, showProperty }: { issue: OpenIssueItem; today:
           <span className="block font-medium text-stone-900">{issue.title}</span>
           <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-stone-500">
             <IssueStatusBadge status={issue.status} />
+            <PriorityBadge priority={issue.priority} />
             {issue.scheduledOn && (
               <span className={cn(issue.scheduledOn < today && 'font-medium text-red-700')}>
                 {scheduleText(issue.scheduledOn, today)}
