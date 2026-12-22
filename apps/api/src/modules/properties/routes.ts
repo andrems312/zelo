@@ -164,7 +164,15 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
       })
       .from(propertyMembers)
       .innerJoin(properties, eq(properties.id, propertyMembers.propertyId))
-      .where(and(eq(propertyMembers.userId, user.id), eq(propertyMembers.role, 'owner'), isNotNull(properties.deletedAt)))
+      .where(
+        and(
+          eq(propertyMembers.userId, user.id),
+          eq(propertyMembers.role, 'owner'),
+          isNotNull(properties.deletedAt),
+          // Vencido, aguardando a exclusão definitiva: já não dá para restaurar.
+          gt(properties.purgeAfter, sql`now()`),
+        ),
+      )
       .orderBy(desc(properties.deletedAt));
     return {
       properties: rows.map(({ property: p, memberCount }) => ({

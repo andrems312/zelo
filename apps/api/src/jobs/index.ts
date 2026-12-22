@@ -12,6 +12,7 @@ import { deleteExpiredSessions } from '../modules/auth/sessions';
 import { runReminderScan } from '../modules/notifications/reminders';
 import { sealPendingRecords } from '../modules/records/seal';
 import { backfillDossierPdfHashes } from '../modules/dossiers/receipts';
+import { purgeTrashedProperties } from '../modules/properties/purge';
 import { processStorageDeletions, STUCK_AFTER_ATTEMPTS } from '../lib/storage-deletions';
 
 /**
@@ -65,6 +66,8 @@ export async function startJobs(deps: {
       cron: '13 4 * * *',
       run: () => backfillDossierPdfHashes(deps.db, deps.storage),
     },
+    // De hora em hora: exclusão definitiva dos imóveis cuja lixeira venceu (fica o registro mínimo dos dossiês).
+    { name: 'properties-purge', cron: '37 * * * *', run: () => purgeTrashedProperties(deps.db, deps.storage) },
   ];
 
   if (config.BACKUP_ENABLED) {

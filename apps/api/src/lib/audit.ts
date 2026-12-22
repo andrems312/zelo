@@ -25,6 +25,7 @@ export type AuditAction =
   | 'property_transfer_declined'
   | 'property_trashed'
   | 'property_restored'
+  | 'property_purged'
   | 'property_invite_declined'
   | 'dossier_created'
   | 'dossier_revoked'
