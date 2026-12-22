@@ -75,11 +75,16 @@ async function upload(propertyId: string, target: string, filename: string, byte
 }
 
 try {
-  // Recomeçar do zero: a exclusão da conta leva junto o imóvel e os arquivos.
+  // Recomeçar do zero: os imóveis próprios vão para a lixeira, e a exclusão da conta os apaga
+  // de vez, com os arquivos (a conta só sai sem imóvel próprio ativo).
   for (const email of [DEMO_EMAIL, PARTNER_EMAIL]) {
     const existing = await db.query.users.findFirst({ where: eq(users.email, email) });
     if (existing) {
       await call('POST', '/auth/login', { email, password: DEMO_PASSWORD });
+      const { properties: mine } = (await call('GET', '/properties')) as { properties: { id: string; role: string }[] };
+      for (const p of mine.filter((x) => x.role === 'owner')) {
+        await call('POST', `/properties/${p.id}/trash`, { password: DEMO_PASSWORD });
+      }
       await call('POST', '/account/delete', { password: DEMO_PASSWORD });
       cookie = '';
     }
