@@ -48,8 +48,10 @@ const MAX_INVITES_PER_DAY = 30;
 const memberParams = z.object({ id: z.uuid(), userId: z.uuid() });
 
 /** Convites ainda utilizáveis. */
+/** Convite ainda válido. Sem e-mail (conta excluída), ele nunca está pendente. */
 const pendingInvite = () =>
   and(
+    isNotNull(propertyInvites.email),
     isNull(propertyInvites.acceptedAt),
     isNull(propertyInvites.revokedAt),
     isNull(propertyInvites.declinedAt),
@@ -75,7 +77,7 @@ function toPendingInvite(row: PropertyInviteRow & { invitedByName: string | null
   return {
     id: row.id,
     kind: row.kind,
-    email: row.email,
+    email: row.email ?? '',
     role: row.role,
     keepAccess: row.keepAccess,
     invitedByName: row.invitedByName,
@@ -416,7 +418,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           propertyCity: row.property.city,
           propertyState: row.property.state,
           invitedByName: row.invitedByName,
-          email: row.invite.email,
+          email: row.invite.email ?? '',
           role: row.invite.role,
           keepAccess: row.invite.keepAccess,
           expiresAt: row.invite.expiresAt.toISOString(),
@@ -439,6 +441,10 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       const tokenHash = hashToken(req.body.token);
 
       const result = await db.transaction(async (tx) => {
+        // Trava a conta de quem aceita: se ela estiver sendo excluída agora, um espera o outro.
+        // Assim a exclusão nunca deixa sem dono um imóvel recebido no mesmo instante.
+        const [me] = await tx.select({ id: users.id }).from(users).where(eq(users.id, user.id)).for('share');
+        if (!me) throw errors.unauthenticated();
         const invite = await tx.query.propertyInvites.findFirst({
           where: and(eq(propertyInvites.tokenHash, tokenHash), pendingInvite()),
         });
@@ -635,7 +641,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           declined.kind === 'transfer'
             ? `${config.APP_URL}/app/imoveis/${property.id}/transferencia`
             : `${config.APP_URL}/app/imoveis/${property.id}`;
-        await mailer.send(inviteDeclinedMessage(inviter.email, inviter.name, declined.email, property.name, declined.kind, url));
+        await mailer.send(inviteDeclinedMessage(inviter.email, inviter.name, declined.email ?? '', property.name, declined.kind, url));
       }
       return reply.status(204).send();
     },

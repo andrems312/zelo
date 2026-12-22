@@ -48,7 +48,8 @@ describe('fila de exclusão de arquivos', () => {
 
   it('com o armazenamento fora do ar, o dado sai, a ordem fica e o job termina depois', async () => {
     const { c, propertyId, key } = await propertyWithFile();
-    // A exclusão da conta apaga de vez os imóveis de que a pessoa é dona.
+    // A exclusão da conta apaga de vez os imóveis dela que estão na lixeira.
+    expect((await c.post(`/api/properties/${propertyId}/trash`, { password: validUser.password })).statusCode).toBe(204);
     const res = await withBrokenStorage(() => c.post('/api/account/delete', { password: validUser.password }));
     expect(res.statusCode).toBe(204);
     expect(await t.db.$count(properties, eq(properties.id, propertyId))).toBe(0);

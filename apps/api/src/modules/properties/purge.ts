@@ -7,18 +7,26 @@ import { storedSha256 } from '../dossiers/receipts';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
+/** Quais dossiês: todos os de alguns imóveis, ou alguns dossiês avulsos. */
+export type DossierScope = { propertyIds: string[] } | { dossierIds: string[] };
+
+const scopeSql = (scope: DossierScope) =>
+  'propertyIds' in scope ? inArray(dossiers.propertyId, scope.propertyIds) : inArray(dossiers.id, scope.dossierIds);
+const scopeEmpty = (scope: DossierScope) => ('propertyIds' in scope ? scope.propertyIds : scope.dossierIds).length === 0;
+
 /**
- * Antes de apagar os PDFs de um imóvel: registra o SHA-256 dos que ainda não têm (dossiês antigos),
+ * Antes de apagar PDFs de dossiês: registra o SHA-256 dos que ainda não têm (dossiês antigos),
  * para que uma cópia já baixada continue conferível depois. Fonte `backfill`, como no job diário.
  * Um arquivo que não pôde ser lido fica sem hash: a exclusão segue, e o registro mínimo continua.
+ * Fica fora da transação de exclusão, porque lê do armazenamento.
  */
-export async function hashMissingDossierPdfs(db: Db, storage: Storage, propertyIds: string[], now = new Date()) {
-  if (!propertyIds.length) return { hashed: 0, unreadable: 0 };
+export async function hashMissingDossierPdfs(db: Db, storage: Storage, scope: DossierScope, now = new Date()) {
+  if (scopeEmpty(scope)) return { hashed: 0, unreadable: 0 };
   const pending = await db
     .select({ code: dossierReceipts.code, storageKey: dossiers.storageKey })
     .from(dossierReceipts)
     .innerJoin(dossiers, eq(dossiers.id, dossierReceipts.dossierId))
-    .where(and(inArray(dossiers.propertyId, propertyIds), isNull(dossierReceipts.pdfSha256)));
+    .where(and(scopeSql(scope), isNull(dossierReceipts.pdfSha256)));
   let hashed = 0;
   let unreadable = 0;
   for (const p of pending) {
@@ -38,19 +46,23 @@ export async function hashMissingDossierPdfs(db: Db, storage: Storage, propertyI
 }
 
 /**
- * Dentro da transação que apaga imóveis: fecha o registro mínimo de cada dossiê deles, congelando
- * a revogação e o prazo que valiam. Depois do DELETE, o vínculo com o dossiê vira null (SET NULL)
- * e a página pública passa a mostrar só a autenticidade, como "removido". Devolve o que apagar do
- * armazenamento (todos os arquivos dos imóveis, PDFs dos dossiês incluídos).
+ * Dentro da transação que apaga dossiês (ou os imóveis deles): fecha o registro mínimo de cada um,
+ * congelando a revogação e o prazo que valiam. Depois do DELETE, o vínculo com o dossiê vira null
+ * (SET NULL) e a página pública passa a mostrar só a autenticidade, como "removido".
  */
-export async function closeReceiptsForPurge(tx: Tx, propertyIds: string[], now: Date): Promise<StorageTarget[]> {
-  if (!propertyIds.length) return [];
+export async function closeDossierReceipts(tx: Tx, scope: DossierScope, now: Date) {
+  if (scopeEmpty(scope)) return;
   await tx.execute(sql`
     update ${dossierReceipts}
     set closed_at = ${now.toISOString()}, final_revoked_at = ${dossiers.revokedAt}, final_expires_at = ${dossiers.expiresAt}
     from ${dossiers}
-    where ${dossierReceipts.dossierId} = ${dossiers.id} and ${inArray(dossiers.propertyId, propertyIds)}
+    where ${dossierReceipts.dossierId} = ${dossiers.id} and ${scopeSql(scope)}
       and ${dossierReceipts.closedAt} is null`);
+}
+
+/** Fecha os registros dos dossiês dos imóveis e devolve o que apagar do armazenamento (tudo deles). */
+export async function closeReceiptsForPurge(tx: Tx, propertyIds: string[], now: Date): Promise<StorageTarget[]> {
+  await closeDossierReceipts(tx, { propertyIds }, now);
   return propertyIds.map((id) => ({ prefix: `properties/${id}` }));
 }
 
@@ -76,7 +88,7 @@ export async function purgeTrashedProperties(
   let purged = 0;
   let skipped = 0;
   for (const { id } of candidates) {
-    await hashMissingDossierPdfs(db, storage, [id], now);
+    await hashMissingDossierPdfs(db, storage, { propertyIds: [id] }, now);
     const done = await deleteWithFiles(db, storage, 'property_purged', async (tx) => {
       const [locked] = await tx
         .select({ id: properties.id, deletedAt: properties.deletedAt, deletedById: properties.deletedById })

@@ -490,7 +490,7 @@ describe('avisos de garantia', () => {
 });
 
 describe('exclusão de conta (LGPD)', () => {
-  it('apaga os imóveis de que a pessoa é dona, com os arquivos', async () => {
+  it('com imóvel próprio ativo, recusa; com ele na lixeira, apaga tudo, com os arquivos', async () => {
     const { c, propertyId } = await setup();
     const record = await newRecord(c, propertyId);
     await c.upload(`/api/properties/${propertyId}/attachments?recordId=${record.id}`, JPEG, 'foto.jpg');
@@ -498,6 +498,12 @@ describe('exclusão de conta (LGPD)', () => {
     await t.db.insert(equipment).values({ propertyId, name: 'Portão', category: 'security' });
     expect(existsSync(path.join(t.storageDir, 'properties', propertyId))).toBe(true);
 
+    const blocked = await c.post('/api/account/delete', { password: validUser.password });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error.message).toContain('transfira ou exclua');
+    expect((await c.get(`/api/properties/${propertyId}`)).statusCode).toBe(200);
+
+    expect((await c.post(`/api/properties/${propertyId}/trash`, { password: validUser.password })).statusCode).toBe(204);
     const res = await c.post('/api/account/delete', { password: validUser.password });
     expect(res.statusCode).toBe(204);
     expect(await t.db.$count(serviceRecords)).toBe(0);

@@ -123,7 +123,7 @@ Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcul
 
 **Excluir um imóvel:** o proprietário confirma com a senha e o imóvel vai para a lixeira por 30 dias. Nesse tempo nada é apagado, mas ninguém acessa: o imóvel some da lista, da agenda, das solicitações e dos avisos de todos os membros, os convites pendentes são cancelados e os links públicos dos dossiês mostram só a autenticidade, como "indisponível". A exclusão fica bloqueada enquanto houver uma transferência em andamento. A lixeira aparece no fim da lista de imóveis, com o prazo e o botão Restaurar. A restauração devolve tudo como estava e confere que o imóvel tem um único proprietário. Depois do prazo, o job `properties-purge` (de hora em hora) faz a exclusão definitiva: registra o SHA-256 dos PDFs de dossiês que ainda não o tinham, fecha o registro mínimo de cada dossiê (data da remoção, revogação e prazo que valiam), apaga o imóvel e manda os arquivos para a fila de exclusão. Cada imóvel é travado com `SKIP LOCKED`, então uma restauração em curso ou outra instância nunca é atropelada. O código do dossiê continua conferível como "removido", e uma cópia já baixada do PDF continua conferível no navegador.
 
-**Excluir a conta:** antes de confirmar, o Zelo lista os imóveis que serão apagados junto e destaca os compartilhados com outras pessoas, com um atalho para transferi-los primeiro.
+**Excluir a conta:** quem ainda é proprietário de algum imóvel ativo precisa transferi-lo ou excluí-lo antes (a tela lista os imóveis, com atalho; a API responde 409). Quem não tem imóvel próprio confirma com a senha e a conta sai na hora: os imóveis dela na lixeira são apagados de vez; nos imóveis de outras pessoas sai só o vínculo, e o que ela registrou fica sem o nome; os PDFs dos dossiês que ela emitiu em imóveis já vendidos são apagados, menos o que foi anexado à entrega, e o registro mínimo de cada um continua conferível; convites perdem o e-mail (os abertos são cancelados), entregas perdem o nome dela e os avisos de solicitação perdem o nome de quem agiu. Um gatilho no banco garante que todo imóvel ativo tenha exatamente um proprietário, inclusive na restauração; a exclusão e o aceite de transferência travam a conta, para não deixar imóvel sem dono numa corrida.
 
 **Validação única:** as regras (e-mail válido, força da senha, datas, valores...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
 
@@ -136,10 +136,10 @@ Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcul
 - Links de e-mail **de uso único**, com validade (48 h para confirmação, 1 h para redefinição) e consumo atômico.
 - Trocar ou redefinir a senha **encerra as outras sessões**, e o dono da conta é avisado por e-mail.
 - Cabeçalhos de segurança (CSP restritiva, HSTS em produção, `frame-ancestors 'none'`).
-- **LGPD:** a pessoa pode excluir a conta com todos os dados. A trilha de auditoria fica anonimizada.
+- **LGPD:** a pessoa pode excluir a conta e os dados pessoais. A trilha de auditoria fica anonimizada.
 - Cookies e cabeçalhos de autenticação nunca aparecem nos logs.
 - Arquivos enviados: o tipo é checado pelo conteúdo, o nome nunca vira caminho no disco, e o download sai com `X-Content-Type-Options: nosniff` e uma CSP própria (imagens em sandbox).
-- Excluir a conta apaga também os imóveis de que a pessoa é dona, com todas as fotos e documentos.
+- Excluir a conta exige transferir ou excluir antes os imóveis de que a pessoa é dona; os que estão na lixeira são apagados de vez, com todas as fotos e documentos.
 - **Matriz de autorização automática:** um teste percorre todas as rotas da API e confirma que nenhuma responde sem login (exceto as públicas) e que ninguém alcança recursos de um imóvel de que não participa. Uma rota nova sem checagem de acesso quebra o teste.
 - Tokens em URLs (convite, redefinição de senha, código do dossiê) aparecem como `[oculto]` nos logs. Em produção, os e-mails nunca são gravados em log.
 - **Exclusão de arquivos segura:** a ordem de apagar um arquivo é gravada na mesma transação que remove o dado do banco e cumprida depois do commit. Se o armazenamento falhar, a ordem fica na fila (`storage_deletions`) e um job tenta de novo. Só são aceitas chaves geradas pelo servidor e o prefixo de um imóvel inteiro.

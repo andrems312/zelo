@@ -18,7 +18,7 @@ import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { meQuery, useCurrentUser } from '@/features/auth/queries';
-import { propertiesQuery } from '@/features/properties/queries';
+import { propertiesQuery, trashQuery } from '@/features/properties/queries';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatRelative } from '@/lib/format';
@@ -275,8 +275,12 @@ function DangerZone() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const properties = useQuery({ ...propertiesQuery, enabled: open });
+  const trash = useQuery({ ...trashQuery, enabled: open });
+  // Imóveis próprios ativos impedem a exclusão: transferir ou excluir antes.
   const owned = properties.data?.filter((p) => p.role === 'owner') ?? [];
-  const sharedOwned = owned.filter((p) => p.memberCount > 1);
+  const participating = properties.data?.filter((p) => p.role !== 'owner').length ?? 0;
+  const trashed = trash.data ?? [];
+  const loading = properties.isPending || trash.isPending;
   const form = useForm({
     schema: deleteAccountInput,
     initial: { password: '' },
@@ -292,7 +296,7 @@ function DangerZone() {
     <Card className="ring-red-200">
       <CardHeader
         title="Excluir conta"
-        description="Apaga sua conta e todos os seus dados de forma permanente."
+        description="Apaga sua conta e seus dados pessoais de forma permanente."
         action={
           <Button
             variant="danger-outline"
@@ -309,48 +313,76 @@ function DangerZone() {
         open={open}
         onOpenChange={setOpen}
         title="Excluir sua conta?"
-        description="Todos os seus dados serão apagados e não poderão ser recuperados. Confirme com sua senha."
+        description="Sua conta e seus dados pessoais serão apagados e não poderão ser recuperados."
       >
-        <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
-          {form.formError && <Alert tone="error">{form.formError}</Alert>}
-          {owned.length > 0 && (
-            <Alert tone="warning" title={owned.length === 1 ? 'Seu imóvel será apagado' : `Seus ${owned.length} imóveis serão apagados`}>
-              Com o plano, o histórico selado, as fotos e os documentos.
-              {sharedOwned.length > 0 && (
-                <>
-                  {' '}
-                  {sharedOwned.length === 1 ? 'Um deles é compartilhado' : `${sharedOwned.length} deles são compartilhados`}, e
-                  as outras pessoas também perderão o acesso. Se alguém vai continuar cuidando do imóvel, transfira-o antes:
-                  <ul className="mt-1.5 list-disc pl-4">
-                    {sharedOwned.map((p) => (
-                      <li key={p.id}>
-                        <Link
-                          to="/app/imoveis/$propertyId"
-                          params={{ propertyId: p.id }}
-                          search={{ aba: 'sobre' }}
-                          className="font-semibold underline"
-                          onClick={() => setOpen(false)}
-                        >
-                          {p.name}
-                        </Link>{' '}
-                        ({p.memberCount} pessoas)
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </Alert>
-          )}
-          <Field label="Sua senha" type="password" autoComplete="current-password" autoFocus {...form.field('password')} />
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="secondary" onClick={() => setOpen(false)}>
-              Cancelar
-            </Button>
-            <Button type="submit" variant="danger" loading={form.submitting}>
-              Excluir definitivamente
-            </Button>
+        {loading ? (
+          <div className="flex justify-center py-6 text-brand-700">
+            <Spinner className="size-5" label="Carregando seus imóveis" />
           </div>
-        </form>
+        ) : owned.length > 0 ? (
+          <div className="space-y-5">
+            <Alert
+              tone="warning"
+              title={owned.length === 1 ? 'Você ainda é proprietário de um imóvel' : `Você ainda é proprietário de ${owned.length} imóveis`}
+            >
+              Para excluir a conta, transfira cada imóvel para quem vai continuar cuidando dele, ou exclua o imóvel. Assim
+              nenhum imóvel fica sem dono e ninguém perde o histórico sem aviso.
+              <ul className="mt-1.5 list-disc pl-4">
+                {owned.map((p) => (
+                  <li key={p.id}>
+                    <Link
+                      to="/app/imoveis/$propertyId"
+                      params={{ propertyId: p.id }}
+                      search={{ aba: 'sobre' }}
+                      className="font-semibold underline"
+                      onClick={() => setOpen(false)}
+                    >
+                      {p.name}
+                    </Link>
+                    {p.memberCount > 1 && ` (compartilhado com ${p.memberCount - 1} ${p.memberCount === 2 ? 'pessoa' : 'pessoas'})`}
+                  </li>
+                ))}
+              </ul>
+            </Alert>
+            <div className="flex justify-end">
+              <Button variant="secondary" onClick={() => setOpen(false)}>
+                Entendi
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
+            {form.formError && <Alert tone="error">{form.formError}</Alert>}
+            <ul className="list-disc space-y-1 pl-5 text-sm text-stone-600">
+              {trashed.length > 0 && (
+                <li>
+                  {trashed.length === 1
+                    ? `O imóvel na lixeira (${trashed[0]!.name}) é apagado de vez agora.`
+                    : `Os ${trashed.length} imóveis na lixeira são apagados de vez agora.`}
+                </li>
+              )}
+              {participating > 0 && (
+                <li>
+                  Você sai {participating === 1 ? 'do imóvel' : `dos ${participating} imóveis`} de outras pessoas. O que você
+                  registrou lá continua no histórico deles, sem o seu nome.
+                </li>
+              )}
+              <li>
+                Os PDFs dos dossiês que você emitiu em imóveis já vendidos são apagados, menos o que foi junto na entrega.
+                Quem tem um código continua podendo conferir a autenticidade por 5 anos depois da emissão.
+              </li>
+            </ul>
+            <Field label="Sua senha" type="password" autoComplete="current-password" autoFocus {...form.field('password')} />
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={() => setOpen(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit" variant="danger" loading={form.submitting}>
+                Excluir definitivamente
+              </Button>
+            </div>
+          </form>
+        )}
       </Dialog>
     </Card>
   );

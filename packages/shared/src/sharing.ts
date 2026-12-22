@@ -62,8 +62,10 @@ export const acceptInviteInput = inviteTokenInput.extend({
  * desta transferência; os donos seguintes veem apenas as datas (OwnershipEvent).
  */
 export interface TransferHandover {
+  /** Null se o vendedor excluiu a conta (ou, em entregas antigas, se não havia nome). */
   fromName: string | null;
-  toName: string;
+  /** Null se o comprador excluiu a conta. */
+  toName: string | null;
   keptAccess: boolean;
   /** Pessoas que tinham acesso e saíram na transferência (além do vendedor). */
   removedMembers: number;
@@ -87,7 +89,8 @@ export const TRANSFER_STATUS_LABEL: Record<TransferStatus, string> = {
 
 export interface TransferAttempt {
   id: string;
-  email: string;
+  /** Null se a conta de quem recebeu foi excluída. */
+  email: string | null;
   status: TransferStatus;
   keepAccess: boolean;
   createdAt: string;

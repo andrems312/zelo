@@ -183,6 +183,13 @@
       "when": 1797950393382,
       "tag": "0025_property_trash",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797954239015,
+      "tag": "0026_account_deletion",
+      "breakpoints": true
     }
   ]
 }

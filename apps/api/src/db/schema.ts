@@ -603,7 +603,8 @@ export const propertyInvites = pgTable(
       .notNull()
       .references(() => properties.id, { onDelete: 'cascade' }),
     kind: inviteKind().notNull(),
-    email: text().notNull(),
+    /** Null depois que a conta de quem recebeu foi excluída (o convite fica, sem o e-mail). */
+    email: text(),
     role: memberRole().notNull(),
     /** Transferência: o vendedor continua com acesso de leitura. */
     keepAccess: boolean().notNull().default(false),

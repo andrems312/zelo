@@ -559,7 +559,7 @@ function PendingStep({ propertyId, attempt }: { propertyId: string; attempt: Tra
           loading={start.isPending}
           onClick={async () => {
             try {
-              await start.mutateAsync({ email: attempt.email, keepAccess: attempt.keepAccess, dossierId: attempt.dossier?.id ?? null });
+              await start.mutateAsync({ email: attempt.email ?? '', keepAccess: attempt.keepAccess, dossierId: attempt.dossier?.id ?? null });
               toast.success('Pedido reenviado. O link anterior deixou de valer.');
             } catch (err) {
               toast.error(errorMessage(err));
@@ -642,7 +642,7 @@ function AttemptsCard({ attempts }: { attempts: TransferAttempt[] }) {
         {attempts.map((a) => (
           <li key={a.id} className="flex items-start gap-3 px-5 py-3 sm:px-6">
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium text-stone-900">{a.email}</span>
+              <span className="block truncate font-medium text-stone-900">{a.email ?? 'Conta excluída'}</span>
               <span className="block text-[13px] text-stone-500">
                 Enviado em {formatDate(a.createdAt)}
                 {a.closedAt && a.status !== 'expired' && ` · ${TRANSFER_STATUS_LABEL[a.status].toLowerCase()} em ${formatDate(a.closedAt)}`}
