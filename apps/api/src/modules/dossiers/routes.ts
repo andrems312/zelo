@@ -492,7 +492,9 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       const code = normalizeDossierCode(req.params.code);
       // A autenticidade vem do registro mínimo, que continua existindo depois que o imóvel sai do Zelo.
       const receipt = code ? await db.query.dossierReceipts.findFirst({ where: eq(dossierReceipts.code, code) }) : undefined;
-      if (!receipt) throw errors.notFound('Não encontramos um dossiê com esse código. Confira se digitou certo.');
+      if (!receipt) throw errors.notFound(
+          'Não encontramos um dossiê com esse código. Confira se digitou certo. Os códigos do Zelo podem ser conferidos por 5 anos depois da emissão; passado esse prazo, o registro é apagado.',
+        );
       reply.header('cache-control', 'no-store');
       reply.header('x-robots-tag', 'noindex');
 

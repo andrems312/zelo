@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, lt, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client';
 import { dossierReceipts, dossiers } from '../../db/schema';
 import type { Storage } from '../../lib/storage';
@@ -46,4 +46,24 @@ export async function backfillDossierPdfHashes(db: Db, storage: Storage, opts: {
     hashed += updated.length;
   }
   return { hashed, unreadable, remaining: Math.max(0, pending.length - hashed) };
+}
+
+/**
+ * Fim da guarda do registro mínimo: 5 anos depois da emissão (`retain_until`). Só sai o registro
+ * que já não tem dossiê (imóvel excluído, conta excluída): enquanto o dossiê existe, o próprio
+ * dossiê responde pelo código (como vencido, depois do prazo). Depois disso, o código passa a ser
+ * desconhecido. Em lotes, para não segurar o banco; pode rodar quantas vezes for preciso.
+ */
+export async function pruneExpiredReceipts(db: Db, opts: { now?: Date; limit?: number } = {}) {
+  const now = opts.now ?? new Date();
+  const expired = db
+    .select({ code: dossierReceipts.code })
+    .from(dossierReceipts)
+    .where(and(isNull(dossierReceipts.dossierId), lt(dossierReceipts.retainUntil, now)))
+    .limit(opts.limit ?? 1000);
+  const deleted = await db
+    .delete(dossierReceipts)
+    .where(sql`${dossierReceipts.code} in (${expired})`)
+    .returning({ code: dossierReceipts.code });
+  return { deleted: deleted.length };
 }

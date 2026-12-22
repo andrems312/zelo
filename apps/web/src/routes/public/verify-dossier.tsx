@@ -73,7 +73,7 @@ export function VerifyDossierFormPage() {
       <h1 className="text-2xl font-bold tracking-tight text-stone-900 sm:text-3xl">Conferir um dossiê do Zelo</h1>
       <p className="mt-2 leading-relaxed text-stone-600">
         Recebeu o dossiê de manutenção de um imóvel? Digite o código impresso na capa para conferir se o histórico é
-        autêntico e não foi alterado depois da emissão.
+        autêntico e não foi alterado depois da emissão. Os códigos podem ser conferidos por 5 anos depois da emissão.
       </p>
       <Card className="mt-8 p-5 sm:p-6">
         <CodeForm />
