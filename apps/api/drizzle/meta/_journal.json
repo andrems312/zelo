@@ -176,6 +176,13 @@
       "when": 1797877981093,
       "tag": "0024_storage_deletions",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797950393382,
+      "tag": "0025_property_trash",
+      "breakpoints": true
     }
   ]
 }

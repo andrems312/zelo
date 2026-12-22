@@ -21,7 +21,7 @@ import {
 } from '../../db/schema';
 import { subjectTitle } from './reminders';
 import { currentAuth, requireAuth } from '../../plugins/auth';
-import { fullMemberAs } from '../../lib/access';
+import { activeMemberAs } from '../../lib/access';
 
 const categoryEnum = z.enum(Object.keys(NOTIFICATION_CATEGORIES) as [NotificationCategory, ...NotificationCategory[]]);
 const listQuery = z.object({
@@ -50,7 +50,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
   const visible = (userId: string) =>
     and(
       eq(notifications.userId, userId),
-      sql`exists (select 1 from ${propertyMembers} m where m.property_id = ${notifications.propertyId} and m.user_id = ${userId} and ${fullMemberAs('m')})`,
+      sql`exists (select 1 from ${propertyMembers} m where m.property_id = ${notifications.propertyId} and m.user_id = ${userId} and ${activeMemberAs('m')})`,
     );
 
   const byCategory = (category: NotificationCategory | undefined): SQL | undefined =>

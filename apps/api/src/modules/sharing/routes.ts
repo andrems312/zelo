@@ -398,7 +398,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         .from(propertyInvites)
         .innerJoin(properties, eq(properties.id, propertyInvites.propertyId))
         .leftJoin(users, eq(users.id, propertyInvites.invitedById))
-        .where(and(eq(propertyInvites.tokenHash, hashToken(req.query.token)), pendingInvite()));
+        .where(and(eq(propertyInvites.tokenHash, hashToken(req.query.token)), pendingInvite(), isNull(properties.deletedAt)));
       if (!row) throw new AppError('INVALID_TOKEN', 'Este convite expirou, foi cancelado ou já foi usado.');
       const recordsCount = await db.$count(
         serviceRecords,
@@ -455,6 +455,10 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         }
         // Trava o imóvel: aceites e convites simultâneos do mesmo imóvel passam um de cada vez.
         const [property] = await tx.select().from(properties).where(eq(properties.id, invite.propertyId)).for('update');
+        // Imóvel na lixeira: os convites pendentes já foram cancelados; isto cobre a corrida.
+        if (!property || property.deletedAt) {
+          throw new AppError('INVALID_TOKEN', 'Este convite expirou, foi cancelado ou já foi usado.');
+        }
         // Consome o convite de forma atômica: o mesmo link não serve duas vezes.
         const [consumed] = await tx
           .update(propertyInvites)

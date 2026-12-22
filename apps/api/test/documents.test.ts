@@ -135,14 +135,17 @@ describe('documentos do imóvel', () => {
     expect(cross.statusCode).toBe(404);
   });
 
-  it('excluir o imóvel leva os documentos e os arquivos junto', async () => {
+  it('na lixeira, os documentos e os arquivos ficam guardados, mas inacessíveis', async () => {
     const { c, propertyId } = await setup();
     const doc = await newDocument(c, propertyId);
     const up = (await c.upload(`/api/properties/${propertyId}/attachments?documentId=${doc.id}`, PDF, 'a.pdf')).json().attachment;
     const [row] = await t.db.select().from(attachments).where(eq(attachments.id, up.id));
-    expect((await c.delete(`/api/properties/${propertyId}`)).statusCode).toBe(204);
-    expect(await t.db.select().from(propertyDocuments)).toEqual([]);
-    expect(await t.storage.hash(row!.storageKey)).toBeNull();
+    expect((await c.post(`/api/properties/${propertyId}/trash`, { password: validUser.password })).statusCode).toBe(204);
+    expect((await c.get(`/api/properties/${propertyId}/documents`)).statusCode).toBe(404);
+    expect((await c.patch(`/api/documents/${doc.id}`, { title: 'Outro' })).statusCode).toBe(404);
+    expect((await c.get(`/api/attachments/${up.id}`)).statusCode).toBe(404);
+    expect(await t.db.$count(propertyDocuments, eq(propertyDocuments.id, doc.id))).toBe(1);
+    expect(await t.storage.hash(row!.storageKey)).not.toBeNull();
   });
 });
 

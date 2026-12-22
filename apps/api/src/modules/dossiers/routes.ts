@@ -99,7 +99,12 @@ function expiresFrom(issuedAt: Date, from: Date, days: number | null) {
 }
 
 /** Camada de autenticidade a partir do registro mínimo (e do dossiê, enquanto ele existe). */
-function authenticityOf(receipt: DossierReceiptRow, row: DossierRow | undefined, now = new Date()): DossierAuthenticity {
+function authenticityOf(
+  receipt: DossierReceiptRow,
+  row: DossierRow | undefined,
+  trashed: boolean,
+  now = new Date(),
+): DossierAuthenticity {
   const pdf =
     receipt.pdfSha256 && receipt.pdfSha256Source
       ? {
@@ -128,7 +133,7 @@ function authenticityOf(receipt: DossierReceiptRow, row: DossierRow | undefined,
   }
   return {
     ...base,
-    state: publicState(row, now),
+    state: publicState(row, trashed, now),
     revokedAt: row.revokedAt?.toISOString() ?? null,
     expiresAt: row.expiresAt.toISOString(),
     removedAt: null,
@@ -148,11 +153,17 @@ function manifestFiles(manifest: DossierManifest, recordTitles: Map<string, stri
   ];
 }
 
-/** O dossiê público só abre se não foi revogado nem venceu. */
-function publicState(row: DossierRow, now = new Date()) {
+/** O dossiê público só abre se não foi revogado nem venceu, e se o imóvel não está na lixeira. */
+function publicState(row: DossierRow, propertyTrashed: boolean, now = new Date()) {
   if (row.revokedAt) return 'revoked' as const;
   if (row.expiresAt.getTime() <= now.getTime()) return 'expired' as const;
+  if (propertyTrashed) return 'unavailable' as const;
   return 'active' as const;
+}
+
+async function propertyTrashed(db: Db, propertyId: string) {
+  const p = await db.query.properties.findFirst({ where: eq(properties.id, propertyId), columns: { deletedAt: true } });
+  return !p || p.deletedAt !== null;
 }
 
 /** Quem tem acesso ao imóvel (o dono conferindo o próprio link) não entra na contagem. */
@@ -488,7 +499,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       const row = receipt.dossierId
         ? await db.query.dossiers.findFirst({ where: eq(dossiers.id, receipt.dossierId) })
         : undefined;
-      const authenticity = authenticityOf(receipt, row);
+      const authenticity = authenticityOf(receipt, row, row ? await propertyTrashed(db, row.propertyId) : false);
       if (!row || authenticity.state !== 'active') return { dossier: { authenticity, details: null } };
 
       if (!(await isMember(db, req.auth?.user.id, row.propertyId))) {
@@ -621,7 +632,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       const code = normalizeDossierCode(req.params.code);
       const row = code ? await db.query.dossiers.findFirst({ where: eq(dossiers.code, code) }) : undefined;
       const unavailable = () => errors.notFound('Este arquivo não está disponível.');
-      if (!row || publicState(row) !== 'active' || !row.allowFiles || !row.manifest) throw unavailable();
+      if (!row || !row.allowFiles || !row.manifest) throw unavailable();
+      if (publicState(row, await propertyTrashed(db, row.propertyId)) !== 'active') throw unavailable();
       const listed = manifestFiles(row.manifest, new Map()).find((f) => f.id === req.params.fileId);
       if (!listed) throw unavailable();
       const item = await db.query.attachments.findFirst({

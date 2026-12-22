@@ -3,6 +3,7 @@ import { CATEGORIES, FEATURE_KEYS, PROPERTY_KINDS, type Category, type PropertyK
 import { isIsoDate, type IntervalUnit, type IsoDate } from './dates';
 import type { PassportSummary } from './passport';
 import type { TaskStatus } from './plan';
+import { PASSWORD_MAX_LENGTH } from './auth';
 
 export const BR_STATES = [
   'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA',
@@ -160,6 +161,29 @@ export type PropertyInput = z.input<typeof propertyInput>;
 
 export const updatePropertyInput = patchSchema(propertyInput);
 export type UpdatePropertyInput = z.input<typeof updatePropertyInput>;
+
+/** Por quanto tempo um imóvel fica na lixeira antes da exclusão definitiva. */
+export const PROPERTY_TRASH_DAYS = 30;
+
+/** Mover para a lixeira (e restaurar) pede a senha do proprietário. */
+export const trashPropertyInput = z.object({
+  password: z.string().min(1, 'Informe sua senha.').max(PASSWORD_MAX_LENGTH),
+});
+export type TrashPropertyInput = z.infer<typeof trashPropertyInput>;
+
+/** Imóvel na lixeira, como o proprietário vê. */
+export interface TrashedProperty {
+  id: string;
+  name: string;
+  kind: PropertyKind;
+  city: string | null;
+  state: string | null;
+  deletedAt: string;
+  /** A partir daqui a exclusão é definitiva e não dá mais para restaurar. */
+  purgeAfter: string;
+  /** Pessoas que perderam o acesso enquanto o imóvel está na lixeira (sem contar o proprietário). */
+  memberCount: number;
+}
 
 const intervalUnits = ['week', 'month', 'year'] as const satisfies readonly IntervalUnit[];
 

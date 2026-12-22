@@ -1,16 +1,17 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, History, Home, MapPin, Plus, Users } from "lucide-react";
+import { ChevronRight, History, Home, MapPin, Plus, RotateCcw, Trash2, Users } from "lucide-react";
 import {
   PROPERTY_KIND_LABEL,
   todayIn,
   type IsoDate,
   type PropertySummary,
 } from "@zelo/shared";
-import { buttonClass } from "@/components/ui/button";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Alert, Card, PageHeader } from "@/components/ui/misc";
 import { Spinner } from "@/components/ui/spinner";
-import { propertiesQuery } from "@/features/properties/queries";
+import { useToast } from "@/components/ui/toast";
+import { propertiesQuery, trashQuery, useRestoreProperty } from "@/features/properties/queries";
 import {
   EmptyState,
   PassportRing,
@@ -100,7 +101,60 @@ export function PropertiesPage() {
           ))}
         </ul>
       )}
+      <TrashSection />
     </>
+  );
+}
+
+/** Imóveis na lixeira: aparecem só para a proprietária, enquanto ainda dá para restaurar. */
+function TrashSection() {
+  const trash = useQuery(trashQuery);
+  const restore = useRestoreProperty();
+  const toast = useToast();
+  const navigate = useNavigate();
+  if (!trash.data?.length) return null;
+  return (
+    <section aria-labelledby="lixeira" className="mt-10">
+      <h2 id="lixeira" className="flex items-center gap-2 text-base font-semibold text-stone-900">
+        <Trash2 className="size-4 text-stone-500" aria-hidden /> Lixeira
+      </h2>
+      <p className="mt-1 text-sm text-stone-600">
+        Ninguém acessa estes imóveis enquanto estão aqui. Restaure antes do prazo; depois, a exclusão é definitiva.
+      </p>
+      <ul className="mt-4 space-y-3">
+        {trash.data.map((p) => (
+          <li
+            key={p.id}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-4 ring-1 ring-stone-200/70"
+          >
+            <div className="min-w-0">
+              <p className="truncate font-semibold text-stone-900">{p.name}</p>
+              <p className="text-sm text-stone-600">
+                {PROPERTY_KIND_LABEL[p.kind]}
+                {p.city && ` · ${p.city}`} · Excluído em {formatDate(p.deletedAt)} · Apagado de vez em{" "}
+                {formatDate(p.purgeAfter)}
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              loading={restore.isPending && restore.variables === p.id}
+              disabled={restore.isPending}
+              onClick={async () => {
+                try {
+                  await restore.mutateAsync(p.id);
+                  toast.success("Imóvel restaurado.");
+                  await navigate({ to: "/app/imoveis/$propertyId", params: { propertyId: p.id } });
+                } catch (err) {
+                  toast.error(errorMessage(err));
+                }
+              }}
+            >
+              <RotateCcw className="size-4" aria-hidden /> Restaurar
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

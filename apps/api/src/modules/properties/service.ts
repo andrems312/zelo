@@ -147,6 +147,7 @@ export async function listPropertiesForUser(
     .where(
       and(
         eq(propertyMembers.userId, userId),
+        isNull(properties.deletedAt),
         onlyPropertyId ? eq(propertyMembers.propertyId, onlyPropertyId) : undefined,
       ),
     )

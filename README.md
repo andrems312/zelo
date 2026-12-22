@@ -121,6 +121,8 @@ A tela lista as tentativas da posse atual: pendente, aceita, recusada, cancelada
 
 Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcula, então vale em qualquer aparelho), e leva direto à tela certa. O roteiro pode ser ocultado.
 
+**Excluir um imóvel:** o proprietário confirma com a senha e o imóvel vai para a lixeira por 30 dias. Nesse tempo nada é apagado, mas ninguém acessa: o imóvel some da lista, da agenda, das solicitações e dos avisos de todos os membros, os convites pendentes são cancelados e os links públicos dos dossiês mostram só a autenticidade, como "indisponível". A exclusão fica bloqueada enquanto houver uma transferência em andamento. A lixeira aparece no fim da lista de imóveis, com o prazo e o botão Restaurar. A restauração devolve tudo como estava e confere que o imóvel tem um único proprietário. A exclusão definitiva, depois do prazo, fica para uma tarefa agendada (etapa seguinte).
+
 **Excluir a conta:** antes de confirmar, o Zelo lista os imóveis que serão apagados junto e destaca os compartilhados com outras pessoas, com um atalho para transferi-los primeiro.
 
 **Validação única:** as regras (e-mail válido, força da senha, datas, valores...) estão em `packages/shared` e são as mesmas no formulário e no servidor.

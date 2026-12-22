@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { and, eq, lte } from 'drizzle-orm';
 import { defaultFeatures } from '@zelo/shared';
-import { attachments, storageDeletions } from '../src/db/schema';
+import { attachments, properties, storageDeletions } from '../src/db/schema';
 import { enqueueStorageDeletion, processStorageDeletions } from '../src/lib/storage-deletions';
 import { setupTestApp, validUser } from './helpers';
 
@@ -48,13 +48,14 @@ describe('fila de exclusão de arquivos', () => {
 
   it('com o armazenamento fora do ar, o dado sai, a ordem fica e o job termina depois', async () => {
     const { c, propertyId, key } = await propertyWithFile();
-    const res = await withBrokenStorage(() => c.delete(`/api/properties/${propertyId}`));
+    // A exclusão da conta apaga de vez os imóveis de que a pessoa é dona.
+    const res = await withBrokenStorage(() => c.post('/api/account/delete', { password: validUser.password }));
     expect(res.statusCode).toBe(204);
-    expect((await c.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
+    expect(await t.db.$count(properties, eq(properties.id, propertyId))).toBe(0);
     // O arquivo continua lá, mas não há mais linha no banco que leve a ele.
     expect(await t.storage.hash(key)).not.toBeNull();
     const [pending] = await t.db.select().from(storageDeletions).where(eq(storageDeletions.key, `properties/${propertyId}`));
-    expect(pending).toMatchObject({ isPrefix: true, reason: 'property_deleted', attempts: 1 });
+    expect(pending).toMatchObject({ isPrefix: true, reason: 'account_deleted', attempts: 1 });
     expect(pending!.lastError).toContain('fora do ar');
 
     // Antes do prazo, o job não tenta de novo; depois, termina o serviço.

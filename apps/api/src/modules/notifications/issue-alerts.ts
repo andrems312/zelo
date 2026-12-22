@@ -8,7 +8,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { issues, notifications, propertyMembers, users } from '../../db/schema';
-import { fullMember } from '../../lib/access';
+import { activeMember } from '../../lib/access';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 type NewNotification = typeof notifications.$inferInsert;
@@ -43,7 +43,7 @@ export async function issueAlertCandidates(db: Executor, now: Date = new Date(),
           ${issues.updatedAt})`.mapWith((v) => new Date(v)),
       })
       .from(issues)
-      .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), fullMember()))
+      .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), activeMember()))
       .innerJoin(users, eq(users.id, propertyMembers.userId))
       .where(and(isNull(issues.resolvedAt), only, q));
 
@@ -137,7 +137,7 @@ export async function notifyIssueEvent(
     .where(
       and(
         eq(propertyMembers.propertyId, issue.propertyId),
-        fullMember(),
+        activeMember(),
         e.actorId ? ne(propertyMembers.userId, e.actorId) : undefined,
       ),
     );

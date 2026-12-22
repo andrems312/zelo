@@ -120,7 +120,7 @@ describe('compartilhamento', () => {
     expect((await editor.post(`/api/properties/${propertyId}/records`, rec)).statusCode).toBe(201);
     expect((await viewer.post(`/api/properties/${propertyId}/records`, rec)).statusCode).toBe(403);
     expect((await editor.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).statusCode).toBe(403);
-    expect((await editor.delete(`/api/properties/${propertyId}`)).statusCode).toBe(403);
+    expect((await editor.post(`/api/properties/${propertyId}/trash`, { password: validUser.password })).statusCode).toBe(403);
     expect((await viewer.get(`/api/properties/${propertyId}/finance`)).statusCode).toBe(200);
     expect((await editor.get(`/api/properties/${propertyId}/dossiers`)).statusCode).toBe(403);
 
@@ -235,7 +235,7 @@ describe('transferência', () => {
     expect((await buyer.get(`/api/properties/${propertyId}/records/verify`)).json().report.ok).toBe(true);
 
     // O antigo dono agora só lê.
-    expect((await owner.delete(`/api/properties/${propertyId}`)).statusCode).toBe(403);
+    expect((await owner.post(`/api/properties/${propertyId}/trash`, { password: validUser.password })).statusCode).toBe(403);
     expect((await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'x@exemplo.com' })).statusCode).toBe(403);
   });
 

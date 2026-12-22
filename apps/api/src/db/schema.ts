@@ -143,8 +143,18 @@ export const properties = pgTable('properties', {
   builderName: text(),
   developmentName: text(),
   createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  /**
+   * Lixeira: o imóvel some para todos, mas pode ser restaurado pelo proprietário até `purgeAfter`.
+   * Depois disso, a exclusão definitiva apaga o conteúdo e deixa só o registro mínimo dos dossiês.
+   */
+  deletedAt: timestamp({ withTimezone: true }),
+  deletedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  purgeAfter: timestamp({ withTimezone: true }),
   ...timestamps,
-});
+}, (t) => [
+  index('properties_purge_after_idx').on(t.purgeAfter).where(sql`${t.deletedAt} is not null`),
+  check('properties_trash_complete', sql`(${t.deletedAt} is null) = (${t.purgeAfter} is null)`),
+]);
 
 /**
  * Quem acessa cada imóvel e com que papel. Todo acesso a dados de um imóvel

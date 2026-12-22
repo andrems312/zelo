@@ -12,6 +12,8 @@ import type {
   PropertySummary,
   TaskCompletion,
   TaskInput,
+  TrashedProperty,
+  TrashPropertyInput,
   UpdatePropertyInput,
   UpdateTaskInput,
   WarrantyItem,
@@ -117,15 +119,32 @@ export function useUpdateProperty(id: string) {
   });
 }
 
-export function useDeleteProperty(id: string) {
+/** Imóveis na lixeira de que a pessoa é proprietária. */
+export const trashQuery = queryOptions({
+  queryKey: ['properties-trash'],
+  queryFn: () => api<{ properties: TrashedProperty[] }>('GET', '/properties/trash').then((r) => r.properties),
+});
+
+/** Manda o imóvel para a lixeira (pede a senha); dá para restaurar por PROPERTY_TRASH_DAYS dias. */
+export function useTrashProperty(id: string) {
   const qc = useQueryClient();
   const invalidate = useInvalidatePlan();
   return useMutation({
-    mutationFn: () => api('DELETE', `/properties/${id}`),
+    mutationFn: (input: TrashPropertyInput) => api('POST', `/properties/${id}/trash`, input),
     onSuccess: () => {
       qc.removeQueries({ queryKey: ['properties', id] });
-      return invalidate();
+      return Promise.all([invalidate(), qc.invalidateQueries({ queryKey: trashQuery.queryKey })]);
     },
+  });
+}
+
+export function useRestoreProperty() {
+  const qc = useQueryClient();
+  const invalidate = useInvalidatePlan();
+  return useMutation({
+    mutationFn: (id: string) =>
+      api<{ property: PropertySummary }>('POST', `/properties/${id}/restore`).then((r) => r.property),
+    onSuccess: () => Promise.all([invalidate(), qc.invalidateQueries({ queryKey: trashQuery.queryKey })]),
   });
 }
 

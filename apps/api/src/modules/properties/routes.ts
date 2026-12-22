@@ -1,19 +1,29 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { PROPERTY_IDENTITY_KEYS, propertyInput, taskInput, todayIn, updatePropertyInput } from '@zelo/shared';
-import { maintenanceTasks, properties, propertyMembers } from '../../db/schema';
+import {
+  PROPERTY_IDENTITY_KEYS,
+  PROPERTY_TRASH_DAYS,
+  propertyInput,
+  taskInput,
+  todayIn,
+  trashPropertyInput,
+  updatePropertyInput,
+  type TrashedProperty,
+} from '@zelo/shared';
+import { maintenanceTasks, notifications, properties, propertyInvites, propertyMembers } from '../../db/schema';
 import { requirePropertyRole } from '../../lib/access';
-import { errors } from '../../lib/errors';
+import { audit } from '../../lib/audit';
+import { verifyPassword } from '../../lib/crypto';
+import { AppError, errors } from '../../lib/errors';
 import { queryBoolean } from '../../lib/sanitize';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { addCatalogTasks, getPropertySummary, listPropertiesForUser, syncFeatureTasks, toTask } from './service';
-import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
 
 export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { db, storage } = app;
+  const { db } = app;
   app.addHook('onRequest', requireAuth);
 
   app.get('/', async (req) => {
@@ -92,14 +102,110 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
     return { property: await getPropertySummary(db, user.id, req.params.id, today) };
   });
 
-  app.delete('/:id', { schema: { params: idParams } }, async (req, reply) => {
+  // -------------------------------------------------------------------------
+  // Lixeira: o imóvel some para todos e pode ser restaurado por PROPERTY_TRASH_DAYS dias.
+  // A exclusão definitiva (conteúdo e arquivos) fica para uma tarefa agendada.
+  // -------------------------------------------------------------------------
+
+  app.post(
+    '/:id/trash',
+    {
+      schema: { params: idParams, body: trashPropertyInput },
+      config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
+    },
+    async (req, reply) => {
+      const { user } = currentAuth(req);
+      const propertyId = req.params.id;
+      await requirePropertyRole(db, user.id, propertyId, 'owner');
+      if (!(await verifyPassword(user.passwordHash, req.body.password))) {
+        throw new AppError('VALIDATION_ERROR', 'Senha incorreta.', { password: 'Senha incorreta.' });
+      }
+      const now = new Date();
+      const purgeAfter = new Date(now.getTime() + PROPERTY_TRASH_DAYS * 86_400_000);
+      const open = and(isNull(propertyInvites.acceptedAt), isNull(propertyInvites.revokedAt), isNull(propertyInvites.declinedAt));
+      const members = await db.transaction(async (tx) => {
+        // Trava o imóvel: a mesma trava do aceite de convites e transferências.
+        const [property] = await tx.select().from(properties).where(eq(properties.id, propertyId)).for('update');
+        if (!property || property.deletedAt) throw errors.notFound('Imóvel não encontrado.');
+        const transfer = await tx.$count(
+          propertyInvites,
+          and(eq(propertyInvites.propertyId, propertyId), eq(propertyInvites.kind, 'transfer'), open, gt(propertyInvites.expiresAt, now)),
+        );
+        if (transfer > 0) {
+          throw new AppError('CONFLICT', 'Há uma transferência em andamento. Cancele a transferência antes de excluir o imóvel.');
+        }
+        await tx.update(properties).set({ deletedAt: now, deletedById: user.id, purgeAfter }).where(eq(properties.id, propertyId));
+        // Convites ainda abertos deixam de valer; os vínculos ficam, para a restauração.
+        await tx
+          .update(propertyInvites)
+          .set({ revokedAt: now })
+          .where(and(eq(propertyInvites.propertyId, propertyId), open));
+        // Os avisos do imóvel somem para todos (os lembretes voltam com a restauração).
+        await tx.delete(notifications).where(eq(notifications.propertyId, propertyId));
+        return tx.$count(propertyMembers, eq(propertyMembers.propertyId, propertyId));
+      });
+      await audit(db, req, 'property_trashed', {
+        userId: user.id,
+        metadata: { propertyId, purgeAfter: purgeAfter.toISOString(), members },
+      });
+      return reply.status(204).send();
+    },
+  );
+
+  /** Imóveis na lixeira de que a pessoa é proprietária. */
+  app.get('/trash', async (req): Promise<{ properties: TrashedProperty[] }> => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'owner');
-    await deleteWithFiles(db, storage, 'property_deleted', async (tx) => {
-      await tx.delete(properties).where(eq(properties.id, req.params.id));
-      return { files: [{ prefix: `properties/${req.params.id}` }], result: null };
+    const rows = await db
+      .select({
+        property: properties,
+        memberCount: sql<number>`(select count(*) from ${propertyMembers} pm where pm.property_id = ${properties.id} and pm.role <> 'owner')`.mapWith(
+          Number,
+        ),
+      })
+      .from(propertyMembers)
+      .innerJoin(properties, eq(properties.id, propertyMembers.propertyId))
+      .where(and(eq(propertyMembers.userId, user.id), eq(propertyMembers.role, 'owner'), isNotNull(properties.deletedAt)))
+      .orderBy(desc(properties.deletedAt));
+    return {
+      properties: rows.map(({ property: p, memberCount }) => ({
+        id: p.id,
+        name: p.name,
+        kind: p.kind,
+        city: p.city,
+        state: p.state,
+        deletedAt: p.deletedAt!.toISOString(),
+        purgeAfter: p.purgeAfter!.toISOString(),
+        memberCount,
+      })),
+    };
+  });
+
+  app.post('/:id/restore', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const propertyId = req.params.id;
+    await requirePropertyRole(db, user.id, propertyId, 'owner', { trashed: true });
+    await db.transaction(async (tx) => {
+      const [restored] = await tx
+        .update(properties)
+        .set({ deletedAt: null, deletedById: null, purgeAfter: null })
+        .where(and(eq(properties.id, propertyId), isNotNull(properties.deletedAt), gt(properties.purgeAfter, sql`now()`)))
+        .returning({ id: properties.id });
+      if (!restored) {
+        const [p] = await tx.select({ deletedAt: properties.deletedAt }).from(properties).where(eq(properties.id, propertyId));
+        if (p && !p.deletedAt) throw new AppError('CONFLICT', 'Este imóvel não está na lixeira.');
+        throw new AppError('CONFLICT', 'O prazo para restaurar este imóvel terminou.');
+      }
+      // Todo imóvel ativo tem exatamente um proprietário; se não, nada é restaurado.
+      const owners = await tx.$count(
+        propertyMembers,
+        and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.role, 'owner')),
+      );
+      if (owners !== 1) {
+        throw new AppError('CONFLICT', 'Não foi possível restaurar: o imóvel precisa ter um único proprietário.');
+      }
     });
-    return reply.status(204).send();
+    await audit(db, req, 'property_restored', { userId: user.id, metadata: { propertyId } });
+    return { property: await getPropertySummary(db, user.id, propertyId, todayIn(user.timezone)) };
   });
 
   app.get(

@@ -2,6 +2,7 @@ import { and, asc, eq, exists, inArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { OnboardingStatus } from '@zelo/shared';
 import { dossiers, equipment, propertyDocuments, propertyInvites, propertyMembers, serviceRecords, users } from '../../db/schema';
+import { propertyActiveSql } from '../../lib/access';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
 /**
@@ -17,16 +18,18 @@ export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
     const mine = db
       .select({ id: propertyMembers.propertyId })
       .from(propertyMembers)
-      .where(eq(propertyMembers.userId, user.id));
+      .where(and(eq(propertyMembers.userId, user.id), propertyActiveSql(propertyMembers.propertyId)));
     const owned = db
       .select({ id: propertyMembers.propertyId })
       .from(propertyMembers)
-      .where(and(eq(propertyMembers.userId, user.id), eq(propertyMembers.role, 'owner')));
+      .where(
+        and(eq(propertyMembers.userId, user.id), eq(propertyMembers.role, 'owner'), propertyActiveSql(propertyMembers.propertyId)),
+      );
 
     const [first] = await db
       .select({ id: propertyMembers.propertyId })
       .from(propertyMembers)
-      .where(eq(propertyMembers.userId, user.id))
+      .where(and(eq(propertyMembers.userId, user.id), propertyActiveSql(propertyMembers.propertyId)))
       .orderBy(asc(propertyMembers.createdAt))
       .limit(1);
 

@@ -37,7 +37,7 @@ import {
   users,
   type IssueRow,
 } from '../../db/schema';
-import { periodName, requireItemRole, requirePropertyRole, fullMemberAs } from '../../lib/access';
+import { periodName, requireItemRole, requirePropertyRole, activeMemberAs } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
@@ -312,7 +312,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get('/issues', { schema: { querystring: listQuery } }, async (req) => {
     const { user } = currentAuth(req);
     const { status, propertyId } = req.query;
-    const member = sql`${issues.propertyId} in (select m.property_id from property_members m where m.user_id = ${user.id} and ${fullMemberAs('m')})`;
+    const member = sql`${issues.propertyId} in (select m.property_id from property_members m where m.user_id = ${user.id} and ${activeMemberAs('m')})`;
     return {
       issues: await loadIssues(
         db,

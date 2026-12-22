@@ -559,9 +559,10 @@ export interface PublicDossierContent {
  * - `active`: válido e com o conteúdo disponível;
  * - `revoked`: o proprietário revogou;
  * - `expired`: o prazo do link terminou;
+ * - `unavailable`: o imóvel está na lixeira; o conteúdo volta se ele for restaurado;
  * - `removed`: o imóvel foi excluído do Zelo; sobra só o registro de autenticidade.
  */
-export type DossierState = 'active' | 'revoked' | 'expired' | 'removed';
+export type DossierState = 'active' | 'revoked' | 'expired' | 'unavailable' | 'removed';
 
 /**
  * Camada de autenticidade: o que o Zelo pode afirmar sobre o código mesmo sem o conteúdo.

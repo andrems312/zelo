@@ -4,16 +4,19 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Check, ClipboardList, FileText, ListChecks, MapPin, Plus, Users } from 'lucide-react';
 import {
   PROPERTY_KIND_LABEL,
+  PROPERTY_TRASH_DAYS,
   addDays,
   formatAddress,
   formatInterval,
   todayIn,
+  trashPropertyInput,
   type MaintenanceTask,
   type PropertySummary,
   type UpdatePropertyInput,
 } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
@@ -31,7 +34,7 @@ import {
   propertyQuery,
   propertyTasksQuery,
   useCreateTask,
-  useDeleteProperty,
+  useTrashProperty,
   useUpdateProperty,
 } from '@/features/properties/queries';
 import { TaskDialog, TaskFormFields, useTaskForm } from '@/features/properties/task-dialog';
@@ -44,6 +47,7 @@ import { HistoryTab } from '@/features/records/history-tab';
 import { ProvidersTab } from '@/features/records/providers-tab';
 import { meQuery } from '@/features/auth/queries';
 import { DossierDialog } from '@/features/sharing/dossier';
+import { useForm } from '@/lib/use-form';
 import { FinanceTab } from '@/features/sharing/finance-tab';
 import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
@@ -414,10 +418,8 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
   const toast = useToast();
   const navigate = useNavigate();
   const update = useUpdateProperty(property.id);
-  const remove = useDeleteProperty(property.id);
   const me = useQuery(meQuery);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [identity, setIdentity] = useState<IdentityFormValues>(() => identityToForm(property.identity));
   const [values, setValues] = useState<PropertyFormValues>({
     name: property.name,
@@ -503,47 +505,72 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
       {property.role === 'owner' && <TransferCard property={property} />}
       {property.role !== 'owner' && me.data && <LeaveCard property={property} userId={me.data.id} />}
 
-      {property.role === 'owner' && (
-        <Card className="ring-red-200">
-          <CardHeader
-            title="Excluir imóvel"
-            description="Apaga o imóvel, o plano, o histórico, os equipamentos e todos os arquivos."
-            action={
-              <Button variant="danger-outline" onClick={() => setConfirmDelete(true)}>
-                Excluir imóvel
-              </Button>
-            }
-          />
-        </Card>
-      )}
-      <Dialog
-        open={confirmDelete}
-        onOpenChange={setConfirmDelete}
-        title={`Excluir “${property.name}”?`}
-        description="O plano, o histórico com as fotos e documentos, os equipamentos e os prestadores serão apagados. Isso não pode ser desfeito."
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setConfirmDelete(false)}>
-              Cancelar
-            </Button>
-            <Button
-              variant="danger"
-              loading={remove.isPending}
-              onClick={async () => {
-                try {
-                  await remove.mutateAsync();
-                  toast.success('Imóvel excluído.');
-                  await navigate({ to: '/app/imoveis', replace: true });
-                } catch (err) {
-                  toast.error(errorMessage(err));
-                }
-              }}
-            >
-              Excluir definitivamente
-            </Button>
-          </>
+      {property.role === 'owner' && <TrashCard property={property} />}
+    </div>
+  );
+}
+
+/** Excluir manda para a lixeira: some para todos e pode ser restaurado por PROPERTY_TRASH_DAYS dias. */
+function TrashCard({ property }: { property: PropertySummary }) {
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const trash = useTrashProperty(property.id);
+  const others = property.memberCount - 1;
+  const form = useForm({
+    schema: trashPropertyInput,
+    initial: { password: '' },
+    onSubmit: async (data) => {
+      await trash.mutateAsync(data);
+      toast.success(`Imóvel movido para a lixeira. Você pode restaurá-lo em até ${PROPERTY_TRASH_DAYS} dias.`);
+      await navigate({ to: '/app/imoveis', replace: true });
+    },
+  });
+  return (
+    <Card className="ring-red-200">
+      <CardHeader
+        title="Excluir imóvel"
+        description={`Vai para a lixeira por ${PROPERTY_TRASH_DAYS} dias, e você pode restaurá-lo nesse prazo. Depois, a exclusão é definitiva.`}
+        action={
+          <Button
+            variant="danger-outline"
+            onClick={() => {
+              form.reset();
+              setOpen(true);
+            }}
+          >
+            Excluir imóvel
+          </Button>
         }
       />
-    </div>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title={`Excluir “${property.name}”?`}
+        description={`O imóvel vai para a lixeira. Por ${PROPERTY_TRASH_DAYS} dias, nada é apagado e você pode restaurá-lo; depois, o plano, o histórico, os equipamentos e todos os arquivos são apagados de vez.`}
+      >
+        <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
+          {form.formError && <Alert tone="error">{form.formError}</Alert>}
+          <ul className="list-disc space-y-1 pl-5 text-sm text-stone-600">
+            <li>
+              {others > 0
+                ? `${others === 1 ? 'A outra pessoa com acesso perde' : `As outras ${others} pessoas com acesso perdem`} o acesso enquanto ele estiver na lixeira.`
+                : 'Ninguém mais tem acesso a este imóvel.'}
+            </li>
+            <li>Convites pendentes são cancelados, e os avisos do imóvel somem.</li>
+            <li>Os links públicos dos dossiês ficam indisponíveis; quem tem um PDF continua podendo conferir a autenticidade.</li>
+          </ul>
+          <Field label="Sua senha" type="password" autoComplete="current-password" autoFocus {...form.field('password')} />
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" variant="danger" loading={form.submitting}>
+              Mover para a lixeira
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </Card>
   );
 }

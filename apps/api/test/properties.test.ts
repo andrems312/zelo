@@ -56,7 +56,7 @@ describe('imóveis', () => {
     expect((await joao.get(`/api/properties/${property.id}`)).statusCode).toBe(404);
     expect((await joao.get(`/api/properties/${property.id}/tasks`)).statusCode).toBe(404);
     expect((await joao.patch(`/api/properties/${property.id}`, { name: 'Invadida' })).statusCode).toBe(404);
-    expect((await joao.delete(`/api/properties/${property.id}`)).statusCode).toBe(404);
+    expect((await joao.post(`/api/properties/${property.id}/trash`, { password: validUser.password })).statusCode).toBe(404);
 
     const taskId = (await maria.get(`/api/properties/${property.id}/tasks`)).json().tasks[0].id;
     expect((await joao.get(`/api/tasks/${taskId}`)).statusCode).toBe(404);
@@ -85,11 +85,13 @@ describe('imóveis', () => {
     expect(again.find((x: { templateKey: string }) => x.templateKey === 'gutters_cleaning').active).toBe(true);
   });
 
-  it('exclui o imóvel com tudo que pertence a ele', async () => {
+  it('excluir manda para a lixeira: some da lista, mas o plano continua guardado', async () => {
     const c = await owner();
     const property = await createHouse(c);
-    expect((await c.delete(`/api/properties/${property.id}`)).statusCode).toBe(204);
-    expect(await t.db.select().from(maintenanceTasks)).toHaveLength(0);
+    expect((await c.post(`/api/properties/${property.id}/trash`, { password: validUser.password })).statusCode).toBe(204);
+    expect((await c.get('/api/properties')).json().properties).toHaveLength(0);
+    expect((await c.get(`/api/properties/${property.id}/tasks`)).statusCode).toBe(404);
+    expect(await t.db.$count(maintenanceTasks, eq(maintenanceTasks.propertyId, property.id))).toBeGreaterThan(0);
   });
 });
 

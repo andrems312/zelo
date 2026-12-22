@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Archive, Ban, CheckCircle2, Clock, Download, FileCheck2, FileText, Image, Search, ShieldAlert, ShieldCheck, Upload } from 'lucide-react';
+import { Archive, Ban, CheckCircle2, Clock, Download, EyeOff, FileCheck2, FileText, Image, Search, ShieldAlert, ShieldCheck, Upload } from 'lucide-react';
 import { CATEGORIES, formatDossierCode, normalizeDossierCode, type DossierAuthenticity, type PublicDossierFile } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -149,7 +149,7 @@ function FilesCard({ code, files }: { code: string; files: PublicDossierFile[] }
   );
 }
 
-/** Revogado, vencido ou removido: o Zelo ainda confirma a emissão, mas não mostra o conteúdo. */
+/** Revogado, vencido, indisponível ou removido: o Zelo ainda confirma a emissão, mas não mostra o conteúdo. */
 function InactiveHeader({ authenticity: a }: { authenticity: DossierAuthenticity }) {
   const code = <span className="font-mono font-semibold">{formatDossierCode(a.code)}</span>;
   const issued = formatDate(a.issuedAt);
@@ -180,7 +180,19 @@ function InactiveHeader({ authenticity: a }: { authenticity: DossierAuthenticity
               </>
             ),
           }
-        : {
+        : a.state === 'unavailable'
+          ? {
+              Icon: EyeOff,
+              tone: 'text-stone-500',
+              title: 'O conteúdo deste dossiê está indisponível',
+              body: (
+                <>
+                  O dossiê {code} foi emitido pelo Zelo em {issued}, mas o conteúdo não está disponível no momento. Ainda dá
+                  para conferir se o PDF que você tem é o que foi emitido.
+                </>
+              ),
+            }
+          : {
             Icon: Clock,
             tone: 'text-amber-600',
             title: 'O prazo deste dossiê terminou',

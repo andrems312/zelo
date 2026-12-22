@@ -32,7 +32,7 @@ import {
   serviceRecords,
 } from '../../db/schema';
 import { currentAuth, requireAuth } from '../../plugins/auth';
-import { fullMember } from '../../lib/access';
+import { activeMember } from '../../lib/access';
 
 /** Máximo de ocorrências futuras por tarefa (evita que tarefas semanais lotem a agenda). */
 const MAX_OCCURRENCES_PER_TASK = 12;
@@ -53,7 +53,7 @@ async function activeTasksForUser(db: Db, userId: string, propertyId?: string) {
     .innerJoin(properties, eq(properties.id, maintenanceTasks.propertyId))
     .innerJoin(
       propertyMembers,
-      and(eq(propertyMembers.propertyId, maintenanceTasks.propertyId), eq(propertyMembers.userId, userId), fullMember()),
+      and(eq(propertyMembers.propertyId, maintenanceTasks.propertyId), eq(propertyMembers.userId, userId), activeMember()),
     )
     .where(and(eq(maintenanceTasks.active, true), propertyId ? eq(maintenanceTasks.propertyId, propertyId) : undefined))
     .orderBy(asc(maintenanceTasks.nextDueDate));
@@ -125,7 +125,7 @@ export const agendaRoutes: FastifyPluginAsyncZod = async (app) => {
     const today = todayIn(user.timezone);
     const horizon = addDays(today, 30);
     const tasks = await activeTasksForUser(db, user.id);
-    const propertyCount = await db.$count(propertyMembers, and(eq(propertyMembers.userId, user.id), fullMember()));
+    const propertyCount = await db.$count(propertyMembers, and(eq(propertyMembers.userId, user.id), activeMember()));
 
     const overdue = tasks.filter((t) => t.nextDueDate < today).map((t) => item(t, t.nextDueDate, today, false));
     const upcoming = tasks
@@ -162,7 +162,7 @@ async function expiringWarranties(db: Db, userId: string, today: IsoDate): Promi
       warrantyUntil: equipment.warrantyUntil,
     })
     .from(equipment)
-    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, equipment.propertyId), eq(propertyMembers.userId, userId), fullMember()))
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, equipment.propertyId), eq(propertyMembers.userId, userId), activeMember()))
     .innerJoin(properties, eq(properties.id, equipment.propertyId))
     .where(and(gte(equipment.warrantyUntil, today), lte(equipment.warrantyUntil, until), isNull(equipment.retiredOn)));
   const services = await db
@@ -176,7 +176,7 @@ async function expiringWarranties(db: Db, userId: string, today: IsoDate): Promi
     .from(serviceRecords)
     .innerJoin(
       propertyMembers,
-      and(eq(propertyMembers.propertyId, serviceRecords.propertyId), eq(propertyMembers.userId, userId), fullMember()),
+      and(eq(propertyMembers.propertyId, serviceRecords.propertyId), eq(propertyMembers.userId, userId), activeMember()),
     )
     .innerJoin(properties, eq(properties.id, serviceRecords.propertyId))
     .where(and(gte(serviceRecords.warrantyUntil, today), lte(serviceRecords.warrantyUntil, until), isNull(serviceRecords.voidedAt)));
@@ -201,7 +201,7 @@ async function expiringDocuments(db: Db, userId: string, today: IsoDate): Promis
     .from(propertyDocuments)
     .innerJoin(
       propertyMembers,
-      and(eq(propertyMembers.propertyId, propertyDocuments.propertyId), eq(propertyMembers.userId, userId), fullMember()),
+      and(eq(propertyMembers.propertyId, propertyDocuments.propertyId), eq(propertyMembers.userId, userId), activeMember()),
     )
     .innerJoin(properties, eq(properties.id, propertyDocuments.propertyId))
     .where(and(isNull(propertyDocuments.archivedAt), lte(propertyDocuments.expiresOn, addDays(today, DOCUMENT_SOON_DAYS))))
@@ -230,7 +230,7 @@ async function openIssuesForUser(
       providerName: providers.name,
     })
     .from(issues)
-    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), eq(propertyMembers.userId, userId), fullMember()))
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), eq(propertyMembers.userId, userId), activeMember()))
     .innerJoin(properties, eq(properties.id, issues.propertyId))
     .leftJoin(providers, eq(providers.id, issues.providerId))
     .leftJoin(issueQuotes, and(eq(issueQuotes.issueId, issues.id), eq(issueQuotes.status, 'approved')))
@@ -253,7 +253,7 @@ async function countOpenIssues(db: Db, userId: string) {
   const [row] = await db
     .select({ n: sql<number>`count(*)`.mapWith(Number) })
     .from(issues)
-    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), eq(propertyMembers.userId, userId), fullMember()))
+    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), eq(propertyMembers.userId, userId), activeMember()))
     .where(isNull(issues.resolvedAt));
   return row?.n ?? 0;
 }

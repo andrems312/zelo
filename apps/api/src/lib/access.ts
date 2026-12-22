@@ -1,7 +1,7 @@
 import { and, eq, gte, isNotNull, max, sql, type SQL } from 'drizzle-orm';
 import type { MemberRole } from '@zelo/shared';
 import type { Db } from '../db/client';
-import { maintenanceTasks, propertyInvites, propertyMembers, type MaintenanceTaskRow } from '../db/schema';
+import { maintenanceTasks, properties, propertyInvites, propertyMembers, type MaintenanceTaskRow } from '../db/schema';
 import { errors } from './errors';
 
 const RANK: Record<MemberRole, number> = { viewer: 1, editor: 2, owner: 3 };
@@ -21,12 +21,21 @@ export function historyOnlySql(m: { propertyId: Ref; userId: Ref; role: Ref; cre
       and hi.accepted_at >= ${m.createdAt}))`;
 }
 
-/** Vínculo completo com o imóvel (todos, menos o ex-proprietário que ficou só com o histórico). */
-export const fullMemberSql = (m: Parameters<typeof historyOnlySql>[0]) => sql`not ${historyOnlySql(m)}`;
-export const fullMember = () => fullMemberSql(propertyMembers);
+/** O imóvel não está na lixeira. */
+export const propertyActiveSql = (propertyId: Ref) =>
+  sql<boolean>`not exists (select 1 from ${properties} tp where tp.id = ${propertyId} and tp.deleted_at is not null)`;
+
+/**
+ * Vínculo ativo com o imóvel: o imóvel não está na lixeira e a pessoa não é o ex-proprietário que
+ * ficou só com o histórico. É o filtro de tudo que lista ou avisa sobre o estado atual (agenda,
+ * solicitações, notificações, lembretes).
+ */
+export const activeMemberSql = (m: Parameters<typeof historyOnlySql>[0]) =>
+  sql`(not ${historyOnlySql(m)} and ${propertyActiveSql(m.propertyId)})`;
+export const activeMember = () => activeMemberSql(propertyMembers);
 /** O mesmo, para SQL cru com a tabela de vínculos sob um apelido (ex.: `m`). */
-export const fullMemberAs = (alias: string) =>
-  fullMemberSql({
+export const activeMemberAs = (alias: string) =>
+  activeMemberSql({
     propertyId: sql.raw(`${alias}.property_id`),
     userId: sql.raw(`${alias}.user_id`),
     role: sql.raw(`${alias}.role`),
@@ -94,6 +103,8 @@ export const periodName = (name: Ref, propertyId: Ref, at: Ref, personId: Ref, v
 export interface AccessOptions {
   /** A rota serve também ao ex-proprietário que ficou só com o histórico. */
   history?: boolean;
+  /** A rota serve também ao imóvel na lixeira (só restaurar). Sem isso, ele não existe (404). */
+  trashed?: boolean;
 }
 
 /**
@@ -107,10 +118,14 @@ export async function requirePropertyRole(
   minRole: MemberRole,
   opts: AccessOptions = {},
 ) {
-  const member = await db.query.propertyMembers.findFirst({
-    where: and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, userId)),
-  });
-  if (!member) throw errors.notFound('Imóvel não encontrado.');
+  const [found] = await db
+    .select({ member: propertyMembers, deletedAt: properties.deletedAt })
+    .from(propertyMembers)
+    .innerJoin(properties, eq(properties.id, propertyMembers.propertyId))
+    .where(and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, userId)));
+  // Na lixeira, o imóvel some para todos, como se não existisse.
+  if (!found || (found.deletedAt && !opts.trashed)) throw errors.notFound('Imóvel não encontrado.');
+  const member = found.member;
   if (RANK[member.role] < RANK[minRole]) {
     throw errors.forbidden(
       minRole === 'owner'
