@@ -85,6 +85,7 @@ O comprador vê o mesmo resumo no link do convite. Ele pode recusar sem entrar n
 **Depois do aceite:**
 - O comprador vira proprietário, com o plano, o histórico, as fotos, os documentos e as garantias.
 - O Zelo guarda um registro do que foi entregue: contagens, último selo, dossiê anexado e os nomes das partes. Esse registro só aparece para o novo dono.
+- Quem perde o acesso (editores, leitores e um ex-dono anterior que via só o histórico) recebe um e-mail curto: o imóvel mudou de proprietário, sem o nome de quem comprou. O ex-dono é lembrado de que os dossiês e PDFs que já tem continuam conferíveis. Uma falha de e-mail não desfaz a transferência.
 - O que o vendedor registrou e ainda esperava o selo automático é selado no aceite: o novo dono não consegue alterar nem excluir esses serviços. A corrente de selos continua a mesma.
 - Documentos e arquivos de documentos e equipamentos só podem ser apagados nas primeiras 48 horas; depois, fazem parte da memória do imóvel.
 - Solicitações também só podem ser excluídas nas primeiras 48 horas (abertas por engano). Depois, só cancelar: a linha do tempo, os orçamentos e os arquivos ficam guardados, inclusive as solicitações herdadas do dono anterior.

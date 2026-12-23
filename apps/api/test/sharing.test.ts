@@ -217,8 +217,8 @@ describe('transferência', () => {
     const ok = await buyer.post('/api/invites/accept', { token, confirmTransfer: true });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toEqual({ propertyId, kind: 'transfer' });
-    // O vendedor recebe a confirmação.
-    expect(t.mailer.outbox.map((m) => m.to)).toEqual(['dona@exemplo.com']);
+    // O vendedor recebe a confirmação; quem saiu, o aviso de que o acesso terminou.
+    expect(t.mailer.outbox.map((m) => m.to).sort()).toEqual(['dona@exemplo.com', 'familia@exemplo.com']);
 
     const after = await members(buyer, propertyId);
     expect(after.map((m) => [m.email, m.role])).toEqual([
@@ -1284,5 +1284,46 @@ describe('dossiê', () => {
     await sealPendingRecords(t.db, 0);
     expect(await warranties()).toEqual({ active: 3, expiringSoon: 0, pendingSeal: 0 });
     expect(await pdfCount()).toBe(3);
+  });
+
+  it('quem perde o acesso na transferência recebe um aviso, sem o nome de quem comprou', async () => {
+    const { owner, propertyId } = await setup();
+    const editor = await account('edu@exemplo.com', 'Edu Editor');
+    await editor.post('/api/invites/accept', { token: (await invite(owner, propertyId, 'edu@exemplo.com')).token });
+    const viewer = await account('lia@exemplo.com', 'Lia Leitora');
+    await viewer.post('/api/invites/accept', { token: (await invite(owner, propertyId, 'lia@exemplo.com', 'viewer')).token });
+
+    const transfer = async (from: Client, email: string, name: string, keepAccess: boolean) => {
+      t.mailer.outbox.length = 0;
+      await from.post(`/api/properties/${propertyId}/transfer`, { email, keepAccess });
+      const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+      const buyer = await account(email, name);
+      t.mailer.outbox.length = 0;
+      expect((await buyer.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
+      return buyer;
+    };
+    const ended = () => t.mailer.outbox.filter((m) => m.subject === 'Seu acesso a "Casa da Praia" terminou');
+
+    // Primeira venda: Ana fica com o histórico; Edu e Lia saem e são avisados.
+    const bob = await transfer(owner, 'bob@exemplo.com', 'Bob Comprador', true);
+    expect(ended().map((m) => m.to).sort()).toEqual(['edu@exemplo.com', 'lia@exemplo.com']);
+    for (const m of ended()) {
+      expect(m.text).toContain('mudou de proprietário');
+      expect(m.text).not.toContain('Bob');
+      expect(m.text).toContain('peça um novo convite');
+    }
+    expect(t.mailer.outbox.filter((m) => m.to === 'dona@exemplo.com').map((m) => m.subject)).toEqual([
+      'Transferência de "Casa da Praia" concluída',
+    ]);
+
+    // Segunda venda: Ana, que via só o histórico, perde o acesso e é lembrada dos dossiês.
+    await transfer(bob, 'carla@exemplo.com', 'Carla Compradora', false);
+    expect(ended().map((m) => m.to)).toEqual(['dona@exemplo.com']);
+    expect(ended()[0]!.text).toContain('continuam conferíveis');
+    expect(ended()[0]!.text).not.toContain('Carla');
+    // Bob, o vendedor, recebe só a confirmação da venda.
+    expect(t.mailer.outbox.filter((m) => m.to === 'bob@exemplo.com').map((m) => m.subject)).toEqual([
+      'Transferência de "Casa da Praia" concluída',
+    ]);
   });
 });

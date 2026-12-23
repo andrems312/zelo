@@ -26,7 +26,7 @@ import {
   users,
   type PropertyInviteRow,
 } from '../../db/schema';
-import { requirePropertyRole } from '../../lib/access';
+import { historyOnlySql, requirePropertyRole } from '../../lib/access';
 import { audit } from '../../lib/audit';
 import { generateToken, hashToken } from '../../lib/crypto';
 import {
@@ -34,6 +34,7 @@ import {
   propertyInviteMessage,
   propertyTransferMessage,
   transferCompletedMessage,
+  accessEndedMessage,
 } from '../../lib/email-templates';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
@@ -540,6 +541,15 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
             },
           })
           .where(eq(propertyInvites.id, invite.id));
+        // Quem sai (editores, leitores e um ex-dono que via só o histórico) é avisado depois do commit.
+        const leavingIds = members.map((m) => m.userId).filter((id) => !keep.includes(id) && id !== seller.userId);
+        const leaving = leavingIds.length
+          ? await tx
+              .select({ email: users.email, name: users.name, formerOwner: sql<boolean>`${historyOnlySql(propertyMembers)}` })
+              .from(propertyMembers)
+              .innerJoin(users, eq(users.id, propertyMembers.userId))
+              .where(and(eq(propertyMembers.propertyId, invite.propertyId), inArray(propertyMembers.userId, leavingIds)))
+          : [];
         await removeMembers(
           tx,
           invite.propertyId,
@@ -583,6 +593,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           alreadyMember: false,
           seller: sellerUser,
           keptAccess: invite.keepAccess,
+          leaving,
         };
       });
 
@@ -603,6 +614,12 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
               `${config.APP_URL}/app`,
             ),
           );
+        }
+        // Uma falha de e-mail não desfaz a transferência, que já foi gravada.
+        for (const person of result.leaving) {
+          await mailer
+            .send(accessEndedMessage(person.email, person.name, result.property.name, Boolean(person.formerOwner), `${config.APP_URL}/app`))
+            .catch((err: unknown) => req.log.error({ err }, 'Falha ao avisar quem perdeu o acesso na transferência'));
         }
       } else if (!result.alreadyMember) {
         await audit(db, req, 'property_invite_accepted', { userId: user.id, subject: result.property.id });

@@ -215,3 +215,20 @@ export function inviteDeclinedMessage(
     html: layout({ title: kind === 'transfer' ? 'Transferência recusada' : 'Convite recusado', intro, cta: 'Abrir o Zelo', url, outro }),
   };
 }
+
+/**
+ * Para quem perdeu o acesso porque o imóvel mudou de dono. Não diz quem comprou: só que o imóvel
+ * mudou de proprietário.
+ */
+export function accessEndedMessage(to: string, name: string, propertyName: string, formerOwner: boolean, url: string): MailMessage {
+  const intro = `Olá, ${name}! O imóvel "${propertyName}" mudou de proprietário no Zelo, e você não tem mais acesso a ele.`;
+  const outro = formerOwner
+    ? 'Os dossiês que você emitiu e os PDFs que já baixou continuam conferíveis pelo código, na página de verificação do Zelo.'
+    : 'Se ainda precisar acompanhar o imóvel, peça um novo convite ao proprietário atual.';
+  return {
+    to,
+    subject: `Seu acesso a "${propertyName}" terminou`,
+    text: `${intro}\n\n${outro}\n\n${url}`,
+    html: layout({ title: 'Acesso encerrado', intro, cta: 'Abrir o Zelo', url, outro }),
+  };
+}
