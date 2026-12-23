@@ -38,12 +38,25 @@ export function HistoryTab({
   const [creating, setCreating] = useState(false);
   const verify = useVerifyIntegrity(propertyId);
   const ownership = useQuery(ownershipQuery(propertyId));
-  // Dias (em São Paulo) em que o imóvel mudou de dono: separam os períodos de propriedade.
-  const transferDays = (ownership.data ?? [])
+  // Instantes em que o imóvel mudou de dono: separam os períodos de propriedade.
+  const transfers = (ownership.data ?? [])
     .filter((e) => e.kind === 'transferred')
-    .map((e) => todayIn('America/Sao_Paulo', new Date(e.at)));
-  /** Serviço feito antes da última transferência: pertence a um período de proprietário anterior. */
-  const ownerOf = (performedOn: string) => transferDays.filter((d) => d <= performedOn).length;
+    .map((e) => new Date(e.at).getTime())
+    .sort((a, b) => a - b);
+  /**
+   * Período de quem registrou o serviço (0 = 1º proprietário), pelo instante do registro, não pela
+   * data do serviço: um serviço antigo lançado pelo dono novo continua sendo do período dele.
+   */
+  const periodOf = (r: ServiceRecord) => transfers.filter((at) => at <= new Date(r.createdAt).getTime()).length;
+  /** A data informada é anterior à compra de quem registrou (ex.: o dono novo lançando um serviço antigo). */
+  const retroactive = (r: ServiceRecord, period: number) =>
+    period > 0 && r.performedOn < todayIn(undefined, new Date(transfers[period - 1]!));
+  const periodBadge = (r: ServiceRecord) => {
+    if (transfers.length === 0) return null;
+    const period = periodOf(r);
+    if (retroactive(r, period)) return `registrado pelo ${period + 1}º proprietário`;
+    return period < transfers.length ? `${period + 1}º proprietário` : null;
+  };
 
   const { byYear, total, spent } = useMemo(() => {
     const list = records.data ?? [];
@@ -181,9 +194,9 @@ export function HistoryTab({
                             ]
                               .filter(Boolean)
                               .join(' · ')}
-                            {transferDays.length > 0 && ownerOf(r.performedOn) < transferDays.length && (
+                            {periodBadge(r) && (
                               <span className="ml-1.5 inline-flex rounded-full bg-stone-100 px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-stone-600">
-                                {ownerOf(r.performedOn) + 1}º proprietário
+                                {periodBadge(r)}
                               </span>
                             )}
                             {r.attachments.length > 0 && (
