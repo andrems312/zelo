@@ -339,4 +339,21 @@ describe('solicitações', () => {
     expect(after.events[0]!.action).toBe('record_unlinked');
     expect((await c.get(`/api/tasks/${task.id}`)).json().task.lastDoneOn).toBeNull();
   });
+
+  it('o orçamento guarda o nome do prestador da época, mesmo se ele for renomeado ou excluído', async () => {
+    const { c, propertyId } = await setup();
+    const provider = (await c.post(`/api/properties/${propertyId}/providers`, { name: 'João Encanador' })).json().provider;
+    const issue = await newIssue(c, propertyId);
+    await c.post(`/api/issues/${issue.id}/quotes`, { amountCents: 25000, providerId: provider.id });
+    const quoteId = (await detail(c, issue.id)).quoteList[0]!.id;
+    expect((await c.post(`/api/issues/${issue.id}/quotes/${quoteId}/approve`)).statusCode).toBe(200);
+
+    expect((await c.patch(`/api/providers/${provider.id}`, { name: 'J. Silva Hidráulica' })).statusCode).toBe(200);
+    expect((await detail(c, issue.id)).quoteList[0]!.provider).toEqual({ id: provider.id, name: 'João Encanador' });
+
+    expect((await c.delete(`/api/providers/${provider.id}`)).statusCode).toBe(204);
+    const after = await detail(c, issue.id);
+    expect(after.quoteList[0]!.provider).toEqual({ id: null, name: 'João Encanador' });
+    expect((await list(c, propertyId))[0]!.quotes.approved).toMatchObject({ amountCents: 25000, providerName: 'João Encanador' });
+  });
 });

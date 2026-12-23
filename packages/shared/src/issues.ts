@@ -135,7 +135,8 @@ export type ResolveIssueInput = z.input<typeof resolveIssueInput>;
 
 export interface IssueQuote {
   id: string;
-  provider: { id: string; name: string } | null;
+  /** Nome copiado no orçamento; `id` fica null se o prestador foi excluído depois. */
+  provider: { id: string | null; name: string } | null;
   amountCents: number;
   description: string | null;
   estimatedDays: number | null;

@@ -311,7 +311,11 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const approvedQuotes =
           includeCosts && requestIds.length
             ? await db
-                .select({ issueId: issueQuotes.issueId, amountCents: issueQuotes.amountCents, providerName: providers.name })
+                .select({
+                  issueId: issueQuotes.issueId,
+                  amountCents: issueQuotes.amountCents,
+                  providerName: sql<string | null>`coalesce(${issueQuotes.providerName}, ${providers.name})`,
+                })
                 .from(issueQuotes)
                 .leftJoin(providers, eq(providers.id, issueQuotes.providerId))
                 .where(and(inArray(issueQuotes.issueId, requestIds), eq(issueQuotes.status, 'approved')))

@@ -122,7 +122,7 @@ export async function loadIssues(db: Executor, where: SQL | undefined): Promise<
       recordKind: serviceRecords.kind,
       approvedId: approvedQuote.id,
       approvedCents: approvedQuote.amountCents,
-      approvedProviderName: approvedProvider.name,
+      approvedProviderName: sql<string | null>`coalesce(${approvedQuote.providerName}, ${approvedProvider.name})`,
       quoteCount: sql<number>`(select count(*) from ${issueQuotes} q where q.issue_id = ${issues.id})`.mapWith(Number),
       pendingCount:
         sql<number>`(select count(*) from ${issueQuotes} q where q.issue_id = ${issues.id} and q.status = 'pending')`.mapWith(
@@ -297,17 +297,21 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     ]);
     return {
       ...base,
-      quoteList: quotes.map(({ q, providerName }) => ({
-        id: q.id,
-        provider: q.providerId && providerName ? { id: q.providerId, name: providerName } : null,
-        amountCents: q.amountCents,
-        description: q.description,
-        estimatedDays: q.estimatedDays,
-        quotedOn: q.quotedOn,
-        status: q.status as QuoteStatus,
-        decidedAt: q.decidedAt?.toISOString() ?? null,
-        createdAt: q.createdAt.toISOString(),
-      })),
+      quoteList: quotes.map(({ q, providerName }) => {
+        // O nome da época do orçamento; o atual só para orçamentos antigos sem a cópia.
+        const name = q.providerName ?? providerName;
+        return {
+          id: q.id,
+          provider: name ? { id: q.providerId, name } : null,
+          amountCents: q.amountCents,
+          description: q.description,
+          estimatedDays: q.estimatedDays,
+          quotedOn: q.quotedOn,
+          status: q.status as QuoteStatus,
+          decidedAt: q.decidedAt?.toISOString() ?? null,
+          createdAt: q.createdAt.toISOString(),
+        };
+      }),
       events: events.map(({ e, userName }) => ({
         id: e.id,
         action: e.action as IssueEventAction,
@@ -439,6 +443,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await tx.insert(issueQuotes).values({
         issueId: current.id,
         providerId,
+        providerName,
         amountCents: b.amountCents,
         description: b.description ?? null,
         estimatedDays: b.estimatedDays ?? null,
@@ -483,7 +488,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       await logIssueEvent(tx, current.id, user.id, 'quote_approved', {
         amountCents: quote.amountCents,
-        providerName: provider?.name ?? null,
+        providerName: quote.providerName ?? provider?.name ?? null,
         othersRejected: others.filter((o) => o.id !== quote.id).length,
       });
       const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
@@ -511,7 +516,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
         : undefined;
       await logIssueEvent(tx, current.id, user.id, 'quote_rejected', {
         amountCents: quote.amountCents,
-        providerName: provider?.name ?? null,
+        providerName: quote.providerName ?? provider?.name ?? null,
       });
       const next = await quoteDrivenStatus(tx, current.id, current.status as IssueStatus);
       if (next) await setStatus(tx, current, next, user.id);

@@ -197,6 +197,13 @@
       "when": 1798040297496,
       "tag": "0027_document_events",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798067467591,
+      "tag": "0028_quote_provider_name",
+      "breakpoints": true
     }
   ]
 }

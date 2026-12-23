@@ -506,6 +506,11 @@ export const issueQuotes = pgTable(
       .notNull()
       .references(() => issues.id, { onDelete: 'cascade' }),
     providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
+    /**
+     * Cópia do nome do prestador no momento do orçamento, como nos serviços: excluir ou renomear
+     * o prestador não muda o que foi orçado.
+     */
+    providerName: text(),
     amountCents: bigint({ mode: 'number' }).notNull(),
     description: text(),
     /** Prazo estimado para executar, em dias. */
