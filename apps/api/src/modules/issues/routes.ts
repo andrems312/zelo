@@ -8,6 +8,7 @@ import {
   issueInput,
   issueNoteInput,
   issueQuoteInput,
+  ISSUE_UNDO_HOURS,
   MAX_EVENTS_PER_ISSUE,
   MAX_ISSUES_PER_PROPERTY,
   MAX_QUOTES_PER_ISSUE,
@@ -202,6 +203,16 @@ function toIssue(
 }
 
 /** Solicitação encerrada (concluída ou cancelada) não muda mais, a não ser pelos botões próprios. */
+/** Excluir só vale para o que foi aberto por engano, nas primeiras horas. Depois, cancelar. */
+function assertDeletable(issue: { createdAt: Date }) {
+  if (Date.now() - issue.createdAt.getTime() >= ISSUE_UNDO_HOURS * 60 * 60 * 1000) {
+    throw new AppError(
+      'CONFLICT',
+      `Esta solicitação já faz parte da memória do imóvel e só podia ser excluída nas primeiras ${ISSUE_UNDO_HOURS} horas. Cancele se ela não vai mais ser feita: a linha do tempo, os orçamentos e os arquivos continuam guardados.`,
+    );
+  }
+}
+
 function assertActive(issue: { status: string; resolvedAt: Date | null }) {
   if (issue.resolvedAt || !isActiveIssue(issue.status as IssueStatus)) {
     throw new AppError(
@@ -638,9 +649,11 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'editor');
     assertActive(item);
+    assertDeletable(item);
     await deleteWithFiles(db, storage, 'issue_deleted', async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
+      assertDeletable(current);
       const files = await tx
         .select({ key: attachments.storageKey })
         .from(attachments)

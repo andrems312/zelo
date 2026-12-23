@@ -224,3 +224,9 @@ export interface OpenIssueItem {
 export function isActiveIssue(status: IssueStatus): status is ActiveIssueStatus {
   return (ACTIVE_ISSUE_STATUSES as readonly string[]).includes(status);
 }
+
+/**
+ * Prazo para excluir uma solicitação aberta por engano. Depois, só cancelar: a linha do tempo,
+ * os orçamentos e os arquivos fazem parte da memória do imóvel.
+ */
+export const ISSUE_UNDO_HOURS = 48;

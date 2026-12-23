@@ -87,6 +87,7 @@ O comprador vê o mesmo resumo no link do convite. Ele pode recusar sem entrar n
 - O Zelo guarda um registro do que foi entregue: contagens, último selo, dossiê anexado e os nomes das partes. Esse registro só aparece para o novo dono.
 - O que o vendedor registrou e ainda esperava o selo automático é selado no aceite: o novo dono não consegue alterar nem excluir esses serviços. A corrente de selos continua a mesma.
 - Documentos e arquivos de documentos e equipamentos só podem ser apagados nas primeiras 48 horas; depois, fazem parte da memória do imóvel.
+- Solicitações também só podem ser excluídas nas primeiras 48 horas (abertas por engano). Depois, só cancelar: a linha do tempo, os orçamentos e os arquivos ficam guardados, inclusive as solicitações herdadas do dono anterior.
 - Na biblioteca do novo dono aparecem só os dossiês que ele emitir e o que veio anexado à entrega (este, só para consulta e download). Os demais dossiês do vendedor não aparecem para ele, e só um dossiê emitido na posse de quem vende pode ir junto.
 - Os dossiês já emitidos seguem válidos. Quem tem o link de um dossiê emitido antes da transferência vê o conteúdo como foi emitido e a data da passagem, mas não o que o novo dono fez depois (nem o nome atual do imóvel).
 - O histórico de proprietários registra a data da passagem, sem nomes. Nos serviços, documentos, solicitações e equipamentos, o nome de quem registrou algo num período anterior não aparece para os donos seguintes (cada pessoa continua vendo o próprio nome).

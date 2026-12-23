@@ -294,4 +294,26 @@ describe('solicitações', () => {
     expect((await other.c.get('/api/overview')).json().issues).toEqual([]);
     expect((await other.c.get('/api/agenda')).json().issues).toEqual([]);
   });
+
+  it('excluir só nas primeiras 48h; depois, cancelar guarda linha do tempo, orçamentos e arquivos', async () => {
+    const { c, propertyId } = await setup();
+    const fresh = await newIssue(c, propertyId, { title: 'Aberta por engano' });
+    expect((await c.delete(`/api/issues/${fresh.id}`)).statusCode).toBe(204);
+
+    const old = await newIssue(c, propertyId, { title: 'Infiltração na laje' });
+    await c.post(`/api/issues/${old.id}/quotes`, { amountCents: 90000 });
+    await c.post(`/api/issues/${old.id}/notes`, { text: 'Mancha aumentou.' });
+    expect((await c.upload(`/api/properties/${propertyId}/attachments?issueId=${old.id}`, JPEG, 'mancha.jpg')).statusCode).toBe(201);
+    await t.sql`update issues set created_at = now() - interval '49 hours' where id = ${old.id}`;
+
+    const refused = await c.delete(`/api/issues/${old.id}`);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error.message).toMatch(/Cancele/);
+    expect((await c.post(`/api/issues/${old.id}/cancel`, { reason: 'Vamos esperar a reforma' })).statusCode).toBe(200);
+    const kept = await detail(c, old.id);
+    expect(kept.status).toBe('canceled');
+    expect(kept.quoteList).toHaveLength(1);
+    expect(kept.attachments).toHaveLength(1);
+    expect(kept.events.map((e) => e.action)).toEqual(expect.arrayContaining(['note', 'canceled']));
+  });
 });
