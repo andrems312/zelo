@@ -209,4 +209,26 @@ describe('central de notificações', () => {
     expect(forBia.notifications.length).toBe(5);
     expect(forBia.unread).toBe(1);
   });
+
+  it('desfazer uma conclusão traz de volta o aviso do vencimento, para todos', async () => {
+    const { ana, bia, propertyId } = await setup();
+    const soon = addDays(today, 5);
+    const task = (await ana.post(`/api/properties/${propertyId}/tasks`, { title: 'Limpar calhas', intervalValue: 6, intervalUnit: 'month', nextDueDate: soon })).json().task;
+    await scan();
+    const unread = async () =>
+      Number((await t.sql`select count(*) from notifications where task_id = ${task.id} and read_at is null`)[0]!.count);
+    expect(await unread()).toBe(2);
+
+    expect((await ana.post(`/api/tasks/${task.id}/complete`, { doneOn: today })).statusCode).toBe(201);
+    expect(await unread()).toBe(0);
+    const completionId = (await ana.get(`/api/tasks/${task.id}`)).json().history[0].id;
+    expect((await ana.delete(`/api/tasks/${task.id}/completions/${completionId}`)).statusCode).toBe(204);
+    expect((await ana.get(`/api/tasks/${task.id}`)).json().task.nextDueDate).toBe(soon);
+    expect(await unread()).toBe(2);
+    expect((await page(bia, '?state=unread')).notifications.map((n) => n.kind)).toEqual(['due_soon']);
+    // Sem novo e-mail: o resumo diário não manda de novo o que já mandou.
+    t.mailer.outbox.length = 0;
+    await scan();
+    expect(t.mailer.outbox.filter((m) => m.text.includes('Limpar calhas'))).toHaveLength(0);
+  });
 });

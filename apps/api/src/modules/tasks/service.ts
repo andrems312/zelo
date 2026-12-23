@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { addInterval } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
@@ -70,16 +70,26 @@ export async function undoCompletion(
     .orderBy(desc(taskCompletions.doneOn))
     .limit(1);
   if (deleted[0]!.doneOn === task.lastDoneOn) {
-    await tx
-      .update(maintenanceTasks)
-      .set(
-        latest
-          ? { lastDoneOn: latest.doneOn, nextDueDate: addInterval(latest.doneOn, task.intervalValue, task.intervalUnit) }
-          : // Sem execuções restantes: volta para a data que a tarefa tinha antes desta conclusão.
-            // (Conclusões antigas, de antes dessa informação existir, voltam para o dia em que foram feitas.)
-            { lastDoneOn: null, nextDueDate: deleted[0]!.previousDueDate ?? deleted[0]!.doneOn },
-      )
-      .where(eq(maintenanceTasks.id, task.id));
+    const restored = latest
+      ? { lastDoneOn: latest.doneOn, nextDueDate: addInterval(latest.doneOn, task.intervalValue, task.intervalUnit) }
+      : // Sem execuções restantes: volta para a data que a tarefa tinha antes desta conclusão.
+        // (Conclusões antigas, de antes dessa informação existir, voltam para o dia em que foram feitas.)
+        { lastDoneOn: null, nextDueDate: deleted[0]!.previousDueDate ?? deleted[0]!.doneOn };
+    await tx.update(maintenanceTasks).set(restored).where(eq(maintenanceTasks.id, task.id));
+    // A conclusão tinha marcado como lidos os avisos daquele vencimento; desfeita, a tarefa volta a
+    // estar pendente e os avisos voltam a não lidos, para todos (sem novo e-mail: emailedAt fica).
+    if (task.active && restored.nextDueDate !== task.nextDueDate) {
+      await tx
+        .update(notifications)
+        .set({ readAt: null })
+        .where(
+          and(
+            eq(notifications.taskId, task.id),
+            eq(notifications.dueDate, restored.nextDueDate),
+            inArray(notifications.kind, ['due_soon', 'overdue']),
+          ),
+        );
+    }
   }
   return files.map((f) => f.key);
 }
