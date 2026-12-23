@@ -27,6 +27,7 @@ import {
   resolveProvider,
 } from './service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
+import { dismissNotices } from '../notifications/dismiss';
 
 const idParams = z.object({ id: z.uuid() });
 const MAX_RECORDS_PER_PROPERTY = 5000;
@@ -239,8 +240,12 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
         .set({ voidedAt: new Date(), voidReason: req.body.reason, voidedById: user.id })
         .where(and(eq(serviceRecords.id, record.id), isNull(serviceRecords.voidedAt)))
         .returning({ id: serviceRecords.id });
-      // O serviço anulado deixa de ser o registro da solicitação de onde veio.
-      if (rows.length) await unlinkIssueRecord(tx, record.id, user.id);
+      // O serviço anulado deixa de ser o registro da solicitação de onde veio, e a garantia dele
+      // deixa de valer: o aviso de vencimento perde o sentido.
+      if (rows.length) {
+        await unlinkIssueRecord(tx, record.id, user.id);
+        await dismissNotices(tx, { recordId: record.id });
+      }
       return rows;
     });
     if (updated.length === 0) throw new AppError('CONFLICT', 'Este registro já foi anulado.');

@@ -164,4 +164,49 @@ describe('central de notificações', () => {
     expect(toAna[0]!.text).toContain('Seguro residencial');
     expect(toAna[0]!.text).not.toContain('Vazamento na pia');
   });
+
+  it('pausar, tirar de uso, anular e arquivar marcam como lidos só os avisos que perderam o sentido', async () => {
+    const { ana, bia, propertyId } = await setup();
+    const soon = addDays(today, 5);
+    const newTask = async (title: string) =>
+      (await ana.post(`/api/properties/${propertyId}/tasks`, { title, intervalValue: 6, intervalUnit: 'month', nextDueDate: soon })).json()
+        .task.id as string;
+    const paused = await newTask('Limpar calhas');
+    const moved = await newTask('Revisar portão');
+    const kept = await newTask('Trocar filtro');
+    const heater = (await ana.post(`/api/properties/${propertyId}/equipment`, { name: 'Aquecedor', category: 'gas', warrantyUntil: soon })).json()
+      .equipment.id as string;
+    const record = (
+      await ana.post(`/api/properties/${propertyId}/records`, { title: 'Bomba nova', category: 'other', performedOn: today, warrantyUntil: soon })
+    ).json().record.id as string;
+    expect((await ana.post(`/api/records/${record}/seal`)).statusCode).toBe(200);
+    const doc = (await ana.post(`/api/properties/${propertyId}/documents`, { title: 'Seguro', type: 'insurance', expiresOn: soon })).json()
+      .document.id as string;
+    await scan();
+
+    const unread = async (column: string, id: string) =>
+      Number((await t.sql.unsafe(`select count(*) from notifications where ${column} = $1 and read_at is null`, [id]))[0]!.count);
+    for (const [col, id] of [['task_id', paused], ['task_id', moved], ['task_id', kept], ['equipment_id', heater], ['record_id', record], ['document_id', doc]]) {
+      expect(await unread(col!, id!), col).toBe(2); // Ana e Bia
+    }
+
+    expect((await ana.patch(`/api/tasks/${paused}`, { active: false })).statusCode).toBe(200);
+    expect((await ana.patch(`/api/tasks/${moved}`, { nextDueDate: addDays(today, 60) })).statusCode).toBe(200);
+    expect((await ana.patch(`/api/tasks/${kept}`, { title: 'Trocar filtro da piscina' })).statusCode).toBe(200);
+    expect((await ana.post(`/api/equipment/${heater}/retire`, { retiredOn: today, reason: 'broken' })).statusCode).toBe(200);
+    expect((await ana.post(`/api/records/${record}/void`, { reason: 'Era do vizinho' })).statusCode).toBe(200);
+    expect((await ana.post(`/api/documents/${doc}/archive`)).statusCode).toBe(200);
+
+    expect(await unread('task_id', paused)).toBe(0);
+    expect(await unread('task_id', moved)).toBe(0);
+    // Mudar só o título não mexe nos avisos.
+    expect(await unread('task_id', kept)).toBe(2);
+    expect(await unread('equipment_id', heater)).toBe(0);
+    expect(await unread('record_id', record)).toBe(0);
+    expect(await unread('document_id', doc)).toBe(0);
+    // Nada foi apagado: os avisos continuam na central, como lidos, para as duas.
+    const forBia = await page(bia, '?state=read');
+    expect(forBia.notifications.length).toBe(5);
+    expect(forBia.unread).toBe(1);
+  });
 });

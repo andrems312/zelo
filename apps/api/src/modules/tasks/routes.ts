@@ -10,6 +10,7 @@ import { toTask } from '../properties/service';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider } from '../records/service';
 import { applyCompletion, undoCompletion } from './service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
+import { dismissNotices } from '../notifications/dismiss';
 
 const idParams = z.object({ id: z.uuid() });
 
@@ -81,12 +82,14 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
     if (intervalChanged && changes.nextDueDate === undefined && task.lastDoneOn) {
       changes.nextDueDate = addInterval(task.lastDoneOn, intervalValue, intervalUnit);
     }
-    const [row] = await db
-      .update(maintenanceTasks)
-      .set(changes)
-      .where(eq(maintenanceTasks.id, req.params.id))
-      .returning();
-    return { task: toTask(row!, todayIn(user.timezone)) };
+    const row = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(maintenanceTasks).set(changes).where(eq(maintenanceTasks.id, task.id)).returning();
+      // Pausada, nenhum aviso dela vale mais; com outra data, os avisos do vencimento antigo não valem.
+      if (!updated!.active) await dismissNotices(tx, { taskId: task.id });
+      else if (updated!.nextDueDate !== task.nextDueDate) await dismissNotices(tx, { taskId: task.id }, { dueDate: task.nextDueDate });
+      return updated!;
+    });
+    return { task: toTask(row, todayIn(user.timezone)) };
   });
 
   app.delete('/:id', { schema: { params: idParams } }, async (req, reply) => {

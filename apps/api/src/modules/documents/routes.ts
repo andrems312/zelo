@@ -18,6 +18,7 @@ import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toAttachment } from '../records/service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
+import { dismissNotices } from '../notifications/dismiss';
 
 const idParams = z.object({ id: z.uuid() });
 const UNDO_MS = DOCUMENT_UNDO_HOURS * 60 * 60 * 1000;
@@ -162,10 +163,13 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post('/documents/:id/archive', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
     const item = await requireDocument(user.id, req.params.id, 'editor');
-    await db
-      .update(propertyDocuments)
-      .set({ archivedAt: sql`coalesce(${propertyDocuments.archivedAt}, now())` })
-      .where(eq(propertyDocuments.id, item.id));
+    await db.transaction(async (tx) => {
+      await tx
+        .update(propertyDocuments)
+        .set({ archivedAt: sql`coalesce(${propertyDocuments.archivedAt}, now())` })
+        .where(eq(propertyDocuments.id, item.id));
+      await dismissNotices(tx, { documentId: item.id });
+    });
     return { document: await one(item.id, user.timezone) };
   });
 

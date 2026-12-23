@@ -23,6 +23,7 @@ import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { loadRecords, resolveProvider, toAttachment } from '../records/service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
+import { dismissNotices } from '../notifications/dismiss';
 
 const idParams = z.object({ id: z.uuid() });
 const MAX_EQUIPMENT_PER_PROPERTY = 300;
@@ -301,6 +302,8 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
         .returning({ id: equipment.id });
       if (updated.length === 0) throw new AppError('CONFLICT', 'Este equipamento já está fora de uso.');
       await logEquipmentEvent(tx, item.id, user.id, 'retired', { reason, retiredOn });
+      // Fora de uso, o aviso de garantia perde o sentido.
+      await dismissNotices(tx, { equipmentId: item.id });
     });
     return { equipment: await one(item.id, user.timezone) };
   });
