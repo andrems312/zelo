@@ -40,7 +40,15 @@ export function TermsPage() {
       <ul>
         <li>Você é responsável por manter sua senha em sigilo e pelas atividades feitas na sua conta.</li>
         <li>As informações que você cadastra devem ser verdadeiras.</li>
-        <li>Você pode excluir sua conta a qualquer momento nas Configurações.</li>
+        <li>
+          Você pode excluir sua conta a qualquer momento nas Configurações. Se você for proprietário de algum imóvel,
+          precisa antes transferi-lo para quem vai continuar cuidando dele ou excluí-lo, para que nenhum imóvel fique sem
+          responsável.
+        </li>
+        <li>
+          Um imóvel excluído fica 30 dias na lixeira, e você pode restaurá-lo nesse prazo. Depois disso, ele é apagado de
+          vez, com todos os arquivos.
+        </li>
       </ul>
       <h2>3. Seu conteúdo</h2>
       <p>
@@ -112,16 +120,51 @@ export function PrivacyPage() {
         <li>
           Para cada dossiê, guardamos um registro mínimo de autenticidade (código, datas e impressões digitais do
           histórico e do PDF), sem nome, endereço ou dados do imóvel. Ele permite confirmar que um PDF foi emitido pelo
-          Zelo. Na página de verificação, a conferência do PDF é feita no seu aparelho: o arquivo não é enviado.
+          Zelo, mesmo depois que o imóvel ou a conta for excluída. Na página de verificação, a conferência do PDF é feita
+          no seu aparelho: o arquivo não é enviado. Essa conferência mostra que a cópia é idêntica ao arquivo emitido; ela
+          não é assinatura digital nem certificação (como a ICP-Brasil).
+        </li>
+        <li>
+          Na entrega de uma transferência, ficam registrados os nomes de quem vendeu e de quem recebeu, a data e um
+          resumo do que foi entregue. Os dossiês emitidos por proprietários anteriores não aparecem para o novo
+          proprietário, a não ser o que foi anexado à entrega.
+        </li>
+      </ul>
+      <h2>Exclusão e prazos de guarda</h2>
+      <ul>
+        <li>
+          <strong>Imóvel excluído:</strong> fica 30 dias na lixeira. Nesse prazo nada é apagado, mas ninguém acessa o
+          imóvel, os convites pendentes são cancelados e os links dos dossiês mostram só a autenticidade. Depois, o imóvel
+          é apagado de vez, com fotos, documentos e arquivos.
+        </li>
+        <li>
+          <strong>Conta excluída:</strong> seus dados de conta e suas sessões são apagados na hora. Nos imóveis de outras
+          pessoas, o que você registrou continua no histórico delas, sem o seu nome. Convites e registros de entrega
+          perdem o seu e-mail e o seu nome. Os PDFs dos dossiês que você emitiu em imóveis já vendidos são apagados,
+          menos o que foi anexado à entrega, que faz parte do histórico recebido pelo comprador.
+        </li>
+        <li>
+          <strong>Registro mínimo dos dossiês:</strong> guardado por 5 anos depois da emissão. Passado esse prazo, se o
+          dossiê já não existir, o registro é apagado e o código deixa de ser conferível.
+        </li>
+        <li>
+          <strong>Registros de segurança:</strong> tentativas de login falhas são apagadas em 30 dias; endereço IP e
+          navegador, em 180 dias. Na exclusão da conta, os eventos ficam sem vínculo com você e sem IP, navegador ou
+          e-mail.
+        </li>
+        <li>
+          <strong>Cópias de segurança:</strong> um dado excluído ainda pode existir nos backups por até 180 dias (banco de
+          dados) e 35 dias (arquivos), até a cópia expirar.
         </li>
       </ul>
       <h2>O que não fazemos</h2>
       <p>Não vendemos seus dados e não os compartilhamos para publicidade.</p>
       <h2>Seus direitos</h2>
       <p>
-        Você pode acessar e corrigir seus dados a qualquer momento no app, e excluir sua conta com todos os seus dados
-        nas Configurações. Registros de segurança (como tentativas de login) podem ser mantidos por tempo limitado,
-        sem vínculo com a conta excluída, para prevenir fraudes.
+        Você pode acessar e corrigir seus dados a qualquer momento no app, e excluir sua conta e seus dados pessoais
+        nas Configurações, nas condições descritas acima. Os serviços selados de um imóvel não são alterados depois da
+        selagem, para que o histórico continue confiável para quem o recebe; com a exclusão da conta, eles deixam de
+        estar ligados ao seu nome.
       </p>
       <h2>Cookies</h2>
       <p>

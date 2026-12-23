@@ -171,11 +171,11 @@ function InactiveHeader({ authenticity: a }: { authenticity: DossierAuthenticity
         ? {
             Icon: Archive,
             tone: 'text-stone-500',
-            title: 'O imóvel deste dossiê saiu do Zelo',
+            title: 'O conteúdo deste dossiê foi removido do Zelo',
             body: (
               <>
-                O dossiê {code} foi emitido pelo Zelo em {issued}. O imóvel foi excluído
-                {a.removedAt ? ` em ${formatDate(a.removedAt)}` : ''}, e o conteúdo não está mais disponível. Ainda dá
+                O dossiê {code} foi emitido pelo Zelo em {issued}. O conteúdo foi removido
+                {a.removedAt ? ` em ${formatDate(a.removedAt)}` : ''} e não está mais disponível. Ainda dá
                 para conferir se o PDF que você tem é o que foi emitido.
               </>
             ),

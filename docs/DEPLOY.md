@@ -145,5 +145,11 @@ As migrações são aditivas sempre que possível. Se uma versão exigir uma eta
 - [ ] `BACKUP_ENABLED=true` com bucket em outra conta, regras de expiração e uma restauração testada ([BACKUP.md](BACKUP.md))
 - [ ] Monitor externo em `/api/health`
 - [ ] Alertas para 5xx e falhas de e-mail
-- [ ] Termos de uso e política de privacidade revisados por um advogado
+- [ ] Termos de uso e política de privacidade revisados por um advogado, incluindo os pontos que a política já assume:
+  - a base legal para guardar o registro mínimo dos dossiês por 5 anos depois da emissão (e se código, datas e impressões digitais contam como dado pessoal);
+  - o direito de eliminação frente aos serviços selados, que não são alterados depois da selagem (a exclusão da conta tira o vínculo com a pessoa, não o texto);
+  - a redação de que a conferência do SHA-256 do PDF não é assinatura digital nem certificação;
+  - a passagem de dados do vendedor ao comprador na transferência (nome na entrega, histórico e contatos de prestadores);
+  - avisar ou não por e-mail os membros quando um imóvel vai para a lixeira (hoje não são avisados);
+  - os prazos em que um dado excluído ainda existe nos backups (180 dias para o banco, 35 dias para os arquivos).
 - [ ] Um canal de contato para relatos de segurança (veja `SECURITY.md`)

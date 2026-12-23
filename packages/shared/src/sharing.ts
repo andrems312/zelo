@@ -563,7 +563,8 @@ export interface PublicDossierContent {
  * - `revoked`: o proprietário revogou;
  * - `expired`: o prazo do link terminou;
  * - `unavailable`: o imóvel está na lixeira; o conteúdo volta se ele for restaurado;
- * - `removed`: o imóvel foi excluído do Zelo; sobra só o registro de autenticidade.
+ * - `removed`: o conteúdo saiu do Zelo (imóvel excluído, ou o emissor excluiu a conta e o dossiê
+ *   não foi anexado a uma entrega); sobra só o registro de autenticidade.
  */
 export type DossierState = 'active' | 'revoked' | 'expired' | 'unavailable' | 'removed';
 

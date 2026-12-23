@@ -121,9 +121,22 @@ A tela lista as tentativas da posse atual: pendente, aceita, recusada, cancelada
 
 Cada etapa se marca sozinha, a partir do que a pessoa já fez (o servidor calcula, então vale em qualquer aparelho), e leva direto à tela certa. O roteiro pode ser ocultado.
 
-**Excluir um imóvel:** o proprietário confirma com a senha e o imóvel vai para a lixeira por 30 dias. Nesse tempo nada é apagado, mas ninguém acessa: o imóvel some da lista, da agenda, das solicitações e dos avisos de todos os membros, os convites pendentes são cancelados e os links públicos dos dossiês mostram só a autenticidade, como "indisponível". A exclusão fica bloqueada enquanto houver uma transferência em andamento. A lixeira aparece no fim da lista de imóveis, com o prazo e o botão Restaurar. A restauração devolve tudo como estava e confere que o imóvel tem um único proprietário. Depois do prazo, o job `properties-purge` (de hora em hora) faz a exclusão definitiva: registra o SHA-256 dos PDFs de dossiês que ainda não o tinham, fecha o registro mínimo de cada dossiê (data da remoção, revogação e prazo que valiam), apaga o imóvel e manda os arquivos para a fila de exclusão. Cada imóvel é travado com `SKIP LOCKED`, então uma restauração em curso ou outra instância nunca é atropelada. O código do dossiê continua conferível como "removido", e uma cópia já baixada do PDF continua conferível no navegador.
+**Excluir um imóvel:** o proprietário confirma com a senha e o imóvel vai para a lixeira por 30 dias. Nesse tempo nada é apagado, mas ninguém acessa: o imóvel some da lista, da agenda, das solicitações e dos avisos de todos os membros, os convites pendentes são cancelados e os links públicos dos dossiês mostram só a autenticidade, como "indisponível". A exclusão fica bloqueada enquanto houver uma transferência em andamento. A lixeira aparece no fim da lista de imóveis, com o prazo e o botão Restaurar. A restauração devolve tudo como estava e confere que o imóvel tem um único proprietário. Depois do prazo, o job `properties-purge` (de hora em hora) faz a exclusão definitiva: registra o SHA-256 dos PDFs de dossiês que ainda não o tinham, fecha o registro mínimo de cada dossiê (data da remoção, revogação e prazo que valiam), apaga o imóvel e manda os arquivos para a fila de exclusão. Cada imóvel é travado com `SKIP LOCKED`, então uma restauração em curso ou outra instância nunca é atropelada. O código do dossiê continua conferível como "removido" (a página diz que o conteúdo foi removido, sem citar o imóvel), e uma cópia já baixada do PDF continua conferível no navegador.
 
 **Excluir a conta:** quem ainda é proprietário de algum imóvel ativo precisa transferi-lo ou excluí-lo antes (a tela lista os imóveis, com atalho; a API responde 409). Quem não tem imóvel próprio confirma com a senha e a conta sai na hora: os imóveis dela na lixeira são apagados de vez; nos imóveis de outras pessoas sai só o vínculo, e o que ela registrou fica sem o nome; os PDFs dos dossiês que ela emitiu em imóveis já vendidos são apagados, menos o que foi anexado à entrega, e o registro mínimo de cada um continua conferível; convites perdem o e-mail (os abertos são cancelados), entregas perdem o nome dela e os avisos de solicitação perdem o nome de quem agiu. Um gatilho no banco garante que todo imóvel ativo tenha exatamente um proprietário, inclusive na restauração; a exclusão e o aceite de transferência travam a conta, para não deixar imóvel sem dono numa corrida.
+
+**Jobs agendados** (pg-boss, no próprio PostgreSQL; com várias instâncias, cada um roda uma vez):
+
+| Job | Quando | O que faz |
+|---|---|---|
+| `reminders-daily` | 7h55 | Lembretes de tarefas, garantias e documentos |
+| `records-seal` | de hora em hora | Sela os serviços que passaram do prazo de correção |
+| `properties-purge` | de hora em hora | Exclusão definitiva dos imóveis com a lixeira vencida |
+| `storage-cleanup` | a cada 15 min | Cumpre as ordens de apagar arquivos que ficaram na fila |
+| `sessions-cleanup` | 3h17 | Sessões vencidas e prazos da trilha de auditoria |
+| `dossier-pdf-backfill` | 4h13 | SHA-256 dos PDFs de dossiês antigos que ainda não têm |
+| `dossier-receipts-retention` | 4h47 | Apaga o registro mínimo dos dossiês removidos 5 anos depois da emissão |
+| `backup-daily` | 3h41 | Backup independente (com `BACKUP_ENABLED=true`) |
 
 **Validação única:** as regras (e-mail válido, força da senha, datas, valores...) estão em `packages/shared` e são as mesmas no formulário e no servidor.
 

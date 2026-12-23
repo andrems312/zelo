@@ -122,7 +122,7 @@ function authenticityOf(
     pdf,
   };
   if (!row) {
-    // O imóvel foi excluído: o estado ficou congelado no fechamento.
+    // O dossiê saiu (imóvel excluído, ou o emissor excluiu a conta): o estado ficou congelado no fechamento.
     return {
       ...base,
       state: 'removed',
