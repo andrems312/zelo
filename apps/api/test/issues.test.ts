@@ -316,4 +316,27 @@ describe('solicitações', () => {
     expect(kept.attachments).toHaveLength(1);
     expect(kept.events.map((e) => e.action)).toEqual(expect.arrayContaining(['note', 'canceled']));
   });
+
+  it('excluir o serviço de uma solicitação que contava como manutenção do plano registra a perda do vínculo', async () => {
+    const { c, propertyId } = await setup();
+    const task = (
+      await c.post(`/api/properties/${propertyId}/tasks`, { title: 'Revisar sifões', intervalValue: 6, intervalUnit: 'month', nextDueDate: today })
+    ).json().task;
+    const issue = await newIssue(c, propertyId);
+    const recordId = (await c.post(`/api/issues/${issue.id}/resolve`, { performedOn: today })).json().recordId as string;
+    expect((await c.post(`/api/records/${recordId}/count-as-task`, { taskId: task.id })).statusCode).toBe(200);
+
+    // Desfazer só a ligação com o plano, pela tarefa: o serviço fica, e a solicitação continua ligada a ele.
+    const completionId = (await c.get(`/api/tasks/${task.id}`)).json().history[0].id;
+    expect((await c.delete(`/api/tasks/${task.id}/completions/${completionId}`)).statusCode).toBe(204);
+    expect((await detail(c, issue.id)).record).not.toBeNull();
+
+    // Contando de novo e excluindo o serviço pelo Histórico: a tarefa volta e a solicitação registra a perda.
+    expect((await c.post(`/api/records/${recordId}/count-as-task`, { taskId: task.id })).statusCode).toBe(200);
+    expect((await c.delete(`/api/records/${recordId}`)).statusCode).toBe(204);
+    const after = await detail(c, issue.id);
+    expect(after).toMatchObject({ status: 'done', record: null });
+    expect(after.events[0]!.action).toBe('record_unlinked');
+    expect((await c.get(`/api/tasks/${task.id}`)).json().task.lastDoneOn).toBeNull();
+  });
 });

@@ -191,7 +191,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
       await lockUnsealed(tx, record.id);
       if (record.completionId && record.taskId) {
         const task = await tx.query.maintenanceTasks.findFirst({ where: eq(maintenanceTasks.id, record.taskId) });
-        if (task) return { files: fileTargets(await undoCompletion(tx, task, record.completionId)), result: null };
+        if (task) return { files: fileTargets(await undoCompletion(tx, task, record.completionId, user.id)), result: null };
       }
       const files = await tx
         .select({ key: attachments.storageKey })

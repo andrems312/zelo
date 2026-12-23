@@ -11,6 +11,7 @@ import {
 } from '../../db/schema';
 import { AppError, errors } from '../../lib/errors';
 import { assertNotSealed } from '../records/service';
+import { unlinkIssueRecord } from '../issues/routes';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -23,6 +24,7 @@ export async function undoCompletion(
   tx: Tx,
   staleTask: MaintenanceTaskRow,
   completionId: string,
+  userId: string,
   { keepLinkedRecord = false }: { keepLinkedRecord?: boolean } = {},
 ): Promise<string[]> {
   // Relê a tarefa com trava: a conta da próxima data usa o estado atual, não o lido antes.
@@ -48,6 +50,8 @@ export async function undoCompletion(
       .set({ taskId: null, completionId: null, planned: false })
       .where(eq(serviceRecords.id, record.id));
   } else if (record) {
+    // Serviço que veio de uma solicitação: ela continua concluída e registra que perdeu o vínculo.
+    await unlinkIssueRecord(tx, record.id, userId);
     await tx.delete(serviceRecords).where(eq(serviceRecords.id, record.id));
   }
   const deleted = await tx

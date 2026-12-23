@@ -171,7 +171,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       const { user } = currentAuth(req);
       const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
       await deleteWithFiles(db, storage, 'completion_undone', async (tx) => ({
-        files: fileTargets(await undoCompletion(tx, task, req.params.completionId, { keepLinkedRecord: true })),
+        files: fileTargets(await undoCompletion(tx, task, req.params.completionId, user.id, { keepLinkedRecord: true })),
         result: null,
       }));
       return reply.status(204).send();
