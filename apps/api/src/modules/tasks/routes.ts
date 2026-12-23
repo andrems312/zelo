@@ -8,7 +8,7 @@ import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toTask } from '../properties/service';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider } from '../records/service';
-import { applyCompletion, undoCompletion } from './service';
+import { applyCompletion, assertTaskActive, undoCompletion } from './service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { dismissNotices } from '../notifications/dismiss';
 
@@ -128,6 +128,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       // aplicados um depois do outro, cada um vendo a última execução já gravada.
       const [current] = await tx.select().from(maintenanceTasks).where(eq(maintenanceTasks.id, task.id)).for('update');
       if (!current) throw errors.notFound('Tarefa não encontrada.');
+      assertTaskActive(current);
       const { task: row, completion } = await applyCompletion(tx, current, {
         doneOn,
         notes: notes ?? null,

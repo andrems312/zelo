@@ -115,6 +115,11 @@ export async function applyCompletion(
   return { task: task!, completion: completion! };
 }
 
+/** Tarefa pausada não recebe execuções: o plano dela está parado até ser reativada. */
+export function assertTaskActive(task: { active: boolean }) {
+  if (!task.active) throw new AppError('CONFLICT', 'Esta tarefa está pausada. Reative para registrar a manutenção.');
+}
+
 /**
  * "Isso foi a manutenção do plano": um serviço registrado à parte passa a contar como uma
  * execução da tarefa, na data em que foi feito. O serviço não muda (título, valor, arquivos e
@@ -137,6 +142,7 @@ export async function countRecordAsTask(tx: Tx, recordId: string, taskId: string
   if (!current) {
     throw new AppError('VALIDATION_ERROR', 'Tarefa não encontrada.', { taskId: 'Escolha uma manutenção do plano deste imóvel.' });
   }
+  assertTaskActive(current);
   const { completion } = await applyCompletion(tx, current, {
     doneOn: record.performedOn,
     notes: null,

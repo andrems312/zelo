@@ -372,7 +372,7 @@ const normalize = (text: string) =>
 /** Tarefa do plano com o mesmo nome do serviço ("Revisão do aquecedor a gás"), para sugerir a ligação. */
 export function matchingTask(tasks: MaintenanceTask[] | undefined, title: string) {
   const key = normalize(title);
-  return key.length >= 3 ? tasks?.find((t) => normalize(t.title) === key) : undefined;
+  return key.length >= 3 ? tasks?.find((t) => t.active && normalize(t.title) === key) : undefined;
 }
 
 /**
@@ -393,7 +393,9 @@ export function PlanTaskSelect({
   hint?: string;
 }) {
   const tasks = useQuery(propertyTasksQuery(propertyId));
-  if (!tasks.data || tasks.data.length === 0) return null;
+  // Tarefa pausada não recebe execuções.
+  const active = tasks.data?.filter((t) => t.active) ?? [];
+  if (active.length === 0) return null;
   return (
     <SelectField
       label="Conta como manutenção do plano? (opcional)"
@@ -401,10 +403,10 @@ export function PlanTaskSelect({
       value={value}
       error={error}
       hint={hint}
-      onChange={(e) => onChange(tasks.data!.find((t) => t.id === e.target.value) ?? null)}
+      onChange={(e) => onChange(active.find((t) => t.id === e.target.value) ?? null)}
     >
       <option value="">Não, é um serviço avulso</option>
-      {tasks.data.map((t) => (
+      {active.map((t) => (
         <option key={t.id} value={t.id}>
           {t.title}
         </option>

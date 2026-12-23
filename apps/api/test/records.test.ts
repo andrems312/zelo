@@ -592,4 +592,23 @@ describe('tipo de serviço e equipamento do registro', () => {
     await viewer.post('/api/invites/accept', { token });
     expect((await viewer.patch(`/api/records/${record.id}`, { kind: 'repair' })).statusCode).toBe(403);
   });
+
+  it('tarefa pausada não recebe execuções até ser reativada', async () => {
+    const { c, propertyId } = await setup();
+    const task = (
+      await c.post(`/api/properties/${propertyId}/tasks`, { title: 'Limpar caixa d’água', intervalValue: 6, intervalUnit: 'month', nextDueDate: today })
+    ).json().task;
+    const record = (await c.post(`/api/properties/${propertyId}/records`, { title: 'Limpeza', category: 'other', performedOn: today })).json()
+      .record;
+    expect((await c.patch(`/api/tasks/${task.id}`, { active: false })).statusCode).toBe(200);
+
+    const done = await c.post(`/api/tasks/${task.id}/complete`, { doneOn: today });
+    expect(done.statusCode).toBe(409);
+    expect(done.json().error.message).toMatch(/pausada/);
+    expect((await c.post(`/api/records/${record.id}/count-as-task`, { taskId: task.id })).statusCode).toBe(409);
+    expect((await c.get(`/api/tasks/${task.id}`)).json().task.lastDoneOn).toBeNull();
+
+    expect((await c.patch(`/api/tasks/${task.id}`, { active: true })).statusCode).toBe(200);
+    expect((await c.post(`/api/records/${record.id}/count-as-task`, { taskId: task.id })).statusCode).toBe(200);
+  });
 });
