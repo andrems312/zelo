@@ -1,9 +1,9 @@
-import { and, count, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { addInterval, completeTaskInput, todayIn, updateTaskInput, type TaskCompletion } from '@zelo/shared';
 import { attachments, maintenanceTasks, serviceRecords, taskCompletions, users } from '../../db/schema';
-import { periodName, requireTaskRole } from '../../lib/access';
+import { fromPreviousOwnerSql, periodName, requireTaskRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toTask } from '../properties/service';
@@ -27,6 +27,10 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
         doneOn: taskCompletions.doneOn,
         notes: taskCompletions.notes,
         fromRecord: taskCompletions.fromRecord,
+        fromPreviousOwner: fromPreviousOwnerSql(
+          taskCompletions.propertyId,
+          sql`coalesce(${serviceRecords.createdAt}, ${taskCompletions.createdAt})`,
+        ),
         createdAt: taskCompletions.createdAt,
         createdByName: periodName(users.name, taskCompletions.propertyId, taskCompletions.createdAt, taskCompletions.createdById, null),
         recordId: serviceRecords.id,
@@ -54,6 +58,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
           doneOn: h.doneOn,
           notes: h.notes,
           fromRecord: h.fromRecord,
+          fromPreviousOwner: Boolean(h.fromPreviousOwner),
           createdAt: h.createdAt.toISOString(),
           createdByName: h.createdByName,
           record: h.recordId

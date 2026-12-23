@@ -1326,4 +1326,36 @@ describe('dossiê', () => {
       'Transferência de "Casa da Praia" concluída',
     ]);
   });
+
+  it('ligar ou desligar do plano um serviço do proprietário anterior é recusado', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const task = (await owner.post(`${p}/tasks`, { title: 'Revisar bomba', intervalValue: 6, intervalUnit: 'month', nextDueDate: today })).json()
+      .task;
+    const loose = (await owner.post(`${p}/records`, { title: 'Conserto da bomba', category: 'hydraulic', performedOn: today })).json().record;
+    const linked = (await owner.post(`${p}/records`, { title: 'Revisão da bomba', category: 'hydraulic', performedOn: today })).json().record;
+    expect((await owner.post(`/api/records/${linked.id}/count-as-task`, { taskId: task.id })).statusCode).toBe(200);
+
+    t.mailer.outbox.length = 0;
+    await owner.post(`${p}/transfer`, { email: 'bob@exemplo.com' });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const buyer = await account('bob@exemplo.com', 'Bob');
+    expect((await buyer.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
+
+    // O corretivo do vendedor não vira preventivo, e o preventivo dele não vira corretivo.
+    const count = await buyer.post(`/api/records/${loose.id}/count-as-task`, { taskId: task.id });
+    expect(count.statusCode).toBe(409);
+    expect(count.json().error.message).toMatch(/proprietário anterior/);
+    const detail = (await buyer.get(`/api/tasks/${task.id}`)).json();
+    expect(detail.history).toHaveLength(1);
+    expect(detail.history[0]).toMatchObject({ fromRecord: true, fromPreviousOwner: true });
+    expect((await buyer.delete(`/api/tasks/${task.id}/completions/${detail.history[0].id}`)).statusCode).toBe(409);
+    const records = (await buyer.get(`${p}/records`)).json().records as ServiceRecord[];
+    expect(records.find((r) => r.id === linked.id)).toMatchObject({ taskId: task.id });
+
+    // O serviço do próprio comprador continua podendo contar.
+    const mine = (await buyer.post(`${p}/records`, { title: 'Troca do selo', category: 'hydraulic', performedOn: today })).json().record;
+    expect((await buyer.post(`/api/records/${mine.id}/count-as-task`, { taskId: task.id })).statusCode).toBe(200);
+    expect((await buyer.get(`/api/tasks/${task.id}`)).json().history[0]).toMatchObject({ fromPreviousOwner: false });
+  });
 });

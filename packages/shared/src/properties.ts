@@ -283,6 +283,8 @@ export interface TaskCompletion {
   createdByName: string | null;
   /** Veio de um serviço registrado à parte: desfazer só desliga o serviço da tarefa, sem apagá-lo. */
   fromRecord: boolean;
+  /** O serviço foi registrado por um proprietário anterior: a ligação com o plano fica como ele deixou. */
+  fromPreviousOwner: boolean;
   /** Registro de serviço criado junto com a conclusão (fotos, custo, selo). */
   record: {
     id: string;

@@ -262,7 +262,8 @@ function TaskDetails({
                 </div>
                 {h.fromRecord ? (
                   // Serviço registrado à parte: desfazer só deixa de contar como esta manutenção.
-                  canEdit && (
+                  // O de um proprietário anterior fica como ele deixou.
+                  canEdit && !h.fromPreviousOwner && (
                     <button
                       type="button"
                       className="-m-1 rounded-md p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"

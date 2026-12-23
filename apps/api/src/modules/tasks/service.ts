@@ -9,6 +9,7 @@ import {
   taskCompletions,
   type MaintenanceTaskRow,
 } from '../../db/schema';
+import { ownershipSince } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { assertNotSealed } from '../records/service';
 import { unlinkIssueRecord } from '../issues/routes';
@@ -39,6 +40,8 @@ export async function undoCompletion(
   // Os campos da ligação ficam fora do selo, então isso vale também para serviço selado.
   const unlinkOnly = keepLinkedRecord && completion.fromRecord;
   if (record && !unlinkOnly) assertNotSealed(record);
+  // Desligar muda a classificação (preventivo/corretivo) do período de quem registrou.
+  if (record && unlinkOnly && (await fromPreviousOwner(tx, record))) throw new AppError('CONFLICT', PREVIOUS_OWNER_RECORD);
   const files =
     record && !unlinkOnly
       ? await tx.select({ key: attachments.storageKey }).from(attachments).where(eq(attachments.recordId, record.id))
@@ -119,6 +122,15 @@ export async function applyCompletion(
   return { task: task!, completion: completion! };
 }
 
+const PREVIOUS_OWNER_RECORD =
+  'Este serviço foi registrado por um proprietário anterior e continua como ele deixou: a ligação com o plano não muda.';
+
+/** O serviço é de um período de proprietário anterior? (mesma regra da anulação) */
+async function fromPreviousOwner(tx: Tx, record: { propertyId: string; createdAt: Date }) {
+  const since = await ownershipSince(tx as unknown as Db, record.propertyId);
+  return since !== null && record.createdAt < since;
+}
+
 /** Tarefa pausada não recebe execuções: o plano dela está parado até ser reativada. */
 export function assertTaskActive(task: { active: boolean }) {
   if (!task.active) throw new AppError('CONFLICT', 'Esta tarefa está pausada. Reative para registrar a manutenção.');
@@ -138,6 +150,7 @@ export async function countRecordAsTask(tx: Tx, recordId: string, taskId: string
   if (record.completionId || record.taskId) {
     throw new AppError('CONFLICT', 'Este serviço já conta como uma manutenção do plano.');
   }
+  if (await fromPreviousOwner(tx, record)) throw new AppError('CONFLICT', PREVIOUS_OWNER_RECORD);
   const [current] = await tx
     .select()
     .from(maintenanceTasks)

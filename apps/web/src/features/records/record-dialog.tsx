@@ -117,7 +117,8 @@ function PlanTaskLink({ record, canEdit }: { record: ServiceRecord; canEdit: boo
       </p>
     ) : null;
   }
-  if (!canEdit || record.voided || !tasks.data?.some((t) => t.active)) return null;
+  // Serviço de um proprietário anterior continua como ele deixou: não passa a contar como manutenção.
+  if (!canEdit || record.voided || record.fromPreviousOwner || !tasks.data?.some((t) => t.active)) return null;
 
   return (
     <section className="space-y-2 rounded-xl bg-stone-50 p-3" aria-labelledby="plan-task">
