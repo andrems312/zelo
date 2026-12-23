@@ -1,6 +1,7 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
   Attachment,
+  DocumentEvent,
   DocumentInput,
   Equipment,
   EquipmentEvent,
@@ -228,6 +229,13 @@ export const documentsQuery = (propertyId: string) =>
   queryOptions({
     queryKey: ['documents', { propertyId }],
     queryFn: () => api<{ documents: PropertyDocument[] }>('GET', `/properties/${propertyId}/documents`).then((r) => r.documents),
+  });
+
+/** Registro de alterações de um documento. A chave começa por "documents" para sair do cache junto com a lista. */
+export const documentEventsQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['documents', 'events', id],
+    queryFn: () => api<{ events: DocumentEvent[] }>('GET', `/documents/${id}/events`).then((r) => r.events),
   });
 
 export function useSaveDocument(propertyId: string, id?: string) {

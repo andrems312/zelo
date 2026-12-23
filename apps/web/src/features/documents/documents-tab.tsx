@@ -3,11 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Archive, ArchiveRestore, ChevronDown, FileText, Paperclip, Plus } from 'lucide-react';
 import { z } from 'zod';
 import {
+  DOCUMENT_FIELD_LABELS,
   DOCUMENT_TYPES,
   DOCUMENT_UNDO_HOURS,
   diffDays,
   documentInput,
   todayIn,
+  type DocumentEvent,
   type DocumentType,
   type DocumentValidity,
   type IsoDate,
@@ -22,7 +24,14 @@ import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { EmptyState, formatIsoDate, relativeDue } from '@/features/properties/ui';
 import { AttachmentGallery, FilePicker, InstantUpload, usePendingFiles } from '@/features/records/attachments';
-import { documentsQuery, useArchiveDocument, useDeleteDocument, useSaveDocument } from '@/features/records/queries';
+import { ChangeLog, formatChangeValue } from '@/features/records/change-log';
+import {
+  documentEventsQuery,
+  documentsQuery,
+  useArchiveDocument,
+  useDeleteDocument,
+  useSaveDocument,
+} from '@/features/records/queries';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
@@ -368,6 +377,8 @@ function DocumentForm({
         )}
       </section>
 
+      {doc && <DocumentChangeLog id={doc.id} />}
+
       {canEdit && (
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
           {doc?.deletable && (
@@ -412,5 +423,36 @@ function DocumentForm({
         </div>
       )}
     </form>
+  );
+}
+
+function describeDocumentEvent(ev: DocumentEvent) {
+  const filename = (ev.changes as { filename?: string } | null)?.filename;
+  switch (ev.action) {
+    case 'created':
+      return 'Cadastrou o documento';
+    case 'archived':
+      return 'Arquivou';
+    case 'unarchived':
+      return 'Desarquivou';
+    case 'file_added':
+      return `Anexou ${filename ?? 'um arquivo'}`;
+    case 'file_removed':
+      return `Removeu ${filename ?? 'um arquivo'}`;
+    case 'updated':
+      return null;
+  }
+}
+
+function formatDocumentValue(field: string, value: unknown) {
+  if (field === 'type' && typeof value === 'string') return DOCUMENT_TYPES[value as DocumentType] ?? value;
+  return formatChangeValue(value);
+}
+
+/** O que mudou no documento, por quem e quando: nada muda em silêncio. */
+function DocumentChangeLog({ id }: { id: string }) {
+  const events = useQuery(documentEventsQuery(id));
+  return (
+    <ChangeLog events={events.data ?? []} labels={DOCUMENT_FIELD_LABELS} describe={describeDocumentEvent} format={formatDocumentValue} />
   );
 }

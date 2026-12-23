@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { and, eq, isNotNull } from 'drizzle-orm';
-import { addDays, defaultFeatures, todayIn, type PropertyDocument } from '@zelo/shared';
+import { addDays, defaultFeatures, todayIn, type DocumentEvent, type PropertyDocument } from '@zelo/shared';
 import { attachments, notifications, propertyDocuments, users } from '../src/db/schema';
 import { runReminderScan } from '../src/modules/notifications/reminders';
-import { setupTestApp, validUser } from './helpers';
+import { setupTestApp, tokenFromEmail, validUser } from './helpers';
 
 const t = setupTestApp();
 const today = todayIn('America/Sao_Paulo');
@@ -229,5 +229,54 @@ describe('avisos de documento', () => {
 
     expect((await a.c.delete(`/api/documents/${doc.id}`)).statusCode).toBe(204);
     expect(await t.db.$count(notifications, and(isNotNull(notifications.documentId)))).toBe(0);
+  });
+
+  it('registra o que muda no documento, sem nome de quem agiu no período do dono anterior', async () => {
+    const { c, propertyId } = await setup();
+    const doc = await newDocument(c, propertyId, { expiresOn: addDays(today, 200) });
+    const events = async (who: Client = c) => {
+      const res = await who.get(`/api/documents/${doc.id}/events`);
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json().events as DocumentEvent[];
+    };
+
+    // Salvar sem mudar nada não cria linha.
+    expect((await c.patch(`/api/documents/${doc.id}`, { title: 'Escritura definitiva' })).statusCode).toBe(200);
+    expect((await events()).map((e) => e.action)).toEqual(['created']);
+
+    await c.patch(`/api/documents/${doc.id}`, { title: 'Escritura registrada', expiresOn: null, notes: 'Matrícula 123' });
+    const up = await c.upload(`/api/properties/${propertyId}/attachments?documentId=${doc.id}`, PDF, 'escritura.pdf');
+    expect(up.statusCode).toBe(201);
+    expect((await c.delete(`/api/attachments/${up.json().attachment.id}`)).statusCode).toBe(204);
+    await c.post(`/api/documents/${doc.id}/archive`);
+    await c.post(`/api/documents/${doc.id}/archive`); // repetido: não duplica
+    await c.post(`/api/documents/${doc.id}/unarchive`);
+
+    const log = await events();
+    expect(log.map((e) => e.action)).toEqual(['unarchived', 'archived', 'file_removed', 'file_added', 'updated', 'created']);
+    expect(log.find((e) => e.action === 'updated')!.changes).toEqual({
+      title: { from: 'Escritura definitiva', to: 'Escritura registrada' },
+      expiresOn: { from: addDays(today, 200), to: null },
+      notes: { from: null, to: 'Matrícula 123' },
+    });
+    expect(log.find((e) => e.action === 'file_added')!.changes).toEqual({ filename: 'escritura.pdf' });
+    expect(log.every((e) => e.userName === validUser.name)).toBe(true);
+
+    // Depois da transferência, o novo dono vê o que aconteceu, mas não quem fez antes da compra.
+    t.mailer.outbox.length = 0;
+    await c.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com' });
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const buyer = await t.client();
+    await buyer.post('/api/auth/register', { ...validUser, name: 'Carlos', email: 'comprador@exemplo.com' });
+    expect((await buyer.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
+    await buyer.patch(`/api/documents/${doc.id}`, { notes: 'Original no cofre' });
+    const seen = await events(buyer);
+    expect(seen).toHaveLength(7);
+    expect(seen[0]).toMatchObject({ action: 'updated', userName: 'Carlos' });
+    expect(seen.slice(1).every((e) => e.userName === null)).toBe(true);
+
+    // Quem não é do imóvel não vê.
+    const stranger = await setup('estranho@exemplo.com');
+    expect((await stranger.c.get(`/api/documents/${doc.id}/events`)).statusCode).toBe(404);
   });
 });

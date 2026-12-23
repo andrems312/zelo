@@ -10,7 +10,7 @@ import {
   PROPERTY_STORAGE_QUOTA_BYTES,
 } from '@zelo/shared';
 import { attachments, equipment, issues, serviceRecords } from '../../db/schema';
-import { assertWithinUndoWindow, requireOpenDocument } from '../documents/routes';
+import { assertWithinUndoWindow, logDocumentEvent, requireOpenDocument } from '../documents/routes';
 import { requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { cleanFilename, FileTooLargeError, sniffMimeType } from '../../lib/storage';
@@ -167,6 +167,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
             })
             .returning();
           if (equipmentId) await logEquipmentEvent(tx, equipmentId, user.id, 'file_added', { filename: inserted!.filename });
+          if (documentId) await logDocumentEvent(tx, documentId, user.id, 'file_added', { filename: inserted!.filename });
           if (issueId) await logIssueEvent(tx, issueId, user.id, 'file_added', { filename: inserted!.filename });
           return inserted!;
         })
@@ -239,6 +240,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     await deleteWithFiles(db, storage, 'attachment_deleted', async (tx) => {
       await tx.delete(attachments).where(eq(attachments.id, item.id));
       if (item.equipmentId) await logEquipmentEvent(tx, item.equipmentId, user.id, 'file_removed', { filename: item.filename });
+      if (item.documentId) await logDocumentEvent(tx, item.documentId, user.id, 'file_removed', { filename: item.filename });
       if (item.issueId) await logIssueEvent(tx, item.issueId, user.id, 'file_removed', { filename: item.filename });
       return { files: fileTargets([item.storageKey]), result: null };
     });

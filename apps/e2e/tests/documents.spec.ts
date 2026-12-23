@@ -39,11 +39,26 @@ test('documentos: guardar com arquivo, ver a validade e arquivar', async ({ page
   // O arquivo abre a partir do documento.
   await row.click();
   await expect(dialog.getByRole('link', { name: 'escritura.pdf', exact: true })).toBeVisible();
+  await dialog.getByLabel('Observações').fill('Cartório do 2º ofício');
+  await dialog.getByRole('button', { name: 'Salvar' }).click();
+  await expect(page.getByText('Documento atualizado.')).toBeVisible();
+  await row.click();
   await dialog.getByRole('button', { name: 'Arquivar' }).click();
   await expect(page.getByText('Documento arquivado.')).toBeVisible();
   await expect(page.getByRole('button', { name: /Escritura de compra e venda/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Arquivados (1)' }).click();
   await expect(page.getByRole('button', { name: /Escritura de compra e venda/ })).toBeVisible();
+
+  // Nada muda em silêncio: o registro de alterações mostra cada passo, com quem e quando.
+  await page.getByRole('button', { name: /Escritura de compra e venda/ }).click();
+  await dialog.getByRole('button', { name: /Registro de alterações \(4\)/ }).click();
+  const log = dialog.getByRole('list', { name: 'Registro de alterações' });
+  await expect(log).toContainText('Arquivou');
+  await expect(log).toContainText('Observações: — → Cartório do 2º ofício');
+  await expect(log).toContainText('Anexou escritura.pdf');
+  await expect(log).toContainText('Cadastrou o documento');
+  await expect(log).toContainText('Ana');
+  await page.keyboard.press('Escape');
 
   // O painel inicial lista o que precisa ser renovado e leva até a aba.
   await page.goto('/app');

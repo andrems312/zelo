@@ -27,7 +27,7 @@ Sem Docker, veja [Rodando localmente](#rodando-localmente).
 | **Histórico com provas** | Cada serviço vira um registro com tipo, equipamento, prestador, valor, garantia, fotos e notas. Depois de 48 horas, ele é selado numa corrente de hashes verificável. |
 | **Solicitações** | Consertos e serviços fora do plano (vazamento, tomada solta), do pedido à conclusão: prioridade, fotos, orçamentos opcionais para comparar e aprovar, situação (aberta, aguardando orçamento, aguardando aprovação, aprovada, em execução, concluída, cancelada), observações e linha do tempo. Têm área própria e uma aba em cada imóvel. Ao concluir, a pessoa escolhe registrar o serviço no histórico, com o valor pago confirmado por ela. |
 | **Equipamentos** | Marca, modelo, série, local, nota, manual e garantia. Cada um tem a linha do tempo dos serviços que recebeu e pode ser tirado de uso sem perder o histórico. Nota, manual e fotos só podem ser removidos nas primeiras 48 horas. |
-| **Documentos** | Matrícula, escritura, habite-se, manual, ART, laudos, AVCB, seguro, IPTU. Validade com aviso antes de vencer. |
+| **Documentos** | Matrícula, escritura, habite-se, manual, ART, laudos, AVCB, seguro, IPTU. Validade com aviso antes de vencer. Registro de alterações com o antes e o depois de cada campo, arquivamento e arquivos, como nos equipamentos. |
 | **Passaporte do imóvel** | Mostra quanto da documentação e da história já está guardado, item por item, com atalho para completar. É separado de "em dia", que olha só o plano. |
 | **Gastos** | Por ano, por tipo e por prestador, separando preventiva e corretiva. Exporta CSV para o Excel. |
 | **Agenda** | Manutenções, solicitações com data marcada, garantias e documentos de todos os imóveis numa lista só. |

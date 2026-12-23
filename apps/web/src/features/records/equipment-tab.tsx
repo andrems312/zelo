@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Paperclip, ChevronDown, History, Pencil, Plus, Power, PowerOff, Refrigerator, Trash2, Wrench } from 'lucide-react';
+import { Paperclip, ChevronDown, Pencil, Plus, Power, PowerOff, Refrigerator, Trash2, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
   CATEGORIES,
@@ -11,7 +11,6 @@ import {
   diffDays,
   equipmentInput,
   formatMoney,
-  isIsoDate,
   retireEquipmentInput,
   todayIn,
   type Category,
@@ -30,6 +29,7 @@ import { CategoryIcon, EmptyState, formatIsoDate } from '@/features/properties/u
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
+import { ChangeLog, formatChangeValue } from './change-log';
 import { AttachmentGallery, FilePicker, InstantUpload, usePendingFiles } from './attachments';
 import { ProviderSelect, WarrantyFields, warrantyUntil, type WarrantyMode } from './fields';
 import { equipmentDetailQuery, equipmentQuery, type EquipmentDetail, useDeleteEquipment, useRetireEquipment, useSaveEquipment } from './queries';
@@ -277,7 +277,6 @@ function EquipmentSheet({
   const reactivate = useRetireEquipment(e.id);
   const [recordId, setRecordId] = useState<string | null>(null);
   const [newService, setNewService] = useState(false);
-  const [showEvents, setShowEvents] = useState(false);
 
   const facts = [
     ['Categoria', CATEGORIES[e.category]],
@@ -396,21 +395,7 @@ function EquipmentSheet({
         {!canEdit && e.attachments.length === 0 && <p className="text-sm text-stone-500">Nenhum arquivo.</p>}
       </section>
 
-      {events.length > 0 && (
-        <section>
-          <button
-            type="button"
-            onClick={() => setShowEvents((v) => !v)}
-            aria-expanded={showEvents}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"
-          >
-            <History className="size-4" aria-hidden />
-            Registro de alterações ({events.length})
-            <ChevronDown className={cn('size-4 transition-transform', !showEvents && '-rotate-90')} aria-hidden />
-          </button>
-          {showEvents && <EventList events={events} />}
-        </section>
-      )}
+      <ChangeLog events={events} labels={EQUIPMENT_FIELD_LABELS} describe={eventText} format={formatValue} />
 
       {canEdit && (
         <div className="flex flex-wrap gap-2 border-t border-stone-100 pt-4">
@@ -478,10 +463,8 @@ function EquipmentSheet({
 }
 
 function formatValue(field: string, value: unknown) {
-  if (value === null || value === undefined || value === '') return '—';
-  if (field === 'category') return CATEGORIES[value as Category] ?? String(value);
-  if (typeof value === 'string' && isIsoDate(value)) return formatIsoDate(value);
-  return String(value);
+  if (field === 'category' && typeof value === 'string') return CATEGORIES[value as Category] ?? value;
+  return formatChangeValue(value);
 }
 
 function eventText(ev: EquipmentEvent) {
@@ -500,36 +483,6 @@ function eventText(ev: EquipmentEvent) {
     case 'updated':
       return null;
   }
-}
-
-function EventList({ events }: { events: EquipmentEvent[] }) {
-  return (
-    <ol className="mt-3 space-y-3 border-l border-stone-200 pl-4">
-      {events.map((ev) => {
-        const text = eventText(ev);
-        const changes = ev.action === 'updated' ? Object.entries((ev.changes ?? {}) as Record<string, { from: unknown; to: unknown }>) : [];
-        return (
-          <li key={ev.id} className="text-sm">
-            {text ? (
-              <p className="text-stone-800">{text}</p>
-            ) : (
-              <ul className="space-y-0.5 text-stone-800">
-                {changes.map(([field, { from, to }]) => (
-                  <li key={field}>
-                    {EQUIPMENT_FIELD_LABELS[field] ?? field}: <span className="text-stone-500 line-through">{formatValue(field, from)}</span>{' '}
-                    → {formatValue(field, to)}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="text-xs text-stone-500">
-              {ev.userName ?? 'Período anterior ou conta encerrada'} · {new Date(ev.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
-            </p>
-          </li>
-        );
-      })}
-    </ol>
-  );
 }
 
 const retireSchema = retireEquipmentInput.extend({ replacedById: z.string().optional(), note: z.string().max(500).optional() });

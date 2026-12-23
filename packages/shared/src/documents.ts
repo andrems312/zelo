@@ -97,3 +97,24 @@ export interface ExpiringDocument {
   title: string;
   expiresOn: IsoDate;
 }
+
+export type DocumentEventAction = 'created' | 'updated' | 'archived' | 'unarchived' | 'file_added' | 'file_removed';
+
+/** Uma linha do registro de alterações do documento. Em "updated", `changes` traz o antes e o depois de cada campo. */
+export interface DocumentEvent {
+  id: string;
+  action: DocumentEventAction;
+  changes: Record<string, { from: unknown; to: unknown }> | { filename?: string } | null;
+  /** null: alguém de um período de proprietário anterior, ou conta encerrada. */
+  userName: string | null;
+  createdAt: string;
+}
+
+/** Nomes dos campos de documento, para o registro de alterações. */
+export const DOCUMENT_FIELD_LABELS: Record<string, string> = {
+  type: 'Tipo',
+  title: 'Nome',
+  issuedOn: 'Emitido em',
+  expiresOn: 'Vence em',
+  notes: 'Observações',
+};

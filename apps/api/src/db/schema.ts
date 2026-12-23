@@ -337,6 +337,27 @@ export const propertyDocuments = pgTable(
 );
 
 /**
+ * Registro de alterações de cada documento, como o dos equipamentos: quem cadastrou, editou
+ * (com o antes e o depois de cada campo), arquivou, desarquivou, anexou ou removeu arquivos.
+ * Só se acrescenta: nunca é editado nem apagado pela aplicação (some junto com o documento).
+ */
+export const documentEvents = pgTable(
+  'document_events',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    documentId: uuid()
+      .notNull()
+      .references(() => propertyDocuments.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    action: text().notNull(),
+    /** Campo → { from, to }, para "updated"; nome do arquivo para as ações de arquivo. */
+    changes: jsonb().$type<Record<string, unknown>>(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('document_events_document_idx').on(t.documentId, t.createdAt)],
+);
+
+/**
  * O histórico do imóvel: cada serviço feito, com provas.
  *
  * Depois de selado, o conteúdo não muda mais. O selo (`sealHash`) é o SHA-256 do conteúdo,

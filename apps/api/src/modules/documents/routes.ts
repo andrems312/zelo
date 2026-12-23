@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
@@ -8,11 +8,13 @@ import {
   MAX_DOCUMENTS_PER_PROPERTY,
   todayIn,
   updateDocumentInput,
+  type DocumentEvent,
+  type DocumentEventAction,
   type DocumentType,
   type PropertyDocument,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { attachments, propertyDocuments, users, type PropertyDocumentRow } from '../../db/schema';
+import { attachments, documentEvents, propertyDocuments, users, type PropertyDocumentRow } from '../../db/schema';
 import { periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
@@ -36,6 +38,44 @@ export function assertWithinUndoWindow(
   if (!withinUndoWindow(createdAt)) {
     throw new AppError('VALIDATION_ERROR', `${what} já faz parte da memória do imóvel e não pode mais ser excluído. ${hint}`);
   }
+}
+
+type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** Campos cujo antes e depois entram no registro de alterações. */
+const AUDITED = ['type', 'title', 'issuedOn', 'expiresOn', 'notes'] as const;
+
+/** Acrescenta uma linha ao registro de alterações do documento. */
+export async function logDocumentEvent(
+  db: Executor,
+  documentId: string,
+  userId: string,
+  action: DocumentEventAction,
+  changes: Record<string, unknown> | null = null,
+) {
+  await db.insert(documentEvents).values({ documentId, userId, action, changes });
+}
+
+async function loadEvents(db: Db, documentId: string): Promise<DocumentEvent[]> {
+  const rows = await db
+    .select({
+      ev: documentEvents,
+      // Quem agiu num período de proprietário anterior aparece sem nome, como no resto do histórico.
+      userName: periodName(users.name, propertyDocuments.propertyId, documentEvents.createdAt, documentEvents.userId, null),
+    })
+    .from(documentEvents)
+    .leftJoin(users, eq(users.id, documentEvents.userId))
+    .innerJoin(propertyDocuments, eq(propertyDocuments.id, documentEvents.documentId))
+    .where(eq(documentEvents.documentId, documentId))
+    .orderBy(desc(documentEvents.createdAt))
+    .limit(200);
+  return rows.map(({ ev, userName }) => ({
+    id: ev.id,
+    action: ev.action as DocumentEventAction,
+    changes: ev.changes as DocumentEvent['changes'],
+    userName,
+    createdAt: ev.createdAt.toISOString(),
+  }));
 }
 
 function checkDates(today: string, issuedOn?: string | null, expiresOn?: string | null) {
@@ -131,18 +171,22 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     const b = req.body;
     checkDates(todayIn(user.timezone), b.issuedOn, b.expiresOn);
-    const [row] = await db
-      .insert(propertyDocuments)
-      .values({
-        propertyId: req.params.id,
-        type: b.type,
-        title: b.title,
-        issuedOn: b.issuedOn ?? null,
-        expiresOn: b.expiresOn ?? null,
-        notes: b.notes ?? null,
-        createdById: user.id,
-      })
-      .returning({ id: propertyDocuments.id });
+    const row = await db.transaction(async (tx) => {
+      const [inserted] = await tx
+        .insert(propertyDocuments)
+        .values({
+          propertyId: req.params.id,
+          type: b.type,
+          title: b.title,
+          issuedOn: b.issuedOn ?? null,
+          expiresOn: b.expiresOn ?? null,
+          notes: b.notes ?? null,
+          createdById: user.id,
+        })
+        .returning({ id: propertyDocuments.id });
+      await logDocumentEvent(tx, inserted!.id, user.id, 'created');
+      return inserted;
+    });
     return reply.status(201).send({ document: await one(row!.id, user.timezone) });
   });
 
@@ -155,7 +199,17 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
       b.issuedOn !== undefined ? b.issuedOn : item.issuedOn,
       b.expiresOn !== undefined ? b.expiresOn : item.expiresOn,
     );
-    if (Object.keys(b).length) await db.update(propertyDocuments).set(b).where(eq(propertyDocuments.id, item.id));
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+    for (const key of AUDITED) {
+      const to = b[key];
+      if (to !== undefined && (to ?? null) !== (item[key] ?? null)) changes[key] = { from: item[key] ?? null, to: to ?? null };
+    }
+    if (Object.keys(changes).length) {
+      await db.transaction(async (tx) => {
+        await tx.update(propertyDocuments).set(b).where(eq(propertyDocuments.id, item.id));
+        await logDocumentEvent(tx, item.id, user.id, 'updated', changes);
+      });
+    }
     return { document: await one(item.id, user.timezone) };
   });
 
@@ -164,10 +218,13 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const item = await requireDocument(user.id, req.params.id, 'editor');
     await db.transaction(async (tx) => {
-      await tx
+      // A condição `archived_at is null` faz um segundo pedido não registrar o arquivamento de novo.
+      const updated = await tx
         .update(propertyDocuments)
-        .set({ archivedAt: sql`coalesce(${propertyDocuments.archivedAt}, now())` })
-        .where(eq(propertyDocuments.id, item.id));
+        .set({ archivedAt: sql`now()` })
+        .where(and(eq(propertyDocuments.id, item.id), isNull(propertyDocuments.archivedAt)))
+        .returning({ id: propertyDocuments.id });
+      if (updated.length) await logDocumentEvent(tx, item.id, user.id, 'archived');
       await dismissNotices(tx, { documentId: item.id });
     });
     return { document: await one(item.id, user.timezone) };
@@ -176,8 +233,22 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post('/documents/:id/unarchive', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
     const item = await requireDocument(user.id, req.params.id, 'editor');
-    await db.update(propertyDocuments).set({ archivedAt: null }).where(eq(propertyDocuments.id, item.id));
+    await db.transaction(async (tx) => {
+      const updated = await tx
+        .update(propertyDocuments)
+        .set({ archivedAt: null })
+        .where(and(eq(propertyDocuments.id, item.id), isNotNull(propertyDocuments.archivedAt)))
+        .returning({ id: propertyDocuments.id });
+      if (updated.length) await logDocumentEvent(tx, item.id, user.id, 'unarchived');
+    });
     return { document: await one(item.id, user.timezone) };
+  });
+
+  /** Registro de alterações do documento, do mais recente para o mais antigo. */
+  app.get('/documents/:id/events', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireDocument(user.id, req.params.id, 'viewer');
+    return { events: await loadEvents(db, item.id) };
   });
 
   /** Excluir de vez só serve para corrigir um engano, logo depois de cadastrar. */
