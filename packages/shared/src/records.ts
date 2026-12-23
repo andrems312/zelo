@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CATEGORIES, type Category } from './catalog';
-import { diffDays, type IsoDate } from './dates';
+import { addDays, diffDays, type IsoDate } from './dates';
 import { costCentsSchema, isoDateSchema, optionalText, patchSchema } from './properties';
 
 const categoryEnum = z.enum(Object.keys(CATEGORIES) as [Category, ...Category[]]);
@@ -87,6 +87,34 @@ export function whatsappLink(phone: string): string | null {
 export type WarrantyStatus = 'none' | 'active' | 'expiring' | 'expired';
 /** A partir de quantos dias antes do fim a garantia aparece como "vencendo". */
 export const WARRANTY_SOON_DAYS = 60;
+
+/** Uma garantia possível: de um equipamento ou de um serviço registrado. */
+export interface WarrantySource {
+  until: IsoDate | null;
+  /** Equipamento fora de uso ou serviço anulado: a garantia não conta. */
+  inactive: boolean;
+  /** Só serviços podem estar sem selo; equipamentos contam como selados. */
+  sealed: boolean;
+}
+
+/**
+ * O critério único de "garantia" do dossiê e da preparação da transferência: tem data e o item
+ * continua valendo (equipamento em uso, serviço não anulado).
+ */
+export function countsAsWarranty(w: WarrantySource): boolean {
+  return Boolean(w.until) && !w.inactive;
+}
+
+/** Garantias vigentes, as que acabam em breve e as que vêm de serviços ainda sem selo. */
+export function warrantySummary(list: WarrantySource[], today: IsoDate, soonDays = WARRANTY_SOON_DAYS) {
+  const active = list.filter((w) => countsAsWarranty(w) && w.until! >= today);
+  const soon = addDays(today, soonDays);
+  return {
+    active: active.length,
+    expiringSoon: active.filter((w) => w.until! <= soon).length,
+    pendingSeal: active.filter((w) => !w.sealed).length,
+  };
+}
 /** Antecedência do aviso de fim de garantia. */
 export const WARRANTY_REMIND_DAYS = 30;
 

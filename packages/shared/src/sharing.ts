@@ -114,7 +114,8 @@ export interface TransferPreparation {
     expiring: { title: string; expiresOn: IsoDate }[];
   };
   equipment: { active: number; withFiles: number };
-  warranties: { active: number; expiringSoon: number };
+  /** `pendingSeal`: das vigentes, as de serviços ainda sem selo (o aceite sela; o dossiê só conta selados). */
+  warranties: { active: number; expiringSoon: number; pendingSeal: number };
   openRequests: { id: string; title: string; status: IssueStatus; scheduledOn: IsoDate | null }[];
   plan: { active: number; overdue: number; upcoming: { title: string; nextDueDate: IsoDate }[] };
   /** Dossiê ativo mais recente; `upToDate` = inclui todos os serviços selados de hoje. */

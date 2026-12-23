@@ -1256,4 +1256,33 @@ describe('dossiê', () => {
     expect(pdfText('Tomada 🔌 → nova')).toBe('Tomada ? nova');
     expect(pdfText('Casa 🏠')).toBe('Casa');
   });
+
+  it('preparação e dossiê contam as garantias com o mesmo critério', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const until = addDays(today, 300);
+    await owner.post(`${p}/equipment`, { name: 'Aquecedor', category: 'gas', warrantyUntil: until });
+    const retired = (await owner.post(`${p}/equipment`, { name: 'Bomba velha', category: 'hydraulic', warrantyUntil: until })).json().equipment.id;
+    await owner.post(`/api/equipment/${retired}/retire`, { retiredOn: today, reason: 'broken' });
+    await owner.post(`${p}/records`, { title: 'Telhado', category: 'structure', performedOn: today, warrantyUntil: until });
+    const voided = (await owner.post(`${p}/records`, { title: 'Errado', category: 'other', performedOn: today, warrantyUntil: until })).json()
+      .record.id;
+    await sealPendingRecords(t.db, 0);
+    expect((await owner.post(`/api/records/${voided}/void`, { reason: 'Era de outro imóvel' })).statusCode).toBe(200);
+    await owner.post(`${p}/records`, { title: 'Portão', category: 'other', performedOn: today, warrantyUntil: until });
+
+    const warranties = async () => ((await owner.get(`${p}/transfer`)).json() as TransferOverview).preparation.warranties;
+    const pdfCount = async () => {
+      const dossier = (await owner.post(`${p}/dossiers`, { includePhotos: false })).json().dossier;
+      const text = pdfPlainText((await owner.get(`/api/dossiers/${dossier.id}/pdf`)).rawPayload);
+      return Number(text.match(/(\d+) vigentes?/)![1]);
+    };
+
+    // Equipamento em uso e serviço selado contam nos dois; o serviço sem selo só na preparação, marcado.
+    expect(await warranties()).toEqual({ active: 3, expiringSoon: 0, pendingSeal: 1 });
+    expect(await pdfCount()).toBe(3 - 1);
+    await sealPendingRecords(t.db, 0);
+    expect(await warranties()).toEqual({ active: 3, expiringSoon: 0, pendingSeal: 0 });
+    expect(await pdfCount()).toBe(3);
+  });
 });

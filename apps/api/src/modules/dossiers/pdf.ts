@@ -15,6 +15,7 @@ import {
   PROPERTY_KIND_LABEL,
   RECORD_KINDS,
   RETIRE_REASONS,
+  countsAsWarranty,
   taskStatus,
   type Category,
   type DossierManifest,
@@ -320,10 +321,11 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   const equipmentName = new Map(d.equipment.map((e) => [e.id, e.name]));
   const warranties = [
     ...d.equipment
-      .filter((e) => !e.retiredOn && e.warrantyUntil)
+      .filter((e) => countsAsWarranty({ until: e.warrantyUntil, inactive: Boolean(e.retiredOn), sealed: true }))
       .map((e) => ({ item: e.name, origin: `Equipamento · ${category(e.category)}`, until: e.warrantyUntil! })),
+    // No dossiê só entram serviços selados.
     ...valid
-      .filter((r) => r.warrantyUntil)
+      .filter((r) => countsAsWarranty({ until: r.warrantyUntil, inactive: false, sealed: true }))
       .map((r) => ({ item: r.title, origin: `Serviço #${r.sealSeq}${r.providerName ? ` · ${r.providerName}` : ''}`, until: r.warrantyUntil! })),
   ].sort((a, b) => a.until.localeCompare(b.until));
   const activeWarranties = warranties.filter((w) => w.until >= d.today);

@@ -154,8 +154,8 @@ function checklist(p: TransferPreparation, dossierAction: ReactNode): CheckItem[
             p.warranties.active,
             'garantia vigente',
             'garantias vigentes',
-          )}${p.warranties.expiringSoon ? `, ${p.warranties.expiringSoon} acabando nos próximos 90 dias` : ''}.`
-        : `Nenhum equipamento cadastrado · ${plural(p.warranties.active, 'garantia vigente', 'garantias vigentes')}.`,
+          )}${p.warranties.expiringSoon ? `, ${p.warranties.expiringSoon} acabando nos próximos 90 dias` : ''}.${pendingSealText(p)}`
+        : `Nenhum equipamento cadastrado · ${plural(p.warranties.active, 'garantia vigente', 'garantias vigentes')}.${pendingSealText(p)}`,
       tab: 'equipamentos',
     },
     {
@@ -776,3 +776,15 @@ export function TransferPage() {
   );
 }
 
+
+/**
+ * Garantias de serviços ainda sem selo: contam aqui, mas um dossiê emitido agora só traz as dos
+ * selados. Na entrega, o aceite sela tudo e os dois números se encontram.
+ */
+function pendingSealText(p: TransferPreparation) {
+  const n = p.warranties.pendingSeal;
+  if (!n) return '';
+  return n === 1
+    ? ' Uma delas é de um serviço ainda sem selo: entra no dossiê depois de selado, o que acontece no máximo na entrega.'
+    : ` ${n} delas são de serviços ainda sem selo: entram no dossiê depois de selados, o que acontece no máximo na entrega.`;
+}

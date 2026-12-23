@@ -8,6 +8,7 @@ import {
   type TransferAttempt,
   type TransferPreparation,
   type TransferStatus,
+  warrantySummary,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
@@ -44,7 +45,6 @@ export function transferStatus(row: PropertyInviteRow, now = new Date()): Transf
  * (nada aqui lista o histórico inteiro: os números bastam para a checklist).
  */
 export async function transferPreparation(db: Db, propertyId: string, today: string): Promise<TransferPreparation> {
-  const soon = addDays(today, WARRANTY_SOON_DAYS);
   const [property, recordStats, docs, docFiles, equipmentRows, recordWarranties, openIssues, tasks, latest, others] =
     await Promise.all([
       db.query.properties.findFirst({ where: eq(properties.id, propertyId), columns: { kind: true } }),
@@ -75,7 +75,7 @@ export async function transferPreparation(db: Db, propertyId: string, today: str
         .from(equipment)
         .where(and(eq(equipment.propertyId, propertyId), isNull(equipment.retiredOn))),
       db
-        .select({ warrantyUntil: serviceRecords.warrantyUntil })
+        .select({ warrantyUntil: serviceRecords.warrantyUntil, sealSeq: serviceRecords.sealSeq })
         .from(serviceRecords)
         .where(
           and(
@@ -120,10 +120,15 @@ export async function transferPreparation(db: Db, propertyId: string, today: str
   const essentials = ESSENTIAL_DOCUMENTS[property!.kind];
   const stats = recordStats[0]!;
   const sealedNow = stats.sealed;
-  const warrantyDates = [
-    ...equipmentRows.map((e) => e.warrantyUntil).filter((d): d is string => Boolean(d && d >= today)),
-    ...recordWarranties.map((r) => r.warrantyUntil!),
-  ];
+  // O mesmo critério do dossiê (countsAsWarranty), separando as de serviços que o aceite vai selar.
+  const warranties = warrantySummary(
+    [
+      ...equipmentRows.map((e) => ({ until: e.warrantyUntil, inactive: false, sealed: true })),
+      ...recordWarranties.map((r) => ({ until: r.warrantyUntil, inactive: false, sealed: r.sealSeq !== null })),
+    ],
+    today,
+    WARRANTY_SOON_DAYS,
+  );
   const head = latest[0];
   // Selados contam a partir de 1; o dossiê está em dia se já inclui o último selo de hoje.
   const sealedSeq = head
@@ -146,7 +151,7 @@ export async function transferPreparation(db: Db, propertyId: string, today: str
         .map((d) => ({ title: d.title, expiresOn: d.expiresOn! })),
     },
     equipment: { active: equipmentRows.length, withFiles: equipmentRows.filter((e) => e.files > 0).length },
-    warranties: { active: warrantyDates.length, expiringSoon: warrantyDates.filter((d) => d <= soon).length },
+    warranties,
     openRequests: openIssues.map((i) => ({ ...i, status: i.status as IssueStatus })),
     plan: {
       active: tasks.length,
