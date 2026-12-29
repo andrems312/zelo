@@ -9,7 +9,7 @@ test('gastos e primeiros passos atualizam na hora, mesmo já tendo sido abertos'
   await page.goto('/app');
   await expect(page.getByText(/1 de 7 concluídos/)).toBeVisible();
   await page.goto(`/app/imoveis/${propertyId}?aba=gastos`);
-  await expect(page.getByText('Nenhum gasto registrado ainda')).toBeVisible();
+  await expect(page.getByText(/Nenhum serviço registrado em \d{4}/)).toBeVisible();
 
   // Conclui com valor e volta para os gastos sem recarregar a página.
   await page.getByRole('link', { name: 'Plano' }).click();

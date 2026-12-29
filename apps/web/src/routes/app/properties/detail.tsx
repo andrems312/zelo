@@ -50,7 +50,7 @@ import { RoomsTab } from '@/features/rooms/rooms-tab';
 import { meQuery } from '@/features/auth/queries';
 import { DossierDialog } from '@/features/sharing/dossier';
 import { useForm } from '@/lib/use-form';
-import { FinanceTab } from '@/features/sharing/finance-tab';
+import { FinanceTab } from '@/features/finance/finance-tab';
 import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -196,7 +196,7 @@ export function PropertyDetailPage() {
       {tab === 'solicitacoes' && <IssuesTab propertyId={p.id} canEdit={can(p.role, 'issues.edit')} />}
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={can(p.role, 'records.edit')} />}
       {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={can(p.role, 'documents.edit')} />}
-      {tab === 'gastos' && <FinanceTab propertyId={p.id} />}
+      {tab === 'gastos' && <FinanceTab propertyId={p.id} canEdit={can(p.role, 'finance.edit')} />}
       {tab === 'ambientes' && (
         <RoomsTab propertyId={p.id} kind={p.kind} features={p.features} canEdit={can(p.role, 'rooms.edit')} />
       )}

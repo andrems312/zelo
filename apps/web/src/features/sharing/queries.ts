@@ -59,10 +59,6 @@ export const financeQuery = (propertyId: string, year: number | null) =>
       ),
   });
 
-export function financeCsvUrl(propertyId: string, year: number | null) {
-  return `/api/properties/${propertyId}/finance/export.csv${year ? `?year=${year}` : ''}`;
-}
-
 export const dossiersQuery = (propertyId: string) =>
   queryOptions({
     queryKey: ['dossiers', { propertyId }],

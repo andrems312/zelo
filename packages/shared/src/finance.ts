@@ -197,6 +197,6 @@ export interface FinanceOverview {
   /** Próximos 12 meses, começando no mês atual: o que ainda vai ser pago. */
   forecast: { month: IsoMonth; confirmedCents: number; estimatedCents: number }[];
   forecastItems: ForecastItem[];
-  /** Manutenções do plano previstas sem valor de referência (a previsão fica abaixo do real). */
+  /** Tarefas do plano previstas sem valor de referência (a previsão fica abaixo do real). */
   forecastUnknown: number;
 }

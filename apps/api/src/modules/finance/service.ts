@@ -302,9 +302,9 @@ export async function financeOverview(db: Db, propertyId: string, year: number, 
     const cents = t.estimatedCostCents ?? recent.get(t.id) ?? null;
     // Atrasada: entra hoje, uma vez; depois segue a frequência a partir da data prevista.
     let date = t.nextDueDate < today ? today : t.nextDueDate;
+    if (cents === null && date <= forecastEnd) unknown++;
     for (let n = 0; date <= forecastEnd && n < 60; n++) {
       items.push({ date, title: t.title, category: 'maintenance', cents, source: 'plan', certainty: 'estimated' });
-      if (cents === null) unknown++;
       date = addInterval(date, t.intervalValue, t.intervalUnit);
     }
   }

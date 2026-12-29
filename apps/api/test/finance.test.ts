@@ -232,7 +232,7 @@ describe('financeiro: previsão e orçamento', () => {
     expect(ac.every((i) => i.cents === 15000)).toBe(true);
     expect(plan.find((i) => i.title === 'Dedetizar')!.cents).toBeNull();
     // As tarefas do catálogo sem valor de referência também contam como desconhecidas.
-    expect(o.forecastUnknown).toBe(plan.filter((i) => i.cents === null).length);
+    expect(o.forecastUnknown).toBe(new Set(plan.filter((i) => i.cents === null).map((i) => i.title)).size);
     expect(o.forecastUnknown).toBeGreaterThanOrEqual(1);
   });
 

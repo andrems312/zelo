@@ -11,7 +11,7 @@
  */
 import PDFDocument from 'pdfkit';
 import { eq } from 'drizzle-orm';
-import { addDays, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, suggestedRooms, todayIn } from '@zelo/shared';
+import { addDays, addMonths, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, suggestedRooms, todayIn } from '@zelo/shared';
 import { buildApp } from '../app';
 import { loadConfig } from '../config';
 import { createDb } from '../db/client';
@@ -293,6 +293,62 @@ try {
   });
   await call('PATCH', `/issues/${porta.id}`, { status: 'in_progress' });
   await call('POST', `/issues/${porta.id}/resolve`, { performedOn: today, kind: 'repair', costCents: 9000, notes: 'Dobradiças ajustadas.' });
+
+  // Financeiro: contas fixas (as passadas pagas, a última do condomínio atrasada), despesas
+  // avulsas e o orçamento do ano. Serviços e consertos já entram pelos registros acima.
+  const day = (date: string, d: number) => `${date.slice(0, 8)}${String(d).padStart(2, '0')}`;
+  const { recurring: condo } = await call('POST', `/properties/${pid}/recurring-expenses`, {
+    title: 'Condomínio',
+    category: 'condo',
+    amountCents: 85000,
+    intervalMonths: 1,
+    firstDueOn: day(addMonths(today, -5), 10),
+    remindDays: 5,
+  });
+  const { recurring: internet } = await call('POST', `/properties/${pid}/recurring-expenses`, {
+    title: 'Internet',
+    category: 'utilities',
+    amountCents: 12990,
+    intervalMonths: 1,
+    firstDueOn: day(addMonths(today, -3), 20),
+  });
+  await call('POST', `/properties/${pid}/recurring-expenses`, {
+    title: 'Seguro residencial',
+    category: 'insurance',
+    amountCents: 68000,
+    intervalMonths: 12,
+    firstDueOn: addDays(today, 20),
+    remindDays: 10,
+  });
+  const { expenses: bills } = await call('GET', `/properties/${pid}/expenses`);
+  const past = (bills as { id: string; dueOn: string; recurringId: string }[])
+    .filter((b) => b.dueOn < today)
+    .sort((a, b) => a.dueOn.localeCompare(b.dueOn));
+  const lastCondo = past.filter((b) => b.recurringId === condo.id).at(-1);
+  for (const b of past) {
+    if (b.id === lastCondo?.id) continue;
+    await call('POST', `/expenses/${b.id}/pay`, { paidOn: b.dueOn, ...(b.recurringId === internet.id && { amountCents: 12990 }) });
+  }
+  for (const e of [
+    { title: 'IPTU (cota única)', category: 'tax', amountCents: 142000, dueOn: ago(120), paidOn: ago(121) },
+    { title: 'Conta de luz', category: 'utilities', amountCents: 21870, dueOn: ago(12), paidOn: ago(13) },
+    { title: 'Geladeira nova', category: 'furnishing', amountCents: 389000, dueOn: ago(40), paidOn: ago(40) },
+    { title: 'Faxina pós-obra', category: 'household', amountCents: 35000, dueOn: ago(25), paidOn: ago(25) },
+  ]) {
+    await call('POST', `/properties/${pid}/expenses`, e);
+  }
+  await call('POST', `/properties/${pid}/budget`, {
+    year: Number(today.slice(0, 4)),
+    items: [
+      { category: 'maintenance', amountCents: 400000 },
+      { category: 'renovation', amountCents: 300000 },
+      { category: 'condo', amountCents: 1020000 },
+      { category: 'tax', amountCents: 150000 },
+      { category: 'insurance', amountCents: 70000 },
+      { category: 'utilities', amountCents: 400000 },
+      { category: 'furnishing', amountCents: 300000 },
+    ],
+  });
 
   // Um dossiê já emitido, para ver a página pública de verificação.
   const { dossier } = await call('POST', `/properties/${pid}/dossiers`, { includePhotos: false });

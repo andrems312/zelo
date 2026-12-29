@@ -26,7 +26,15 @@ import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
 import { FilePicker, usePendingFiles } from '@/features/records/attachments';
-import { EquipmentSelect, ProviderSelect, WarrantyFields, moneyText, warrantyUntil, type WarrantyMode } from '@/features/records/fields';
+import {
+  EquipmentSelect,
+  ProviderSelect,
+  WarrantyFields,
+  centsToText,
+  moneyText,
+  warrantyUntil,
+  type WarrantyMode,
+} from '@/features/records/fields';
 import { recordQuery } from '@/features/records/queries';
 import { ClassifyForm, RecordDetails, RecordForm, VoidForm } from '@/features/records/record-dialog';
 import {
@@ -453,7 +461,7 @@ function CompleteForm({ task, onDone, onCancel }: { task: MaintenanceTask; onDon
   );
 }
 
-const editSchema = taskInput.extend({ intervalValue: z.coerce.number<string | number>() });
+const editSchema = taskInput.extend({ intervalValue: z.coerce.number<string | number>(), estimatedCostCents: moneyText });
 
 export function TaskFormFields({ form, dateHint }: { form: ReturnType<typeof useTaskForm>; dateHint?: string }) {
   return (
@@ -475,13 +483,22 @@ export function TaskFormFields({ form, dateHint }: { form: ReturnType<typeof use
           <option value="professional">Profissional</option>
         </SelectField>
       </div>
-      <SelectField label="Categoria" {...form.field('category')}>
+      <div className="grid gap-5 sm:grid-cols-2">
+        <SelectField label="Categoria" {...form.field('category')}>
         {Object.entries(CATEGORIES).map(([key, label]) => (
           <option key={key} value={key}>
             {label}
           </option>
         ))}
-      </SelectField>
+        </SelectField>
+        <Field
+          label="Custo estimado (opcional)"
+          inputMode="decimal"
+          placeholder="R$ 0,00"
+          hint="Quanto costuma custar cada vez: entra na previsão de gastos."
+          {...form.field('estimatedCostCents')}
+        />
+      </div>
     </>
   );
 }
@@ -502,6 +519,7 @@ function EditForm({ task, onDone }: { task: MaintenanceTask; onDone: () => void 
       intervalValue: String(task.intervalValue),
       intervalUnit: task.intervalUnit,
       nextDueDate: task.nextDueDate,
+      estimatedCostCents: centsToText(task.estimatedCostCents),
     },
     async (data) => {
       await update.mutateAsync(data);

@@ -1,14 +1,13 @@
 import { useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, Download, Table2, Wallet } from 'lucide-react';
+import { BarChart3, Table2, Wallet } from 'lucide-react';
 import { CATEGORIES, formatMoney, type FinanceSummary } from '@zelo/shared';
-import { buttonClass } from '@/components/ui/button';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { EmptyState } from '@/features/properties/ui';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { financeCsvUrl, financeQuery } from './queries';
+import { financeQuery } from './queries';
 
 /*
  * Cores dos gráficos: duas séries (preventiva e corretiva), validadas para daltonismo
@@ -301,66 +300,66 @@ function columnsFor(f: FinanceSummary): Column[] {
   });
 }
 
-export function FinanceTab({ propertyId }: { propertyId: string }) {
-  const [year, setYear] = useState<number | null>(null);
+/**
+ * Análise dos serviços do histórico: preventivo x corretivo, por tipo de serviço e por prestador.
+ * Fica dentro da aba Gastos, abaixo do panorama financeiro.
+ */
+export function ServiceAnalysis({ propertyId, year: selectedYear }: { propertyId: string; year: number }) {
+  const [allYears, setAllYears] = useState(false);
+  const year = allYears ? null : selectedYear;
   const finance = useQuery(financeQuery(propertyId, year));
-  // A lista de anos vem do resumo geral, que não muda com o filtro.
-  const overall = useQuery(financeQuery(propertyId, null));
-  const years = overall.data?.years ?? [];
 
-  if (finance.isPending || overall.isPending) {
+  if (finance.isPending) {
     return (
-      <div className="flex justify-center py-16 text-brand-700">
-        <Spinner className="size-6" label="Carregando gastos" />
+      <div className="flex justify-center py-10 text-brand-700">
+        <Spinner className="size-6" label="Carregando serviços" />
       </div>
     );
   }
   if (finance.isError) return <Alert tone="error">{errorMessage(finance.error)}</Alert>;
 
   const f = finance.data;
-  if (overall.data?.count === 0) {
-    return (
-      <Card>
-        <EmptyState icon={Wallet} title="Nenhum gasto registrado ainda">
-          Ao registrar um serviço ou concluir uma manutenção, informe o valor pago. Aqui você verá quanto o imóvel custa
-          por ano, por tipo de serviço e por prestador.
-        </EmptyState>
-      </Card>
-    );
-  }
-
   const columns = columnsFor(f);
   const preventiveShare = f.totalCents > 0 ? Math.round((f.preventiveCents / f.totalCents) * 100) : null;
   const withCost = f.count - f.withoutCost;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <label htmlFor="finance-year" className="text-sm text-stone-600">
-            Período
-          </label>
-          <select
-            id="finance-year"
-            value={year ?? ''}
-            onChange={(e) => setYear(e.target.value ? Number(e.target.value) : null)}
-            className="h-9 rounded-md bg-white px-2 text-sm text-stone-800 ring-1 ring-stone-300 ring-inset focus:ring-2 focus:ring-brand-600 focus:outline-none"
-          >
-            <option value="">Todo o período</option>
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
+    <section className="space-y-4" aria-labelledby="service-analysis">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 id="service-analysis" className="text-lg font-semibold text-stone-900">
+            Análise dos serviços
+          </h2>
+          <p className="text-sm text-stone-500">Manutenções, consertos e reformas registrados no Histórico.</p>
         </div>
-        <a href={financeCsvUrl(propertyId, year)} download className={buttonClass({ variant: 'secondary', size: 'sm' })}>
-          <Download className="size-4" aria-hidden /> Exportar planilha
-        </a>
+        <div className="inline-flex rounded-lg bg-stone-100 p-0.5 text-[13px] font-medium" role="group" aria-label="Período da análise">
+          {[
+            [false, String(selectedYear)],
+            [true, 'Todos os anos'],
+          ].map(([value, label]) => (
+            <button
+              key={String(label)}
+              type="button"
+              aria-pressed={allYears === value}
+              onClick={() => setAllYears(value as boolean)}
+              className={cn('rounded-md px-3 py-1.5', allYears === value ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-600')}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
+      {f.count === 0 ? (
+        <Card>
+          <EmptyState icon={Wallet} title={year ? `Nenhum serviço registrado em ${year}` : 'Nenhum serviço registrado ainda'}>
+            Ao registrar um serviço ou concluir uma manutenção, informe o valor pago: ele entra aqui e no total do ano.
+          </EmptyState>
+        </Card>
+      ) : (
+        <>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label={year ? `Gasto em ${year}` : 'Gasto total'} value={formatMoney(f.totalCents)} />
+        <Stat label={year ? `Em serviços em ${year}` : 'Em serviços, no total'} value={formatMoney(f.totalCents)} />
         <Stat
           label="Em manutenção preventiva"
           value={preventiveShare === null ? '—' : `${preventiveShare}%`}
@@ -425,6 +424,8 @@ export function FinanceTab({ propertyId }: { propertyId: string }) {
           </Card>
         </div>
       )}
-    </div>
+        </>
+      )}
+    </section>
   );
 }
