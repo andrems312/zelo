@@ -1,5 +1,13 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
-import type { BuildingPanelIssue, BuildingUnit, UnitBuildingState, UnitInput } from '@zelo/shared';
+import type {
+  BuildingHealth,
+  BuildingMeeting,
+  BuildingPanelIssue,
+  BuildingUnit,
+  MeetingInput,
+  UnitBuildingState,
+  UnitInput,
+} from '@zelo/shared';
 import { api } from '@/lib/api';
 
 export const unitsQuery = (buildingId: string) =>
@@ -87,5 +95,37 @@ export function useReportToBuilding(unitPropertyId: string) {
     mutationFn: (input: { title: string; description: string | null }) =>
       api<{ issue: BuildingPanelIssue }>('POST', `/properties/${unitPropertyId}/building/issues`, input),
     onSuccess: invalidate,
+  });
+}
+
+export const healthQuery = (buildingId: string) =>
+  queryOptions({
+    queryKey: ['properties', buildingId, 'health'],
+    queryFn: () => api<{ health: BuildingHealth }>('GET', `/properties/${buildingId}/health`).then((r) => r.health),
+  });
+
+export const meetingsQuery = (buildingId: string) =>
+  queryOptions({
+    queryKey: ['properties', buildingId, 'meetings'],
+    queryFn: () => api<{ meetings: BuildingMeeting[] }>('GET', `/properties/${buildingId}/meetings`).then((r) => r.meetings),
+  });
+
+export function useSaveMeeting(buildingId: string, id?: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: MeetingInput) =>
+      (id
+        ? api<{ meeting: BuildingMeeting }>('PATCH', `/meetings/${id}`, input)
+        : api<{ meeting: BuildingMeeting }>('POST', `/properties/${buildingId}/meetings`, input)
+      ).then((r) => r.meeting),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['properties', buildingId] }),
+  });
+}
+
+export function useDeleteMeeting(buildingId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api('DELETE', `/meetings/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['properties', buildingId] }),
   });
 }

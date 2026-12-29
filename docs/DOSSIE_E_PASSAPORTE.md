@@ -19,7 +19,7 @@ Regras:
 - **Cada papel conta só o que vê.** O profissional não vê seguros, então o item de seguro fica fora da conta dele.
 - **Dados conferidos.** É o dono quem confirma: `POST /properties/:id/confirm-data`, com a permissão `dossiers.manage`. A data volta a vazio quando o imóvel é vendido. Conferir não altera `updatedAt`, que o dossiê usa para saber se a identificação mudou.
 
-## Dossiê: o que entra (manifesto versão 5)
+## Dossiê: o que entra (manifesto versão 6)
 
 O manifesto é a fotografia do imóvel no dia da emissão. A impressão digital dele é o SHA-256 do JSON canônico.
 
@@ -30,6 +30,7 @@ O manifesto é a fotografia do imóvel no dia da emissão. A impressão digital 
 | 3 | Nome, cidade e estado da emissão |
 | 4 | Ambientes, reformas, seguros, vistorias e a data da conferência dos dados |
 | 5 | Garantias da construção, com a manutenção exigida e os serviços registrados para ela |
+| 6 | O edifício a que a unidade está ligada (resumo, ver docs/EDIFICIOS.md) |
 
 Cada campo novo é opcional. Um dossiê antigo continua conferindo, e a página pública mostra só as seções que ele tinha.
 
@@ -39,6 +40,7 @@ Cada campo novo é opcional. Um dossiê antigo continua conferindo, e a página 
 | Reformas | Em obra ou concluídas: título, área, período, ambientes, responsável técnico e ART/RRT, aprovação do condomínio e o selo do serviço gerado | Planejadas e canceladas, escopo, orçamento e pagamentos |
 | Seguros | As apólices que valiam no dia: seguradora, tipo, vigência e nomes das coberturas | Número da apólice, prêmio, franquia, limites, corretor e telefone |
 | Garantias da construção | Sistema, o que cobre, início, prazo, fim, fonte (termo ou manual) e, para cada manutenção exigida, quantos serviços foram registrados na garantia e o último | As condições escritas do termo (ficam no Zelo) |
+| Edifício (unidade ligada) | Data da ligação, quantas manutenções das áreas comuns há e quantas estavam atrasadas, a última vistoria finalizada (tipo e data), as garantias vigentes (título, sistema e fim) e os documentos liberados aos moradores (tipo, título e datas). O nome do edifício e da unidade só com a identificação | Síndico e gestão, outras unidades, solicitações (inclusive as do próprio morador), valores, arquivos e assembleias. O dono pode deixar o edifício fora |
 | Vistorias | Finalizadas, de rotina ou técnicas: data, número de itens e de problemas, riscos e a impressão digital. Na inspeção técnica, também quem assina, o registro e a ART | As de entrada e saída do inquilino, que são da locação, e as observações |
 
 O PDF mostra o orçamento e o total pago de cada reforma só quando o dono escolhe "Incluir valores". A página pública nunca mostra valores.

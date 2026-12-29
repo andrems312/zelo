@@ -39,4 +39,9 @@ test('síndico cadastra o edifício e as unidades; o morador liga a unidade e v�
 
   await page.reload();
   await expect(page.getByText('1 de 4 unidades ligadas', { exact: false })).toBeVisible();
+
+  // O edifício abre na Saúde, que já conta a unidade ligada.
+  await page.goto(`/app/imoveis/${property.id}`);
+  await expect(page.getByRole('heading', { name: 'Manutenção' })).toBeVisible();
+  await expect(page.getByText('1 de 4 unidades ligadas', { exact: false })).toBeVisible();
 });

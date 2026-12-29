@@ -583,3 +583,33 @@ export function PlanSection({ plan }: { plan: NonNullable<PublicDossierContent['
     </Section>
   );
 }
+
+/** O edifício da unidade, como estava na emissão: só o resumo, sem pessoas nem solicitações. */
+export function BuildingSection({ building: b }: { building: NonNullable<PublicDossierContent['building']> }) {
+  const rows: [string, string][] = [
+    ['Edifício', b.name ? `${b.name}${b.unitName ? ` · ${b.unitName}` : ''}` : 'Não identificado (emitido sem o endereço)'],
+    ['Ligada desde', day(b.linkedOn) ?? '—'],
+    [
+      'Plano das áreas comuns',
+      b.plan.total ? `${b.plan.total} manutenções${b.plan.overdue ? `, ${b.plan.overdue} atrasadas` : ', todas em dia'}` : 'Sem plano no Zelo',
+    ],
+    ['Última vistoria ou inspeção', b.lastInspection ? `${inspectionTitle(b.lastInspection.kind)} em ${day(b.lastInspection.performedOn)}` : 'Nenhuma finalizada'],
+    ['Garantias vigentes', b.warranties.length ? b.warranties.map((w) => `${w.title} (até ${day(w.endsOn)})`).join('; ') : 'Nenhuma cadastrada'],
+    ['Documentos liberados aos moradores', b.documents.length ? b.documents.map((x) => x.title).join('; ') : 'Nenhum'],
+  ];
+  return (
+    <Section
+      title="Edifício e áreas comuns"
+      description="A unidade está ligada ao edifício no Zelo. Resumo do que a gestão compartilha com os moradores, na emissão."
+    >
+      <dl className="divide-y divide-stone-100">
+        {rows.map(([label, value]) => (
+          <div key={label} className="grid gap-1 px-5 py-3 sm:grid-cols-3 sm:px-6">
+            <dt className="text-sm text-stone-500">{label}</dt>
+            <dd className="text-sm text-stone-900 sm:col-span-2">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  );
+}

@@ -165,11 +165,37 @@ O AVCB é um documento com validade: entra em Documentos com a data de venciment
   - nas tarefas com periodicidade a confirmar, o aviso "confirme a periodicidade".
 - Na demo, o "Edifício Jardim Pinheiros" (síndico Roberto, roberto@zelo.local) tem a unidade da Ana ligada.
 
-Limites conhecidos da v1:
+### Segunda etapa (implementada)
 
-- O inquilino que mora na unidade vê o painel pela API (`building.view` vale para ele), mas a página do inquilino ainda não tem a aba Edifício.
-- Na lista de solicitações do edifício, a unidade de quem abriu ainda não aparece; o nome de quem abriu, sim.
-- O dossiê da unidade ainda não cita o edifício.
+- **Unidade nas solicitações.** A solicitação aberta pelo painel do morador mostra a unidade de origem (bloco e nome) para quem vê as solicitações do edifício: na lista, no detalhe, na visão geral e na saúde. O morador continua sem alcançar as rotas do edifício. Desligada a unidade, a origem fica registrada.
+- **Inquilino.** A página do inquilino ganhou a aba Edifício quando o dono já ligou a unidade. Ele vê o painel e comunica problemas, mas não liga nem desliga (`building.link` é só do dono). Ao fim da locação, perde o acesso junto com o resto do imóvel.
+- **Dossiê da unidade (manifesto 6).** Leva um resumo do edifício: plano das áreas comuns (total e atrasadas), última vistoria, garantias vigentes e documentos liberados aos moradores. Ficam fora o síndico, as outras unidades, as solicitações, os valores, os arquivos e as assembleias. O nome do edifício e da unidade só entra com a identificação, e o dono pode tirar o edifício do dossiê. Aparece no PDF e na página de verificação.
+- **Saúde do edifício.** Primeira aba do edifício (`GET /properties/:id/health`), com cinco áreas: manutenção, solicitações, vistorias, garantias, e documentos e assembleias.
+  - Cada área tem uma situação (em dia, pede atenção, prioridade, sem dados) e o motivo.
+  - As regras são do produto (`healthVerdicts`): a página diz que é um resumo dos dados, não laudo nem atestado.
+  - Cada área só vem para quem vê aquilo no resto do Zelo, e não há valores.
+- **Assembleias.** Aba no edifício para registrar data, tipo (ordinária ou extraordinária), pauta e deliberações, ligadas à ata guardada em Documentos.
+  - Quando liberada, a assembleia aparece no painel dos moradores. A ata só abre para eles se também estiver liberada.
+  - Ver e editar seguem as permissões de documentos: o conselho consulta e a gestão edita.
+  - A ata precisa ser do mesmo edifício. Não se registra assembleia com data futura.
+  - Entra na exportação ZIP, junto com a saúde.
+
+### Por que as assembleias param aí
+
+O Zelo guarda o que foi decidido e onde está a ata. Ficam fora, de propósito:
+
+- convocação, quórum, votação, procuração e assembleia virtual: dependem da convenção e da lei, e um erro aqui tem efeito jurídico;
+- rateio, prestação de contas e boletos: são contabilidade da administradora.
+
+Se síndicos pedirem, o próximo passo natural é ligar uma deliberação a uma reforma ou solicitação, para mostrar o que já foi cumprido. Isso é acompanhamento, não deliberação.
+
+### Limites que continuam
+
+- O dossiê do próprio edifício não inclui as assembleias nem a saúde. Ele segue o dossiê de qualquer imóvel.
+- Os avisos e e-mails de solicitação para a gestão não dizem a unidade; a tela diz.
+- O morador não é avisado quando a gestão libera um documento ou uma assembleia: ele vê ao abrir o painel.
+- A saúde não tem histórico (como estava no mês passado); é sempre o retrato de hoje.
+- Na demo, o inquilino (Júlia) mora num imóvel que não está ligado a um edifício: a aba Edifício dele só aparece nos testes.
 
 ## 7. O que precisa de validação
 
@@ -179,11 +205,12 @@ Limites conhecidos da v1:
 | Periodicidades marcadas "confirme" na seção 3 | Legislação municipal e estadual, Corpo de Bombeiros, vigilância sanitária e responsável técnico |
 | Inspeção predial: obrigação e periodicidade por cidade | Lei municipal e engenheiro diagnóstico (IBAPE) |
 | Se a troca de síndico precisa registrar a ata de eleição no Zelo | Advogado e síndicos profissionais |
+| Se liberar atas e deliberações aos moradores (e ao inquilino) pede cuidado com nomes de condôminos citados na ata | Advogado (LGPD e direito condominial) |
+| As regras de "atenção" e "prioridade" da saúde do edifício fazem sentido para síndicos | Síndicos e administradoras (pesquisa de uso) |
 | Responsabilidades do síndico e do condômino pela manutenção (NBR 5674 e convenção) | Responsável técnico e convenção de cada condomínio |
 
 ## 8. Próximos passos sugeridos
 
-1. Dossiê da unidade com a situação do edifício.
-2. Avisos aos moradores: uma manutenção programada que afeta a unidade (falta d'água, elevador parado).
-3. Painel da administradora com todos os edifícios (hoje são a lista de imóveis).
-4. Perguntas de validação com síndicos antes de rateio ou financeiro do condomínio.
+1. Avisos aos moradores: uma manutenção programada que afeta a unidade (falta d'água, elevador parado).
+2. Painel da administradora com todos os edifícios (hoje são a lista de imóveis).
+3. Perguntas de validação com síndicos antes de rateio ou financeiro do condomínio.

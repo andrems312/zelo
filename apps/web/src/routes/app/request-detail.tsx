@@ -120,6 +120,7 @@ export function RequestDetailPage() {
             <span>
               Notado em {formatIsoDate(issue.requestedOn)}
               {issue.createdByName && ` · anotado por ${issue.createdByName}`}
+              {issue.unitName && ` · ${issue.unitName}`}
             </span>
           </div>
         </div>

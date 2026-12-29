@@ -690,6 +690,19 @@ try {
     'Aprovada a previsão orçamentária e o programa de manutenção das áreas comuns.',
     'Documento fictício, apenas para demonstração.',
   ]));
+  await call('POST', `/properties/${bid}/meetings`, {
+    kind: 'ordinary',
+    heldOn: ago(60),
+    title: 'Assembleia geral ordinária',
+    agenda: 'Prestação de contas, previsão orçamentária e manutenção das áreas comuns.',
+    decisions: [
+      'Aprovada a previsão orçamentária do próximo exercício.',
+      'Aprovada a limpeza semestral dos reservatórios com laudo de potabilidade.',
+      'Aprovado o orçamento para revisar a impermeabilização da cobertura.',
+    ],
+    documentId: ata,
+    residentsVisible: true,
+  });
   await bdoc({ type: 'fire_certificate', title: 'AVCB', issuedOn: ago(900), expiresOn: ahead(140), residentsVisible: true });
   await bdoc({ type: 'contract', title: 'Contrato da conservadora de elevadores' });
   const btasks = (await call('GET', `/properties/${bid}/tasks`)).tasks as { id: string; templateKey: string | null }[];

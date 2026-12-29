@@ -65,6 +65,8 @@ import { InspectionsTab } from '@/features/leases/inspections-tab';
 import { TenantPropertyPage } from '@/features/leases/tenancy';
 import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { BuildingTab } from '@/features/buildings/building-tab';
+import { HealthTab } from '@/features/buildings/health-tab';
+import { MeetingsTab } from '@/features/buildings/meetings-tab';
 import { ManagerHandoverCard, UnitsTab } from '@/features/buildings/units-tab';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -73,10 +75,13 @@ import { usePageTitle } from '@/lib/page-title';
 
 /** As abas do imóvel e a permissão que cada uma pede. */
 const TABS = [
+  // Só no edifício: a saúde abre a página, e as assembleias ficam ao lado dos documentos.
+  ['saude', 'Saúde', 'property.view'],
   ['plano', 'Plano', 'plan.view'],
   ['solicitacoes', 'Solicitações', 'issues.view'],
   ['historico', 'Histórico', 'records.view'],
   ['documentos', 'Documentos', 'documents.view'],
+  ['assembleias', 'Assembleias', 'documents.view'],
   ['gastos', 'Gastos', 'finance.view'],
   ['seguros', 'Seguros', 'insurance.view'],
   ['reformas', 'Reformas', 'renovations.view'],
@@ -94,7 +99,7 @@ const TABS = [
 /** O edifício não tem locação nem painel de edifício; a unidade não tem a lista de unidades. */
 const HIDDEN_FOR: Record<'building' | 'unit', readonly string[]> = {
   building: ['locacao', 'edificio'],
-  unit: ['unidades'],
+  unit: ['unidades', 'saude', 'assembleias'],
 };
 const BUILDING_TAB_LABEL: Record<string, string> = { ambientes: 'Áreas comuns', sobre: 'Sobre o edifício', reformas: 'Obras' };
 
@@ -149,7 +154,7 @@ export function PropertyDetailPage() {
   const tabs = TABS.filter(([key, , permission]) => can(p.role, permission) && !hidden.includes(key)).map(
     ([key, label, permission]) => [key, (isBuilding && BUILDING_TAB_LABEL[key]) || label, permission] as const,
   );
-  const tab = tabs.some(([key]) => key === aba) ? aba! : 'plano';
+  const tab = tabs.some(([key]) => key === aba) ? aba! : isBuilding ? 'saude' : 'plano';
 
   return (
     <>
@@ -254,6 +259,8 @@ export function PropertyDetailPage() {
         ))}
       </nav>
 
+      {tab === 'saude' && <HealthTab buildingId={p.id} />}
+      {tab === 'assembleias' && <MeetingsTab buildingId={p.id} canEdit={can(p.role, 'documents.edit')} />}
       {tab === 'plano' && <PlanTab property={p} canEdit={can(p.role, 'plan.edit')} />}
       {tab === 'solicitacoes' && <IssuesTab propertyId={p.id} canEdit={can(p.role, 'issues.edit')} />}
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={can(p.role, 'records.edit')} />}

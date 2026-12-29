@@ -20,6 +20,8 @@ import { useToast } from '@/components/ui/toast';
 import { useCompleteTask } from '@/features/properties/queries';
 import { Spinner } from '@/components/ui/spinner';
 import { DueBadge, formatIsoDate } from '@/features/properties/ui';
+import { BuildingTab } from '@/features/buildings/building-tab';
+import { unitBuildingQuery } from '@/features/buildings/queries';
 import { IssuesTab } from '@/features/issues/issues-tab';
 import { EquipmentTab } from '@/features/records/equipment-tab';
 import { RoomsTab } from '@/features/rooms/rooms-tab';
@@ -28,12 +30,13 @@ import { cn } from '@/lib/cn';
 import { InspectionList, RentBadge, leasePeriod } from './lease-tab';
 import { tenancyQuery } from './queries';
 
-type TenantTab = 'locacao' | 'solicitacoes' | 'ambientes' | 'equipamentos';
+type TenantTab = 'locacao' | 'solicitacoes' | 'ambientes' | 'equipamentos' | 'edificio';
 const TABS: [TenantTab, string][] = [
   ['locacao', 'Minha locação'],
   ['solicitacoes', 'Solicitações'],
   ['ambientes', 'Ambientes'],
   ['equipamentos', 'Manual do imóvel'],
+  ['edificio', 'Edifício'],
 ];
 
 /**
@@ -41,7 +44,10 @@ const TABS: [TenantTab, string][] = [
  * solicitações que abriu e o manual (ambientes e equipamentos). Nada do financeiro do dono.
  */
 export function TenantPropertyPage({ property: p, tab: requested }: { property: PropertySummary; tab: string | undefined }) {
-  const tab: TenantTab = TABS.some(([k]) => k === requested) ? (requested as TenantTab) : 'locacao';
+  // A aba Edifício só aparece se o dono já ligou a unidade: ligar fica com ele.
+  const building = useQuery({ ...unitBuildingQuery(p.id), enabled: p.kind !== 'building' });
+  const tabs = TABS.filter(([k]) => k !== 'edificio' || building.data?.linked);
+  const tab: TenantTab = tabs.some(([k]) => k === requested) ? (requested as TenantTab) : 'locacao';
   return (
     <>
       <Link to="/app/imoveis" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900">
@@ -65,7 +71,7 @@ export function TenantPropertyPage({ property: p, tab: requested }: { property: 
         className="-mx-4 mb-6 flex gap-1 overflow-x-auto border-b border-stone-200 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0"
         aria-label="Seções do imóvel"
       >
-        {TABS.map(([key, label]) => (
+        {tabs.map(([key, label]) => (
           <Link
             key={key}
             to="/app/imoveis/$propertyId"
@@ -86,6 +92,7 @@ export function TenantPropertyPage({ property: p, tab: requested }: { property: 
       {tab === 'solicitacoes' && <IssuesTab propertyId={p.id} canEdit />}
       {tab === 'ambientes' && <RoomsTab propertyId={p.id} kind={p.kind} features={p.features} canEdit={false} />}
       {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={false} />}
+      {tab === 'edificio' && <BuildingTab propertyId={p.id} canLink={false} />}
     </>
   );
 }

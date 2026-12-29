@@ -171,6 +171,8 @@ const propertyRoute = createRoute({
         'prestadores',
         'unidades',
         'edificio',
+        'saude',
+        'assembleias',
         'sobre',
       ])
       .transform((a) => (a === 'pendencias' ? 'solicitacoes' : a))

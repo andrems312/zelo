@@ -260,6 +260,7 @@ function IssueRow({ issue, today, showProperty }: { issue: Issue; today: IsoDate
           {issue.kind === 'incident' && <IncidentBadge />}
           <PriorityBadge priority={issue.priority} />
           {showProperty && <span className="truncate">{issue.propertyName}</span>}
+          {issue.unitName && <span className="whitespace-nowrap">de {issue.unitName}</span>}
           {active && issue.scheduledOn && (
             <span
               className={cn('inline-flex items-center gap-1 whitespace-nowrap', issue.scheduledOn < today && 'font-medium text-red-700')}

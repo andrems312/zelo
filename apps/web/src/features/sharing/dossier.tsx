@@ -2,6 +2,7 @@ import { Fragment, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Copy, Download, Eye, FileCheck2, FileText, Fingerprint, Lock, Settings2 } from 'lucide-react';
 import {
+  can,
   DEFAULT_DOSSIER_VALIDITY,
   DOSSIER_VALIDITY_DAYS,
   DOSSIER_VALIDITY_LABEL,
@@ -14,6 +15,7 @@ import {
 } from '@zelo/shared';
 import { Button, buttonClass } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
+import { unitBuildingQuery } from '@/features/buildings/queries';
 import { Checkbox, SelectField } from '@/components/ui/field';
 import { Alert } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
@@ -310,6 +312,13 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
   const [includePhotos, setIncludePhotos] = useState(true);
   const [includeIdentity, setIncludeIdentity] = useState(false);
   const [includeOpenRequests, setIncludeOpenRequests] = useState(true);
+  const [includeBuilding, setIncludeBuilding] = useState(true);
+  // A unidade ligada a um edifício pode levar o resumo dele no dossiê.
+  const building = useQuery({
+    ...unitBuildingQuery(property.id),
+    enabled: open && property.kind !== 'building' && can(property.role, 'building.view'),
+  });
+  const linked = Boolean(building.data?.linked);
   const [validDays, setValidDays] = useState<Validity>(DEFAULT_DOSSIER_VALIDITY);
   const [allowFiles, setAllowFiles] = useState(false);
   const [created, setCreated] = useState<Dossier | null>(null);
@@ -319,7 +328,15 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
 
   async function generate() {
     try {
-      const dossier = await create.mutateAsync({ includeCosts, includePhotos, includeIdentity, includeOpenRequests, validDays, allowFiles });
+      const dossier = await create.mutateAsync({
+        includeCosts,
+        includePhotos,
+        includeIdentity,
+        includeOpenRequests,
+        includeBuilding: linked && includeBuilding,
+        validDays,
+        allowFiles,
+      });
       setCreated(dossier);
       toast.success('Dossiê gerado.');
     } catch (err) {
@@ -385,6 +402,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
                 !allowFiles && 'os arquivos na página de verificação',
                 !includePhotos && 'fotos',
                 !includeOpenRequests && 'solicitações em andamento',
+                linked && !includeBuilding && 'o resumo do edifício',
               ]
                 .filter(Boolean)
                 .join(', ')
@@ -441,6 +459,21 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
                 checked={includeIdentity}
                 onChange={(e) => setIncludeIdentity(e.target.checked)}
               />
+              {linked && (
+                <Checkbox
+                  label={
+                    <>
+                      <span className="block">Incluir o resumo do edifício</span>
+                      <span className="block text-[13px] text-stone-500">
+                        Situação do plano das áreas comuns, garantias e documentos que a gestão libera aos moradores. Sem pessoas nem
+                        solicitações; o nome do edifício só entra com o endereço.
+                      </span>
+                    </>
+                  }
+                  checked={includeBuilding}
+                  onChange={(e) => setIncludeBuilding(e.target.checked)}
+                />
+              )}
               <SelectField
                 label="Prazo do código e do link"
                 hint="Depois do prazo, a página de verificação só confirma a emissão e informa que o link venceu. Dá para prorrogar até 5 anos desde a emissão."

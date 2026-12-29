@@ -6,6 +6,7 @@ import {
   DOCUMENT_TYPES,
   ISSUE_STATUSES,
   linkUnitInput,
+  MEETING_KINDS,
   residentIssueInput,
   type BuildingPanel,
 } from '@zelo/shared';
@@ -210,6 +211,43 @@ function Panel({ propertyId, panel, canLink }: { propertyId: string; panel: Buil
           <p className="px-5 pb-5 text-sm text-stone-500 sm:px-6">Nenhum documento liberado ainda.</p>
         )}
       </Card>
+
+      {panel.meetings.length > 0 && (
+        <Card>
+          <CardHeader title="Assembleias" description="O que o condomínio decidiu, como a gestão registrou. A ata é o documento que vale." />
+          <ul className="divide-y divide-stone-100 border-t border-stone-100">
+            {panel.meetings.map((m) => {
+              const ata = m.documentId ? panel.documents.find((d) => d.id === m.documentId) : null;
+              return (
+                <li key={m.id} className="px-5 py-3 text-sm sm:px-6">
+                  <span className="block font-medium text-stone-900">{m.title}</span>
+                  <span className="block text-[13px] text-stone-500">
+                    {MEETING_KINDS[m.kind]} · {formatDate(m.heldOn)}
+                  </span>
+                  {m.decisions.length > 0 && (
+                    <ol className="mt-1.5 list-decimal space-y-0.5 pl-5 text-stone-700">
+                      {m.decisions.map((d, i) => (
+                        <li key={i}>{d}</li>
+                      ))}
+                    </ol>
+                  )}
+                  {ata?.files.map((f) => (
+                    <a
+                      key={f.id}
+                      href={`/api/properties/${propertyId}/building/files/${f.id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1.5 mr-2 inline-flex items-center gap-1 rounded-md bg-stone-50 px-2 py-1 text-[13px] font-medium text-brand-800 ring-1 ring-stone-200 hover:bg-stone-100"
+                    >
+                      <FileText className="size-3.5" aria-hidden /> Ata: {f.filename}
+                    </a>
+                  ))}
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
 
       {panel.services.length > 0 && (
         <Card>
