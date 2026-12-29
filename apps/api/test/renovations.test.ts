@@ -63,6 +63,11 @@ describe('reformas', () => {
 
     // O pago entra em Reforma; o a pagar aparece nas contas.
     let o = await overview(c, propertyId);
+    // Previsão: o que falta do orçamento (R$ 30.000 − 12.000 pago − 8.000 a pagar), sem contar
+    // de novo a parcela já lançada, que entra como conta.
+    expect(o.forecastItems.filter((i) => i.source === 'renovation')).toEqual([
+      expect.objectContaining({ title: r.title, cents: 1000000, certainty: 'estimated', category: 'renovation' }),
+    ]);
     expect(o.byCategory.find((x) => x.category === 'renovation')?.spentCents).toBe(1200000);
     expect(o.bills.map((b) => b.title)).toContain('Final');
 
@@ -73,6 +78,8 @@ describe('reformas', () => {
     o = await overview(c, propertyId);
     expect(o.byCategory.find((x) => x.category === 'renovation')?.spentCents).toBe(1200000);
     expect(o.totals.spentCents).toBe(1200000);
+    // Concluída, a sobra do orçamento sai da previsão.
+    expect(o.forecastItems.some((i) => i.source === 'renovation')).toBe(false);
     const entries = (await c.get(`/api/properties/${propertyId}/finance/entries?year=${year}`)).json().entries;
     expect(entries.filter((e: { source: string }) => e.source === 'service')).toEqual([]);
 

@@ -183,7 +183,8 @@ export interface ForecastItem {
   category: FinanceCategory;
   /** null: manutenção do plano sem valor de referência (sem estimativa e sem serviço anterior com valor). */
   cents: number | null;
-  source: 'bill' | 'recurring' | 'plan' | 'quote';
+  /** renovation: o que falta do orçamento de uma reforma em planejamento ou em obra. */
+  source: 'bill' | 'recurring' | 'plan' | 'quote' | 'renovation';
   certainty: 'confirmed' | 'estimated';
   /** Conta já vencida e não paga: entra no mês atual. */
   overdue?: boolean;

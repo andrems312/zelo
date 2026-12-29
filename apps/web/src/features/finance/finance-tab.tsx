@@ -432,6 +432,7 @@ const SOURCE_LABEL: Record<ForecastItem['source'], string> = {
   quote: 'Orçamento aprovado',
   recurring: 'Conta recorrente',
   plan: 'Plano de manutenção',
+  renovation: 'Restante do orçamento da reforma',
 };
 
 function MonthDetail({ id, overview: o, month }: { id: string; overview: FinanceOverview; month: string }) {

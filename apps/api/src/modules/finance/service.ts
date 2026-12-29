@@ -32,6 +32,7 @@ import {
   maintenanceTasks,
   properties,
   recurringExpenses,
+  renovations,
   serviceRecords,
   type ExpenseRow,
   type RecurringExpenseRow,
@@ -320,6 +321,29 @@ export async function financeOverview(db: Db, propertyId: string, year: number, 
       items.push({ date, title: t.title, category: 'maintenance', cents, source: 'plan', certainty: 'estimated' });
       date = addInterval(date, t.intervalValue, t.intervalUnit);
     }
+  }
+
+  // Reformas em planejamento ou em obra: o que falta do orçamento (orçamento menos tudo o que já
+  // foi lançado nela, pago ou a pagar; o lançado a pagar já entrou acima como conta). Cai no fim
+  // previsto da obra, ou no início previsto se ela ainda não começou; sem data, entra hoje.
+  const works = await db
+    .select({
+      title: renovations.title,
+      status: renovations.status,
+      budgetCents: renovations.budgetCents,
+      plannedStartOn: renovations.plannedStartOn,
+      plannedEndOn: renovations.plannedEndOn,
+      launchedCents: sql<number>`coalesce((select sum(e.amount_cents) from ${expenses} e where e.renovation_id = renovations.id), 0)::bigint`.mapWith(Number),
+    })
+    .from(renovations)
+    .where(and(eq(renovations.propertyId, propertyId), inArray(renovations.status, ['planning', 'in_progress']), isNotNull(renovations.budgetCents)));
+  for (const w of works) {
+    const left = (w.budgetCents ?? 0) - w.launchedCents;
+    if (left <= 0) continue;
+    const planned = w.status === 'planning' ? (w.plannedStartOn ?? w.plannedEndOn) : w.plannedEndOn;
+    const date = planned && planned > today ? planned : today;
+    if (date > forecastEnd) continue;
+    items.push({ date, title: w.title, category: 'renovation', cents: left, source: 'renovation', certainty: 'estimated' });
   }
 
   items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.certainty === b.certainty ? 0 : a.certainty === 'confirmed' ? -1 : 1));
