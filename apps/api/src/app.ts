@@ -10,6 +10,7 @@ import type { ApiErrorBody } from '@zelo/shared';
 import type { Config } from './config';
 import type { Db } from './db/client';
 import { AppError } from './lib/errors';
+import { createAiProvider, type AiProvider } from './lib/ai';
 import { createMailer, type Mailer } from './lib/mailer';
 import { stripNul } from './lib/sanitize';
 import type { Storage } from './lib/storage';
@@ -31,6 +32,7 @@ import { renovationRoutes } from './modules/renovations/routes';
 import { leaseRoutes } from './modules/leases/routes';
 import { inspectionRoutes } from './modules/inspections/routes';
 import { professionalRoutes } from './modules/professionals/routes';
+import { importRoutes } from './modules/imports/routes';
 import { notificationRoutes } from './modules/notifications/routes';
 import { onboardingRoutes } from './modules/onboarding/routes';
 import { propertyRoutes } from './modules/properties/routes';
@@ -46,6 +48,8 @@ declare module 'fastify' {
     db: Db;
     mailer: Mailer;
     storage: Storage;
+    /** Provedor de IA configurado; null com a IA desligada. */
+    ai: AiProvider | null;
   }
 }
 
@@ -62,6 +66,8 @@ export interface BuildAppOptions {
   db: Db;
   mailer?: Mailer;
   storage?: Storage;
+  /** Troca o provedor de IA (testes usam o simulador com respostas gravadas). */
+  ai?: AiProvider | null;
   /** Desligue nos testes automatizados, que fazem muitas requisições do mesmo IP. */
   rateLimit?: boolean;
   logger?: FastifyServerOptions['logger'];
@@ -89,6 +95,7 @@ export async function buildApp(opts: BuildAppOptions) {
   app.decorate('db', opts.db);
   app.decorate('mailer', opts.mailer ?? createMailer(config, app.log));
   app.decorate('storage', opts.storage ?? createStorage(config));
+  app.decorate('ai', opts.ai !== undefined ? opts.ai : createAiProvider(config));
 
   app.setErrorHandler<FastifyError>((err, req, reply) => {
     let body: ApiErrorBody;
@@ -172,6 +179,7 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(leaseRoutes);
       await api.register(inspectionRoutes);
       await api.register(professionalRoutes);
+      await api.register(importRoutes);
       await api.register(dossierRoutes);
       api.setNotFoundHandler((_req, reply) => {
         const body: ApiErrorBody = { error: { code: 'NOT_FOUND', message: 'Rota não encontrada.' } };

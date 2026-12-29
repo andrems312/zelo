@@ -30,7 +30,11 @@ export type AuditAction =
   | 'property_invite_declined'
   | 'dossier_created'
   | 'dossier_revoked'
-  | 'dossier_updated';
+  | 'dossier_updated'
+  | 'ai_consent_given'
+  | 'ai_consent_revoked'
+  | 'import_committed'
+  | 'import_undone';
 
 export async function audit(
   db: Db,

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CATEGORIES, type Category } from './catalog';
 import { addDays, diffDays, type IsoDate } from './dates';
 import { costCentsSchema, isoDateSchema, optionalText, patchSchema } from './properties';
+import type { DataOrigin } from './imports';
 import type { RoomRef } from './rooms';
 
 const categoryEnum = z.enum(Object.keys(CATEGORIES) as [Category, ...Category[]]);
@@ -216,6 +217,8 @@ export interface Equipment {
   notes: string | null;
   attachments: Attachment[];
   createdAt: string;
+  /** De onde veio: cadastrado à mão, importado de nota ou planilha, ou sugerido pela IA. */
+  origin: DataOrigin;
   /** Ainda dentro do prazo de exclusão (48h). */
   deletable: boolean;
   retired: {
@@ -329,6 +332,8 @@ export interface ServiceRecord {
   technicalName: string | null;
   technicalRegistry: string | null;
   artNumber: string | null;
+  /** De onde veio: cadastrado à mão, importado de nota ou planilha, ou sugerido pela IA. */
+  origin: DataOrigin;
   createdAt: string;
   createdByName: string | null;
   seal: RecordSeal | null;

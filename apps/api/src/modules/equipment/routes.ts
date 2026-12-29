@@ -17,6 +17,7 @@ import {
   type EquipmentEventAction,
   type RetireReason,
   type Permission,
+  type DataOrigin,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, equipment, equipmentEvents, providers, rooms, serviceRecords, users, type EquipmentRow } from '../../db/schema';
@@ -29,7 +30,7 @@ import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { dismissNotices } from '../notifications/dismiss';
 
 const idParams = z.object({ id: z.uuid() });
-const MAX_EQUIPMENT_PER_PROPERTY = 300;
+export const MAX_EQUIPMENT_PER_PROPERTY = 300;
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -114,6 +115,7 @@ async function listEquipment(db: Db, where: SQL | undefined, today: string): Pro
         notes: e.notes,
         attachments: byItem.get(e.id) ?? [],
         createdAt: e.createdAt.toISOString(),
+        origin: e.origin as DataOrigin,
         deletable: withinUndoWindow(e.createdAt),
         retired: e.retiredOn
           ? {

@@ -33,7 +33,7 @@ import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { dismissNotices } from '../notifications/dismiss';
 
 const idParams = z.object({ id: z.uuid() });
-const MAX_RECORDS_PER_PROPERTY = 5000;
+export const MAX_RECORDS_PER_PROPERTY = 5000;
 
 /** Histórico de serviços do imóvel, com selo de integridade. */
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];

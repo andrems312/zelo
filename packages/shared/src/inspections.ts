@@ -44,6 +44,8 @@ export function needsRisk(kind: InspectionKind, condition: ItemCondition | null)
 
 /** A categoria da solicitação que nasce de um item, pelo nome dele (o profissional pode trocar depois). */
 const CATEGORY_HINTS: [RegExp, Category][] = [
+  [/ar[- ]condicionado|\bsplit\b|climatiz|exaustor|coifa/i, 'climate'],
+  [/dedetiz|cupim|praga|desratiz|descupiniz/i, 'pests'],
   [/el[ée]tric|tomada|interruptor|ilumina|quadro|disjuntor|spda|para-?raio/i, 'electrical'],
   [/g[áa]s\b/i, 'gas'],
   [/hidr[áa]ul|torneira|registro|ralo|esgoto|vaso|chuveiro|caixa d|tanque|pia|aquecedor/i, 'hydraulic'],

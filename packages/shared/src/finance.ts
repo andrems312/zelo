@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { addMonths, type IsoDate } from './dates';
 import { costCentsSchema, isoDateSchema, optionalText, patchSchema } from './properties';
+import type { DataOrigin } from './imports';
 import type { RecordKind } from './records';
 
 /**
@@ -129,6 +130,8 @@ export interface Expense {
   renovationId: string | null;
   policyId: string | null;
   notes: string | null;
+  /** De onde veio: cadastrado à mão, importado de nota ou planilha, ou sugerido pela IA. */
+  origin: DataOrigin;
   createdAt: string;
 }
 

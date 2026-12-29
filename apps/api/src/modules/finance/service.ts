@@ -20,6 +20,7 @@ import {
   type RecordKind,
   type RecurrenceMonths,
   type RecurringExpense,
+  type DataOrigin,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
@@ -60,6 +61,7 @@ export function toExpense(e: ExpenseRow, today: IsoDate): Expense {
     renovationId: e.renovationId,
     policyId: e.policyId,
     notes: e.notes,
+    origin: e.origin as DataOrigin,
     createdAt: e.createdAt.toISOString(),
   };
 }

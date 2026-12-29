@@ -21,6 +21,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
+  importBatches,
   notifications,
   professionalProfiles,
   properties,
@@ -596,6 +597,8 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         for (const r of unsealed) await sealRecord(tx, r.id);
         // As contas do vendedor (recorrências, contas não pagas, orçamentos) não passam para o comprador.
         await closeFinanceForTransfer(tx, invite.propertyId);
+        // Rascunhos e lotes de importação do vendedor não passam: os itens criados ficam, sem o lote.
+        await tx.delete(importBatches).where(eq(importBatches.propertyId, invite.propertyId));
         // O que foi entregue, gravado antes de mexer nos acessos e nunca mais alterado.
         const [counts, sealed, sellerName, dossier] = await Promise.all([
           handoverCounts(tx as unknown as Db, invite.propertyId),

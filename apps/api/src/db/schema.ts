@@ -18,7 +18,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { DossierManifest, RentStep, TransferHandover } from '@zelo/shared';
+import type { CsvMapping, DossierManifest, ImportIssue, ImportRowData, ImportRowSource, RentStep, TransferHandover } from '@zelo/shared';
 
 const timestamps = {
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -43,6 +43,11 @@ export const users = pgTable(
     emailReminders: boolean().notNull().default(true),
     /** Quando a pessoa fechou a lista de primeiros passos. */
     onboardingDismissedAt: timestamp({ withTimezone: true }),
+    /**
+     * Consentimento para enviar documentos a um provedor de IA. Sem ele, nada sai do Zelo.
+     * Revogar volta a null.
+     */
+    aiConsentAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex('users_email_unique').on(t.email)],
@@ -331,6 +336,9 @@ export const equipment = pgTable(
     retiredNote: text(),
     /** O equipamento que entrou no lugar deste, quando foi uma substituição. */
     replacedById: uuid().references((): AnyPgColumn => equipment.id, { onDelete: 'set null' }),
+    /** De onde veio: manual, import ou ai_confirmed (DataOrigin). */
+    origin: text().notNull().default('manual'),
+    importBatchId: uuid().references((): AnyPgColumn => importBatches.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (t) => [
@@ -457,6 +465,9 @@ export const serviceRecords = pgTable(
     technicalName: text(),
     technicalRegistry: text(),
     artNumber: text(),
+    /** De onde veio: manual, import ou ai_confirmed (DataOrigin). Fora do selo. */
+    origin: text().notNull().default('manual'),
+    importBatchId: uuid().references((): AnyPgColumn => importBatches.id, { onDelete: 'set null' }),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     sealSeq: integer(),
     sealPrevHash: text(),
@@ -690,6 +701,9 @@ export const expenses = pgTable(
     dueOn: date({ mode: 'string' }).notNull(),
     paidOn: date({ mode: 'string' }),
     notes: text(),
+    /** De onde veio: manual, import ou ai_confirmed (DataOrigin). */
+    origin: text().notNull().default('manual'),
+    importBatchId: uuid().references((): AnyPgColumn => importBatches.id, { onDelete: 'set null' }),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     ...timestamps,
   },
@@ -1226,3 +1240,107 @@ export const backupCopies = pgTable('backup_copies', {
   copiedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 });
 export type ProfessionalProfileRow = typeof professionalProfiles.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Importação e IA
+// ---------------------------------------------------------------------------
+
+/**
+ * Lote de importação: a planilha, a nota fiscal ou o documento lido pela IA, à espera da
+ * revisão de quem enviou. É um rascunho pessoal (some com a conta) e sai na venda do imóvel.
+ * Os itens criados guardam `importBatchId` e `origin`; o lote serve para revisar e desfazer.
+ */
+export const importBatches = pgTable(
+  'import_batches',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    createdById: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** csv, nfe ou ai (ImportSource). */
+    source: text().notNull(),
+    /** processing, review, done, failed ou undone (ImportStatus). */
+    status: text().notNull().default('review'),
+    filename: text().notNull(),
+    fileSha256: text(),
+    defaultTarget: text().notNull(),
+    csvHeaders: jsonb().$type<string[]>(),
+    csvMapping: jsonb().$type<CsvMapping>(),
+    /** Nota fiscal: número, emitente, chave de acesso (44 dígitos), total e emissão. */
+    invoiceNumber: text(),
+    invoiceIssuer: text(),
+    invoiceKey: text(),
+    invoiceTotalCents: bigint({ mode: 'number' }),
+    invoiceIssuedOn: date({ mode: 'string' }),
+    /** Leitura por IA: o documento lido e quem leu. */
+    documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'set null' }),
+    aiProvider: text(),
+    aiModel: text(),
+    error: text(),
+    finishedAt: timestamp({ withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index('import_batches_property_idx').on(t.propertyId, t.createdAt),
+    index('import_batches_invoice_key_idx').on(t.propertyId, t.invoiceKey),
+  ],
+);
+
+export const importRows = pgTable(
+  'import_rows',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    batchId: uuid()
+      .notNull()
+      .references(() => importBatches.id, { onDelete: 'cascade' }),
+    position: integer().notNull(),
+    /** expense, record ou equipment (ImportTarget). */
+    target: text().notNull(),
+    include: boolean().notNull().default(true),
+    data: jsonb().$type<ImportRowData>().notNull(),
+    source: jsonb().$type<ImportRowSource>().notNull(),
+    confidence: jsonb().$type<Partial<Record<keyof ImportRowData, number>>>().notNull().default({}),
+    /** Avisos calculados na leitura (duplicado, categoria adivinhada); os de validação são recalculados. */
+    notices: jsonb().$type<ImportIssue[]>().notNull().default([]),
+    /** pending, created, failed ou undone. */
+    status: text().notNull().default('pending'),
+    createdId: uuid(),
+    error: text(),
+    /** A pessoa mexeu nesta linha: trocar o mapeamento das colunas não a sobrescreve. */
+    edited: boolean().notNull().default(false),
+  },
+  (t) => [uniqueIndex('import_rows_batch_position_unique').on(t.batchId, t.position)],
+);
+
+/**
+ * Uso da IA, uma linha por chamada ao provedor: tokens, custo estimado (em milionésimos de
+ * dólar) e resultado. Serve para a cota por pessoa, o teto mensal e a conta do fornecedor.
+ */
+export const aiUsage = pgTable(
+  'ai_usage',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    propertyId: uuid().references(() => properties.id, { onDelete: 'set null' }),
+    batchId: uuid().references(() => importBatches.id, { onDelete: 'set null' }),
+    provider: text().notNull(),
+    model: text().notNull(),
+    task: text().notNull(),
+    inputTokens: integer().notNull().default(0),
+    outputTokens: integer().notNull().default(0),
+    costMicrosUsd: bigint({ mode: 'number' }).notNull().default(0),
+    durationMs: integer().notNull().default(0),
+    /** ok, error ou invalid (a resposta não passou na validação). */
+    outcome: text().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('ai_usage_user_month_idx').on(t.userId, t.createdAt), index('ai_usage_created_idx').on(t.createdAt)],
+);
+
+export type ImportBatchRow = typeof importBatches.$inferSelect;
+export type ImportRowRow = typeof importRows.$inferSelect;

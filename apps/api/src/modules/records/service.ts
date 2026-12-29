@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import type { Attachment, AttachmentMimeType, Category, RecordKind, ServiceRecord } from '@zelo/shared';
+import type { Attachment, AttachmentMimeType, Category, DataOrigin, RecordKind, ServiceRecord } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, equipment, providers, rooms, serviceRecords, users, type AttachmentRow } from '../../db/schema';
 import { fromPreviousOwnerSql } from '../../lib/access';
@@ -82,6 +82,7 @@ export async function loadRecords(
     technicalName: r.technicalName,
     technicalRegistry: r.technicalRegistry,
     artNumber: r.artNumber,
+    origin: r.origin as DataOrigin,
     createdAt: r.createdAt.toISOString(),
     createdByName: creatorName,
     seal:

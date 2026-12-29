@@ -71,9 +71,22 @@ const envSchema = z.object({
     .default('false')
     .transform((v) => v === 'true' || v === '1'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
+  /**
+   * Quem lê documentos com IA. `none` desliga tudo (nada sai do Zelo); `fake` é o simulador
+   * local, sem custo, só para desenvolvimento e testes. Padrão: `fake` fora de produção e
+   * `none` em produção. Provedores pagos entram aqui depois de aprovados.
+   */
+  AI_PROVIDER: z.enum(['none', 'fake']).optional(),
+  /** Documentos que cada pessoa pode mandar para a IA por mês. */
+  AI_MONTHLY_DOCS_PER_USER: z.coerce.number().int().min(0).max(1000).default(30),
+  /** Teto de gasto do mês com o provedor, em dólares, somando todas as contas. 0 bloqueia qualquer custo. */
+  AI_MONTHLY_BUDGET_USD: z.coerce.number().min(0).max(100_000).default(0),
+  /** Tempo máximo de uma leitura, em milissegundos. */
+  AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300_000).default(60_000),
 });
 
-export type Config = Omit<z.infer<typeof envSchema>, 'FILE_CHECK_CACHE_HOURS'> & {
+export type Config = Omit<z.infer<typeof envSchema>, 'FILE_CHECK_CACHE_HOURS' | 'AI_PROVIDER'> & {
+  AI_PROVIDER: 'none' | 'fake';
   /** Já resolvido com o padrão de cada driver. */
   FILE_CHECK_CACHE_HOURS: number;
   isProduction: boolean;
@@ -90,6 +103,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const data = parsed.data;
   if (data.NODE_ENV === 'production' && data.MAIL_OUTBOX_DIR) {
     throw new Error('Configuração inválida:\n  - MAIL_OUTBOX_DIR não pode ser usado em produção.');
+  }
+  if (data.NODE_ENV === 'production' && data.AI_PROVIDER === 'fake') {
+    throw new Error('Configuração inválida:\n  - AI_PROVIDER=fake (simulador) não pode ser usado em produção.');
   }
   if (data.NODE_ENV === 'production' && data.RATE_LIMIT_DISABLED) {
     throw new Error('Configuração inválida:\n  - RATE_LIMIT_DISABLED não pode ser usado em produção.');
@@ -112,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     ...data,
     FILE_CHECK_CACHE_HOURS: data.FILE_CHECK_CACHE_HOURS ?? (data.STORAGE_DRIVER === 's3' ? 24 : 0),
+    AI_PROVIDER: data.AI_PROVIDER ?? (data.NODE_ENV === 'production' ? 'none' : 'fake'),
     isProduction: data.NODE_ENV === 'production',
     allowedOrigins: [new URL(data.APP_URL).origin],
   };

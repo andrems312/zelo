@@ -125,6 +125,9 @@ describe('matriz de autorização', async () => {
       .inspection;
     await sealPendingRecords(t.db, 0);
     const dossierId = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier.id;
+    const batch = (
+      await owner.upload(`/api/properties/${propertyId}/imports?source=csv&target=expense`, new TextEncoder().encode('Data;Descrição;Valor\n01/01/2026;Luz;10,00'), 'a.csv')
+    ).json().batch;
     const inviteId = (await owner.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).json()
       .invite.id;
 
@@ -148,6 +151,8 @@ describe('matriz de autorização', async () => {
       'inspection-items': inspection.items[0].id,
       dossiers: dossierId,
       invites: inviteId,
+      imports: batch.id,
+      'import-rows': batch.rows[0].id,
     };
 
     const stranger = await t.client();
