@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import type { IntegrityReport } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, properties, serviceRecords, type AttachmentRow, type ServiceRecordRow } from '../../db/schema';
@@ -98,7 +98,14 @@ export async function sealPendingRecords(db: Db, afterHours: number, now = new D
   const pending = await db
     .select({ id: serviceRecords.id })
     .from(serviceRecords)
-    .where(and(isNull(serviceRecords.sealedAt), lt(serviceRecords.createdAt, cutoff)))
+    .where(
+      and(
+        isNull(serviceRecords.sealedAt),
+        // Prazo zero (selar já): compara com o relógio do banco, o mesmo que gravou created_at.
+        // O do Node pode estar uma fração de milissegundo atrás e deixar o registro recém-criado de fora.
+        afterHours === 0 ? sql`${serviceRecords.createdAt} <= clock_timestamp()` : lt(serviceRecords.createdAt, cutoff),
+      ),
+    )
     .orderBy(asc(serviceRecords.createdAt))
     .limit(5000);
   for (const { id } of pending) {
