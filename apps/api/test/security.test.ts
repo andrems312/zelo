@@ -30,6 +30,8 @@ const PUBLIC = new Set([
   'GET /api/public/dossiers/:code',
   // Só serve arquivos que o dono liberou e que continuam iguais aos da emissão (sharing.test).
   'GET /api/public/dossiers/:code/files/:fileId',
+  // Agenda assinada: só com o link secreto, que só a própria pessoa gera (calendar.test).
+  'GET /api/public/calendar/:token',
 ]);
 
 /** Rotas que só mexem nos dados da própria conta: não há recurso alheio para testar. */
@@ -255,6 +257,7 @@ describe('logs', () => {
     expect(redactUrl('/redefinir-senha?token=segredo')).toBe('/redefinir-senha?token=[oculto]');
     expect(redactUrl('/verificar/ABCD-2345-EFGH')).toBe('/verificar/[oculto]');
     expect(redactUrl('/api/public/dossiers/ABCD2345EFGH')).toBe('/api/public/dossiers/[oculto]');
+    expect(redactUrl('/api/public/calendar/segredo.ics')).toBe('/api/public/calendar/[oculto]');
     expect(redactUrl('/app/imoveis/123?aba=gastos')).toBe('/app/imoveis/123?aba=gastos');
   });
 });

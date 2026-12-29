@@ -33,6 +33,7 @@ export type AuditAction =
   | 'dossier_revoked'
   | 'calendar_feed_created'
   | 'calendar_feed_revoked'
+  | 'property_exported'
   | 'dossier_updated'
   | 'ai_consent_given'
   | 'ai_consent_revoked'

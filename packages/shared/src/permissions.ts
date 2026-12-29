@@ -16,6 +16,8 @@ export const PERMISSIONS = [
   'property.edit',
   /** Mandar para a lixeira e restaurar. */
   'property.delete',
+  /** Baixar todos os dados e arquivos do imóvel num ZIP (portabilidade). */
+  'property.export',
   'plan.view',
   'plan.edit',
   'records.view',
@@ -128,7 +130,7 @@ const PROFESSIONAL: Permission[] = [
   'inspections.edit',
 ];
 
-const OWN: Permission[] = ['property.delete', 'records.void', 'dossiers.manage', 'members.manage', 'transfer.manage'];
+const OWN: Permission[] = ['property.delete', 'property.export', 'records.void', 'dossiers.manage', 'members.manage', 'transfer.manage'];
 
 export const ROLE_PERMISSIONS: Record<MemberRole, ReadonlySet<Permission>> = {
   viewer: new Set(VIEW),

@@ -20,6 +20,7 @@ import { securityPlugin } from './plugins/security';
 import { authRoutes } from './modules/auth/routes';
 import { accountRoutes } from './modules/account/routes';
 import { calendarRoutes } from './modules/calendar/routes';
+import { exportRoutes } from './modules/exports/routes';
 import { agendaRoutes } from './modules/agenda/routes';
 import { attachmentRoutes } from './modules/attachments/routes';
 import { dossierRoutes } from './modules/dossiers/routes';
@@ -166,6 +167,7 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(onboardingRoutes, { prefix: '/onboarding' });
       await api.register(agendaRoutes);
       await api.register(calendarRoutes);
+      await api.register(exportRoutes);
       await api.register(recordRoutes);
       await api.register(attachmentRoutes);
       await api.register(providerRoutes);

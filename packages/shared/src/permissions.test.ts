@@ -10,6 +10,7 @@ const MINIMUM: Record<Permission, MemberRole | null> = {
   'property.view': 'viewer',
   'property.edit': 'editor',
   'property.delete': 'owner',
+  'property.export': 'owner',
   'plan.view': 'viewer',
   'plan.edit': 'editor',
   'records.view': 'viewer',

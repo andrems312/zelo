@@ -7,7 +7,7 @@ import type { FastifyRequest } from 'fastify';
 export function redactUrl(url: string) {
   return url
     .replace(/([?&](?:token|code)=)[^&#]*/gi, '$1[oculto]')
-    .replace(/(\/(?:verificar|public\/dossiers)\/)[^/?#]+/gi, '$1[oculto]');
+    .replace(/(\/(?:verificar|public\/dossiers|public\/calendar)\/)[^/?#]+/gi, '$1[oculto]');
 }
 
 export const requestSerializer = (req: FastifyRequest) => ({

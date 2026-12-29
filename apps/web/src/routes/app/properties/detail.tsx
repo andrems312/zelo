@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Check, ClipboardList, FileText, ListChecks, MapPin, Plus, Users } from 'lucide-react';
+import { ArrowLeft, Check, ClipboardList, Download, FileText, ListChecks, MapPin, Plus, Users } from 'lucide-react';
 import {
   can,
   PROPERTY_KIND_LABEL,
@@ -16,7 +16,7 @@ import {
   type PropertySummary,
   type UpdatePropertyInput,
 } from '@zelo/shared';
-import { Button } from '@/components/ui/button';
+import { Button, buttonClass } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
@@ -549,8 +549,26 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
       {can(property.role, 'transfer.manage') && <TransferCard property={property} />}
       {property.role !== 'owner' && me.data && <LeaveCard property={property} userId={me.data.id} />}
 
+      {can(property.role, 'property.export') && <ExportCard property={property} />}
       {can(property.role, 'property.delete') && <TrashCard property={property} />}
     </div>
+  );
+}
+
+/** Portabilidade: tudo o que o dono vê no Zelo, em JSON, com os arquivos, num ZIP. */
+function ExportCard({ property }: { property: PropertySummary }) {
+  return (
+    <Card>
+      <CardHeader
+        title="Seus dados"
+        description="Baixe tudo deste imóvel num arquivo ZIP: plano, histórico com os selos, documentos, gastos, reformas, locação, vistorias e todos os arquivos, com o SHA-256 de cada um. Os dados são seus e podem ir com você para onde quiser."
+      />
+      <div className="p-5 sm:p-6">
+        <a className={buttonClass({ variant: 'secondary', size: 'sm' })} href={`/api/properties/${property.id}/export`} download>
+          <Download className="size-4" aria-hidden /> Baixar todos os dados (ZIP)
+        </a>
+      </div>
+    </Card>
   );
 }
 
