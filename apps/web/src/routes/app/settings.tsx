@@ -20,6 +20,7 @@ import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { meQuery, useCurrentUser } from '@/features/auth/queries';
+import { aiStatusQuery, useSetAiConsent } from '@/features/imports/queries';
 import { myProfessionalProfileQuery } from '@/features/professionals/queries';
 import { ProfileDialog } from '@/features/professionals/ui';
 import { propertiesQuery, trashQuery } from '@/features/properties/queries';
@@ -36,6 +37,7 @@ export function SettingsPage() {
         <ProfileCard />
         <ProfessionalCard />
         <NotificationsCard />
+        <AiCard />
         <PasswordCard />
         <SessionsCard />
         <DangerZone />
@@ -160,6 +162,53 @@ function NotificationsCard() {
               user.emailReminders ? 'translate-x-6' : 'translate-x-1',
             )}
           />
+        </button>
+      </div>
+    </Card>
+  );
+}
+
+/** Leitura de documentos por IA: só com autorização da pessoa, que pode retirar quando quiser. */
+function AiCard() {
+  const status = useQuery(aiStatusQuery());
+  const consent = useSetAiConsent();
+  const toast = useToast();
+  if (!status.data?.enabled) return null;
+  const on = status.data.consented;
+  return (
+    <Card>
+      <CardHeader
+        title="Leitura por IA"
+        description={status.data.simulated ? 'Por enquanto, um simulador: nenhum documento sai do Zelo.' : 'Para sugerir o cadastro a partir de fotos e PDFs de recibos.'}
+      />
+      <div className="flex items-start justify-between gap-4 p-5 sm:p-6">
+        <div>
+          <p id="ai-consent-label" className="font-medium text-stone-900">
+            Autorizo enviar documentos para leitura
+          </p>
+          <p className="mt-0.5 text-sm text-stone-600">
+            Só os arquivos que você escolher, um de cada vez. O arquivo não fica guardado no Zelo e tudo o que a IA sugerir passa
+            pela sua revisão. {status.data.usedThisMonth} de {status.data.monthlyLimit} leituras usadas neste mês.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby="ai-consent-label"
+          disabled={consent.isPending}
+          onClick={() =>
+            consent.mutate(!on, {
+              onSuccess: () => toast.success(on ? 'Autorização retirada.' : 'Leitura por IA autorizada.'),
+              onError: (err) => toast.error(errorMessage(err)),
+            })
+          }
+          className={cn(
+            'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60',
+            on ? 'bg-brand-600' : 'bg-stone-300',
+          )}
+        >
+          <span className={cn('inline-block size-5 rounded-full bg-white shadow transition-transform', on ? 'translate-x-6' : 'translate-x-1')} />
         </button>
       </div>
     </Card>

@@ -26,6 +26,7 @@ import { Field, SelectField, TextareaField } from '@/components/ui/field';
 import { Alert, Card } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
+import { OriginChip, ImportLink } from '@/features/imports/ui';
 import { CategoryIcon, EmptyState, formatIsoDate } from '@/features/properties/ui';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -83,9 +84,12 @@ export function EquipmentTab({ propertyId, canEdit }: { propertyId: string; canE
           {active.length === 0 ? 'Nenhum equipamento em uso.' : `${active.length} ${active.length === 1 ? 'equipamento' : 'equipamentos'} em uso`}
         </p>
         {canEdit && (
-          <Button variant="secondary" size="sm" onClick={() => setOpen('new')}>
-            <Plus className="size-4" aria-hidden /> Adicionar equipamento
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <ImportLink propertyId={propertyId} kind="nota" />
+            <Button variant="secondary" size="sm" onClick={() => setOpen('new')}>
+              <Plus className="size-4" aria-hidden /> Adicionar equipamento
+            </Button>
+          </div>
         )}
       </div>
 
@@ -174,6 +178,11 @@ function EquipmentList({ items, today, onOpen }: { items: Equipment[]; today: Is
                 {e.attachments.length > 0 && (
                   <span className="ml-1.5 inline-flex items-center gap-0.5 whitespace-nowrap">
                     <Paperclip className="size-3.5" aria-label="Arquivos:" /> {e.attachments.length}
+                  </span>
+                )}
+                {e.origin !== 'manual' && (
+                  <span className="ml-1.5">
+                    <OriginChip origin={e.origin} />
                   </span>
                 )}
               </span>

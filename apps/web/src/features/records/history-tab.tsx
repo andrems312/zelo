@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { CategoryIcon, EmptyState, formatIsoDate } from '@/features/properties/ui';
+import { ImportLink, OriginChip } from '@/features/imports/ui';
 import { ownershipQuery } from '@/features/sharing/queries';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -109,6 +110,7 @@ export function HistoryTab({
               <ShieldCheck className="size-4" aria-hidden /> Verificar integridade
             </Button>
           )}
+          {canEdit && <ImportLink propertyId={propertyId} kind="servicos" />}
           {canEdit && (
             <Button variant="secondary" size="sm" onClick={() => setCreating(true)}>
               <Plus className="size-4" aria-hidden /> Registrar serviço
@@ -202,6 +204,11 @@ export function HistoryTab({
                             {r.attachments.length > 0 && (
                               <span className="ml-1.5 inline-flex items-center gap-0.5 whitespace-nowrap">
                                 <Paperclip className="size-3.5" aria-label="Arquivos:" /> {r.attachments.length}
+                              </span>
+                            )}
+                            {r.origin !== 'manual' && (
+                              <span className="ml-1.5">
+                                <OriginChip origin={r.origin} />
                               </span>
                             )}
                           </span>

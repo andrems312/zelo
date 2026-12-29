@@ -40,6 +40,8 @@ const RenovationDetailPage = lazyRouteComponent(() => import('@/routes/app/renov
 const InspectionDetailPage = lazyRouteComponent(() => import('@/routes/app/inspection-detail'), 'InspectionDetailPage');
 const ProfessionalPage = lazyRouteComponent(() => import('@/routes/app/professional'), 'ProfessionalPage');
 const ConnectPage = lazyRouteComponent(() => import('@/routes/app/connect'), 'ConnectPage');
+const ImportNewPage = lazyRouteComponent(() => import('@/routes/app/import-new'), 'ImportNewPage');
+const ImportReviewPage = lazyRouteComponent(() => import('@/routes/app/import-review'), 'ImportReviewPage');
 const InvitePage = lazyRouteComponent(() => import('@/routes/public/invite'), 'InvitePage');
 const VerifyDossierPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierPage');
 const VerifyDossierFormPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierFormPage');
@@ -182,6 +184,17 @@ const transferRoute = createRoute({
   path: '/imoveis/$propertyId/transferencia',
   component: TransferPage,
 });
+const importNewRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/imoveis/$propertyId/importar',
+  validateSearch: z.object({ tipo: z.enum(['gastos', 'servicos', 'nota', 'ia']).optional().catch(undefined) }),
+  component: ImportNewPage,
+});
+const importReviewRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/importacoes/$importId',
+  component: ImportReviewPage,
+});
 const agendaRoute = createRoute({ getParentRoute: () => appRoute, path: '/agenda', component: AgendaPage });
 const notificationsRoute = createRoute({ getParentRoute: () => appRoute, path: '/notificacoes', component: NotificationsPage });
 const requestsRoute = createRoute({ getParentRoute: () => appRoute, path: '/solicitacoes', component: RequestsPage });
@@ -238,6 +251,8 @@ const routeTree = rootRoute.addChildren([
     connectRoute,
     notificationsRoute,
     transferRoute,
+    importNewRoute,
+    importReviewRoute,
   ]),
 ]);
 

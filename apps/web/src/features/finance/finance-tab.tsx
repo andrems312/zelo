@@ -20,6 +20,7 @@ import { Button, buttonClass } from '@/components/ui/button';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { formatIsoDate, formatMonth, relativeDue } from '@/features/properties/ui';
+import { ImportLink } from '@/features/imports/ui';
 import { financeQuery } from '@/features/sharing/queries';
 import { ServiceAnalysis } from '@/features/sharing/finance-tab';
 import { errorMessage } from '@/lib/api';
@@ -104,9 +105,12 @@ export function FinanceTab({ propertyId, canEdit }: { propertyId: string; canEdi
           <Download className="size-4" aria-hidden /> <span className="hidden sm:inline">Planilha</span>
         </a>
         {canEdit && (
-          <Button className="ml-auto h-10" size="sm" onClick={() => setModal({ kind: 'expense' })}>
-            <Plus className="size-4" aria-hidden /> Nova despesa
-          </Button>
+          <div className="ml-auto flex gap-2">
+            <ImportLink propertyId={propertyId} kind="gastos" className="h-10" />
+            <Button className="h-10" size="sm" onClick={() => setModal({ kind: 'expense' })}>
+              <Plus className="size-4" aria-hidden /> Nova despesa
+            </Button>
+          </div>
         )}
       </div>
 
