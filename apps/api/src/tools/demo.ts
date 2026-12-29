@@ -425,6 +425,20 @@ try {
   ]) {
     await call('POST', `/properties/${pid}/expenses`, e);
   }
+  // Contas de água trazidas de uma planilha: mostra a importação revisada (selo "Importado"
+  // nos Gastos e o lote em Importações, que dá para desfazer).
+  const br = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+  const sheet = [
+    'Data;Descrição;Categoria;Valor;Fornecedor',
+    `${br(ago(75))};Conta de água;Água;R$ 96,40;Sabesp`,
+    `${br(ago(45))};Conta de água;Água;R$ 88,10;Sabesp`,
+    `${br(ago(15))};Conta de água;Água;R$ 91,75;Sabesp`,
+  ].join('\r\n');
+  const csvForm = new FormData();
+  csvForm.append('file', new Blob([new TextEncoder().encode(`\uFEFF${sheet}`)], { type: 'text/csv' }), 'contas-de-agua.csv');
+  const { batch } = await call('POST', `/properties/${pid}/imports?source=csv&target=expense`, csvForm);
+  await call('POST', `/imports/${batch.id}/commit`);
+
   await call('POST', `/properties/${pid}/budget`, {
     year: Number(today.slice(0, 4)),
     items: [

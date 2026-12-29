@@ -32,6 +32,8 @@ test('locação no celular: contrato, aluguel marcado à mão, vistoria finaliza
   await page.getByRole('dialog').getByRole('button', { name: 'Começar vistoria' }).click();
   await expect(page).toHaveURL(/\/app\/vistorias\//);
   const good = page.getByRole('button', { name: 'Bom', exact: true });
+  // Conta só depois de a vistoria carregar: logo após a navegação a lista ainda está vazia.
+  await expect(good.first()).toBeVisible();
   const count = await good.count();
   expect(count).toBeGreaterThan(0);
   for (let i = 0; i < count; i++) {

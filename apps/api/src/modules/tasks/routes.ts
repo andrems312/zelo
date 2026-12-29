@@ -115,7 +115,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.post('/:id/complete', { schema: { params: idParams, body: completeTaskInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const { task } = await requireTaskPermission(db, user.id, req.params.id, 'plan.edit');
+    const { task } = await requireCompletion(user.id, req.params.id, req.body);
     const today = todayIn(user.timezone);
     const { doneOn, notes, providerId, equipmentId, costCents, warrantyUntil } = req.body;
     if (doneOn > today) {
@@ -167,6 +167,25 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       recordId: updated.recordId,
     });
   });
+
+  /**
+   * Quem pode marcar a tarefa como feita: quem edita o plano ou, numa tarefa que o contrato passou
+   * ao inquilino, o próprio inquilino. Ele registra só a data e uma observação: valor, prestador,
+   * equipamento e garantia são do proprietário (o dinheiro e o histórico técnico são dele).
+   */
+  async function requireCompletion(userId: string, taskId: string, body: { providerId?: string | null; equipmentId?: string | null; costCents?: number | null; warrantyUntil?: string | null }) {
+    try {
+      return await requireTaskPermission(db, userId, taskId, 'plan.edit');
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'FORBIDDEN') throw err;
+      const found = await requireTaskPermission(db, userId, taskId, 'tenancy.view');
+      if (!found.task.tenantDuty) throw errors.forbidden('Esta manutenção é com o proprietário.');
+      if (body.providerId || body.equipmentId || body.costCents || body.warrantyUntil) {
+        throw new AppError('VALIDATION_ERROR', 'Registre só a data e uma observação; o resto é com o proprietário.');
+      }
+      return found;
+    }
+  }
 
   /** Desfaz um registro de execução (ex.: marcado por engano) e recalcula a próxima data. */
   app.delete(

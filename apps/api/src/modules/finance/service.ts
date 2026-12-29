@@ -378,6 +378,8 @@ export interface LedgerEntry {
   warrantyUntil: IsoDate | null;
   sealSeq: number | null;
   recurring: boolean;
+  /** De onde veio o lançamento (digitado, importado ou lido por IA). Aluguéis são sempre digitados. */
+  origin: DataOrigin;
 }
 
 /**
@@ -440,6 +442,7 @@ export async function ledger(
       recurring: false,
       renovationId: null,
       leaseId: null,
+      origin: r.origin as DataOrigin,
     })),
     ...own.map((e) => ({
       id: e.id,
@@ -458,6 +461,7 @@ export async function ledger(
       recurring: e.recurringId !== null,
       renovationId: e.renovationId,
       leaseId: null,
+      origin: e.origin as DataOrigin,
     })),
     ...received.map((r) => ({
       id: r.id,
@@ -476,6 +480,7 @@ export async function ledger(
       recurring: false,
       renovationId: null,
       leaseId: r.leaseId,
+      origin: 'manual' as const,
     })),
   ];
   // Mais recentes primeiro; no mesmo dia, o que foi lançado por último primeiro.

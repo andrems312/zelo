@@ -88,6 +88,13 @@ describe('importação de planilha', () => {
     expect(expenses.find((e) => e.title === 'IPTU parcela 4')!.paidOn).toBeNull();
     const records = (await c.get(`/api/properties/${propertyId}/records`)).json().records as { title: string; costCents: number; origin: string }[];
     expect(records).toEqual([expect.objectContaining({ title: 'Conserto do vazamento da pia', costCents: 35000, origin: 'import' })]);
+    // Os lançamentos dos Gastos dizem de onde vieram (o selo "Importado").
+    const entries = (await c.get(`/api/properties/${propertyId}/finance/entries`)).json().entries as { title: string; origin: string }[];
+    expect(Object.fromEntries(entries.map((e) => [e.title, e.origin]))).toMatchObject({
+      Luz: 'manual',
+      Condomínio: 'import',
+      'Conserto do vazamento da pia': 'import',
+    });
     // Confirmar de novo não duplica.
     expect((await c.post(`/api/imports/${batch.id}/commit`)).statusCode).toBe(409);
 

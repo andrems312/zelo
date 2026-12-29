@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, KeyRound, MapPin } from 'lucide-react';
+import { ArrowLeft, Check, KeyRound, MapPin } from 'lucide-react';
 import {
   ADJUSTMENT_INDEXES,
   CATEGORIES,
@@ -12,7 +12,12 @@ import {
   todayIn,
   type PropertySummary,
 } from '@zelo/shared';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
+import { Field, TextareaField } from '@/components/ui/field';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
+import { useToast } from '@/components/ui/toast';
+import { useCompleteTask } from '@/features/properties/queries';
 import { Spinner } from '@/components/ui/spinner';
 import { DueBadge, formatIsoDate } from '@/features/properties/ui';
 import { IssuesTab } from '@/features/issues/issues-tab';
@@ -85,6 +90,63 @@ export function TenantPropertyPage({ property: p, tab: requested }: { property: 
   );
 }
 
+/**
+ * O inquilino marca como feita uma tarefa que o contrato passou para ele: só a data e uma
+ * observação. O serviço entra no histórico do proprietário, que vê quem registrou.
+ */
+function TenantDone({ taskId, title, today }: { taskId: string; title: string; today: string }) {
+  const toast = useToast();
+  const complete = useCompleteTask();
+  const [open, setOpen] = useState(false);
+  const [doneOn, setDoneOn] = useState(today);
+  const [notes, setNotes] = useState('');
+  return (
+    <>
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)} aria-label={`Marcar “${title}” como feita`}>
+        <Check className="size-4" aria-hidden /> Feita
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title={title}
+        description="Registre quando você fez. O proprietário vê no histórico do imóvel."
+      >
+        <form
+          className="space-y-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await complete.mutateAsync({ taskId, doneOn, notes: notes.trim() || undefined });
+              toast.success('Registrado. Obrigado!');
+              setOpen(false);
+              setNotes('');
+            } catch (err) {
+              toast.error(errorMessage(err));
+            }
+          }}
+        >
+          <Field label="Quando" type="date" max={today} value={doneOn} onChange={(e) => setDoneOn(e.target.value)} required />
+          <TextareaField
+            label="Observação (opcional)"
+            rows={3}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Ex.: filtro lavado e recolocado."
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" loading={complete.isPending}>
+              Registrar
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    </>
+  );
+}
+
 function TenancyTab({ propertyId }: { propertyId: string }) {
   const query = useQuery(tenancyQuery(propertyId));
   const [allMonths, setAllMonths] = useState(false);
@@ -149,8 +211,9 @@ function TenancyTab({ propertyId }: { propertyId: string }) {
         ) : (
           <ul className="divide-y divide-stone-100">
             {tasks.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 sm:px-6">
-                <span className="min-w-0 flex-1">
+              <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3 sm:px-6">
+                {/* No celular o texto ocupa a linha; o prazo e o botão vêm embaixo. */}
+                <span className="min-w-0 basis-full sm:basis-0 sm:flex-1">
                   <span className="block font-medium text-stone-900">{t.title}</span>
                   <span className="block text-[13px] text-stone-500">
                     {CATEGORIES[t.category]}
@@ -158,6 +221,8 @@ function TenancyTab({ propertyId }: { propertyId: string }) {
                   </span>
                 </span>
                 <DueBadge date={t.nextDueDate} status={t.status} today={today} />
+                <span className="flex-1 sm:hidden" aria-hidden />
+                <TenantDone taskId={t.id} title={t.title} today={today} />
               </li>
             ))}
           </ul>

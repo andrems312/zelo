@@ -108,6 +108,33 @@ describe('locação', () => {
     expect((await owner.patch(`/api/properties/${propertyId}/members/${tenantId}`, { role: 'editor' })).statusCode).toBe(409);
   });
 
+  it('o inquilino marca como feitas só as tarefas dele, sem valor nem prestador; entra no histórico do dono', async () => {
+    const { owner, tenant, propertyId } = await rented();
+    const tasks = (await owner.get(`/api/properties/${propertyId}/tasks`)).json().tasks as { id: string; title: string; nextDueDate: string }[];
+    const [mine, theirs] = tasks;
+    await owner.put(`/api/properties/${propertyId}/tenant-duties`, { tenantTaskIds: [mine!.id] });
+
+    expect((await tenant.post(`/api/tasks/${theirs!.id}/complete`, { doneOn: today })).statusCode).toBe(403);
+    expect((await tenant.post(`/api/tasks/${mine!.id}/complete`, { doneOn: today, costCents: 5000 })).statusCode).toBe(400);
+    const done = await tenant.post(`/api/tasks/${mine!.id}/complete`, { doneOn: today, notes: 'Filtro lavado.' });
+    expect(done.statusCode, done.body).toBe(201);
+    expect(done.json().task.lastDoneOn).toBe(today);
+
+    // O dono vê o serviço no histórico, registrado pela inquilina e sem valor.
+    const records = (await owner.get(`/api/properties/${propertyId}/records`)).json().records as {
+      id: string;
+      title: string;
+      costCents: number | null;
+      createdByName?: string | null;
+    }[];
+    const rec = records.find((r) => r.id === done.json().recordId)!;
+    expect(rec).toMatchObject({ title: mine!.title, costCents: null });
+    // A inquilina vê a próxima data, mas continua sem o histórico.
+    const tenancy = (await tenant.get(`/api/properties/${propertyId}/tenancy`)).json().tenancy;
+    expect(tenancy.tasks[0].nextDueDate > today).toBe(true);
+    expect((await tenant.get(`/api/properties/${propertyId}/records`)).statusCode).toBe(403);
+  });
+
   it('o inquilino abre e acompanha só as próprias solicitações, sem orçamentos', async () => {
     const { owner, tenant, propertyId } = await rented();
     const mine = await tenant.post(`/api/properties/${propertyId}/issues`, {

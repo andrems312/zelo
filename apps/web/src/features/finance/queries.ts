@@ -1,5 +1,6 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
+  DataOrigin,
   BudgetInput,
   Expense,
   ExpenseInput,
@@ -31,6 +32,7 @@ export interface LedgerEntry {
   recordKind: RecordKind | null;
   planned: boolean;
   recurring: boolean;
+  origin: DataOrigin;
 }
 
 export const overviewQuery = (propertyId: string, year: number) =>

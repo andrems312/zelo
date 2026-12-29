@@ -20,7 +20,7 @@ import { Button, buttonClass } from '@/components/ui/button';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { formatIsoDate, formatMonth, relativeDue } from '@/features/properties/ui';
-import { ImportLink } from '@/features/imports/ui';
+import { ImportLink, OriginChip } from '@/features/imports/ui';
 import { financeQuery } from '@/features/sharing/queries';
 import { ServiceAnalysis } from '@/features/sharing/finance-tab';
 import { errorMessage } from '@/lib/api';
@@ -717,6 +717,7 @@ function EntryRow({ entry: e, canEdit, onEdit }: { entry: LedgerEntry; canEdit: 
           <span className="truncate font-medium text-stone-900">{e.title}</span>
           {e.recurring && <Repeat className="size-3.5 shrink-0 text-stone-400" aria-label="Conta recorrente" />}
           {e.source === 'service' && <CalendarClock className="size-3.5 shrink-0 text-stone-400" aria-label="Serviço do Histórico" />}
+          <OriginChip origin={e.origin} />
         </span>
         <span className="block truncate text-[13px] text-stone-500">{detail}</span>
       </span>

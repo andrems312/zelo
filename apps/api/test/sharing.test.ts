@@ -201,6 +201,11 @@ describe('transferência', () => {
     const pendingMember = await invite(owner, propertyId, 'tio@exemplo.com', 'viewer');
 
     expect((await owner.post(`/api/properties/${propertyId}/confirm-data`)).statusCode).toBe(200);
+    // Uma planilha importada pela vendedora: o lote (com as linhas lidas) não passa ao comprador.
+    const sheet = new TextEncoder().encode(`Data;Descrição;Valor\r\n01/02/2025;Conta de água;90,00`);
+    const imported = await owner.upload(`/api/properties/${propertyId}/imports?source=csv&target=expense`, sheet, 'agua.csv');
+    expect(imported.statusCode, imported.body).toBe(201);
+    expect((await owner.post(`/api/imports/${imported.json().batch.id}/commit`)).statusCode).toBe(200);
 
     // Não dá para transferir para si mesmo.
     const toSelf = await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'dona@exemplo.com' });
@@ -234,6 +239,8 @@ describe('transferência', () => {
 
     // A conferência dos dados era da vendedora: o comprador confere de novo.
     expect((await buyer.get(`/api/properties/${propertyId}`)).json().property.dataConfirmedAt).toBeNull();
+    expect((await buyer.get(`/api/properties/${propertyId}/imports`)).json().imports).toEqual([]);
+    expect((await buyer.get(`/api/imports/${imported.json().batch.id}`)).statusCode).toBe(404);
 
     // O histórico selado veio junto, com a cadeia íntegra.
     const history = (await buyer.get(`/api/properties/${propertyId}/records`)).json().records as ServiceRecord[];
