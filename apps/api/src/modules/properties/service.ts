@@ -63,7 +63,7 @@ export function toTask(row: MaintenanceTaskRow, today: IsoDate): MaintenanceTask
 /** Cria as tarefas do catálogo que ainda não existem no imóvel (útil ao criar e ao marcar novas características). */
 export async function addCatalogTasks(
   tx: Tx | Db,
-  property: Pick<Property, 'id' | 'features' | 'handoverDate'>,
+  property: Pick<Property, 'id' | 'features' | 'handoverDate' | 'state'>,
   today: IsoDate,
 ) {
   const existing = await tx
@@ -74,7 +74,7 @@ export async function addCatalogTasks(
   const missing = templatesFor(property.features).filter((t) => !have.has(t.key));
   if (missing.length === 0) return 0;
 
-  const plan = buildInitialPlan(missing, today, property.handoverDate);
+  const plan = buildInitialPlan(missing, today, property.handoverDate, property.state);
   await tx.insert(maintenanceTasks).values(
     plan.map(({ template, nextDueDate }) => ({
       propertyId: property.id,

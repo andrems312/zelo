@@ -40,6 +40,7 @@ import {
   useUpdateProperty,
 } from '@/features/properties/queries';
 import { TaskDialog, TaskFormFields, useTaskForm } from '@/features/properties/task-dialog';
+import { RainPrepCard } from '@/features/properties/rain-prep';
 import { healthSentence, PassportDialog } from '@/features/properties/passport';
 import { CategoryIcon, DueBadge, EmptyState, PassportRing, UpToDateChip } from '@/features/properties/ui';
 import { DocumentsTab } from '@/features/documents/documents-tab';
@@ -331,6 +332,7 @@ function PlanTab({ property, canEdit }: { property: PropertySummary; canEdit: bo
         </Card>
       ) : (
         <div className="space-y-6">
+          <RainPrepCard state={property.state} tasks={tasks.data ?? []} today={today} canEdit={canEdit} />
           {groups.map((g) => (
             <section key={g.key} aria-labelledby={`group-${g.key}`}>
               <h2
