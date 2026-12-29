@@ -7,8 +7,8 @@ Análise de dezembro de 2026. Avalia três caminhos pelo encaixe na arquitetura,
 | Caminho | Valor | Encaixe | Esforço | Decisão |
 |---|---|---|---|---|
 | **Garantias da construção por sistema** | Alto e imediato: a dor é concreta (provar a manutenção para não perder a garantia) e serve ao morador, à construtora e ao comprador | Usa o que existe: entrega, plano, histórico selado, documentos, dossiê, avisos | Médio | **Feito** (migration 0039, manifesto v5) |
-| Edifícios e gestão por síndicos | Alto, com público novo e recorrente (síndicos e administradoras) | Exige um modelo novo: unidades, áreas comuns, papéis de condomínio | Grande | Analisado; próximo grande passo, depois de validar com síndicos |
-| Comprovação temporal externa | Alto para peritos e disputas; invisível para o morador comum | Encaixa no selo atual (corrente de SHA-256) | Médio, com dependência externa | Analisado; recomendado depois, com decisão sua sobre o serviço |
+| Edifícios e gestão por síndicos | Alto, com público novo e recorrente (síndicos e administradoras) | Exige um modelo novo: unidades, áreas comuns, papéis de condomínio | Grande | Em andamento: proposta e primeira versão em [EDIFICIOS.md](EDIFICIOS.md) |
+| Comprovação temporal externa | Alto para peritos e disputas; invisível para o morador comum | Encaixa no selo atual (corrente de SHA-256) | Médio, com dependência externa | Analisado; adiado por decisão do produto (29/12/2026) |
 
 ## 1. Garantias da construção por sistema (implementado)
 
@@ -91,7 +91,9 @@ Para cada manutenção exigida, o Zelo mostra quantos serviços foram registrado
 | **TSA gratuitas** (RFC 3161) | Grátis | Média: depende da reputação de quem carimba | Sem SLA nem validade jurídica especial |
 | **Testemunha por e-mail** (enviar o hash do topo da corrente ao dono) | Grátis | Fraca a média: o provedor de e-mail do dono guarda a data | Nenhuma: usa o envio de e-mail que já existe |
 
-**Recomendação**
+> **Decisão (29/12/2026): adiado.** O OpenTimestamps não será integrado agora. O caminho abaixo fica registrado para quando a prova temporal externa voltar à pauta; nada no código depende dele.
+
+**Recomendação (para o futuro)**
 
 1. Primeiro, a âncora OpenTimestamps diária do topo da corrente, num job:
    - um hash por dia, de todos os imóveis juntos;
