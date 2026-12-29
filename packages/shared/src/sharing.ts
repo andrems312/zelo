@@ -320,7 +320,7 @@ export interface OwnershipEvent {
  * 4: ambientes, reformas em obra ou concluídas, seguros vigentes, vistorias finalizadas (fora as
  * de entrada e saída do inquilino) e a data em que o dono conferiu os dados. Sem valores.
  */
-export const DOSSIER_MANIFEST_VERSION = 4;
+export const DOSSIER_MANIFEST_VERSION = 5;
 
 /** Um arquivo como estava na emissão: a impressão digital (SHA-256) prova se mudou depois. */
 export interface ManifestFile {
@@ -483,6 +483,20 @@ export interface DossierManifest {
   inspections?: ManifestInspection[];
   /** Quando o proprietário conferiu os dados (ISO 8601); null se não conferiu. */
   dataConfirmedAt?: string | null;
+  /** Versão 5 em diante: garantias da construção e a prova da manutenção exigida, na emissão. */
+  warranties?: ManifestWarranty[];
+}
+
+export interface ManifestWarranty {
+  id: string;
+  system: string;
+  title: string;
+  startsOn: IsoDate;
+  months: number;
+  endsOn: IsoDate;
+  source: string | null;
+  documentId: string | null;
+  maintenance: { taskId: string; title: string; doneCount: number; lastDoneOn: IsoDate | null; overdue: boolean }[];
 }
 
 /** Resumo da fotografia para a lista de dossiês; null nos dossiês emitidos antes dela existir. */

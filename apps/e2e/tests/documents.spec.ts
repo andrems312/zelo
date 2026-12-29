@@ -69,3 +69,20 @@ test('documentos: guardar com arquivo, ver a validade e arquivar', async ({ page
   await expect(page).toHaveURL(/aba=documentos/);
   await expect(page.getByRole('button', { name: 'Adicionar documento' })).toBeVisible();
 });
+
+test('garantia da construção: cadastrar pelo atalho do sistema, com a manutenção sugerida', async ({ page }) => {
+  await register(page, 'Rui', uniqueEmail('garantia'));
+  const propertyId = await createProperty(page);
+  await page.goto(`/app/imoveis/${propertyId}?aba=documentos`);
+  await page.getByRole('button', { name: 'Estrutura (solidez e segurança)' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'Nova garantia da construção' })).toBeVisible();
+  await dialog.getByLabel('Prazo: anos').fill('10');
+  await dialog.getByLabel('Onde está escrito (opcional)').fill('Termo de garantia, item 1');
+  await dialog.getByRole('button', { name: 'Cadastrar garantia' }).click();
+  await expect(page.getByText('Garantia cadastrada.')).toBeVisible();
+  const row = page.getByRole('button', { name: /^Estrutura \(solidez e segurança\), editar/ });
+  await expect(row).toContainText('Vigente');
+  await expect(row).toContainText('10 anos');
+  await expect(row).toContainText('Termo de garantia, item 1');
+});

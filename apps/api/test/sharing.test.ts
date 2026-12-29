@@ -798,7 +798,7 @@ describe('dossiê', () => {
     // Qualquer pessoa com o manifesto recalcula a mesma impressão digital.
     expect(sha256(canonicalJson(manifest))).toBe(hash);
     expect(manifest).toMatchObject({
-      version: 4,
+      version: 5,
       issuedAt: dossier.createdAt,
       records: { count: 1, headHash: dossier.headHash },
       ownership: [{ kind: 'registered' }],

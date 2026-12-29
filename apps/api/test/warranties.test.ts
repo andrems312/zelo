@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { addDays, addMonths, defaultFeatures, todayIn, type AppNotification, type ConstructionWarranty } from '@zelo/shared';
 import { runReminderScan } from '../src/modules/notifications/reminders';
+import { sealPendingRecords } from '../src/modules/records/seal';
 import { setupTestApp, tokenFromEmail, validUser } from './helpers';
+import { pdfPlainText } from './pdf-text';
 
 const t = setupTestApp();
 const today = todayIn('America/Sao_Paulo');
@@ -111,5 +113,35 @@ describe('garantias da construção', () => {
     await runReminderScan({ db: t.db, mailer: t.mailer, config: (await t.appPromise).config });
     const page = (await ana.get('/api/notifications')).json() as { notifications: AppNotification[] };
     expect(page.notifications.find((n) => n.kind === 'warranty_expiring')).toMatchObject({ title: 'Revestimento da fachada' });
+  });
+
+  it('o dossiê leva as garantias e a prova da manutenção, congeladas na emissão', async () => {
+    const { ana, propertyId, handover, task } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const grout = task('grout_sealing');
+    await ana.post(`${p}/warranties`, {
+      system: 'waterproofing',
+      title: 'Impermeabilização das áreas molhadas',
+      startsOn: handover,
+      months: 60,
+      source: 'Termo de garantia, item 4',
+      taskIds: [grout],
+    });
+    await ana.post(`/api/tasks/${grout}/complete`, { doneOn: addDays(today, -5) });
+    await sealPendingRecords(t.db, 0);
+    const dossier = (await ana.post(`${p}/dossiers`, { includePhotos: false })).json().dossier;
+    const manifest = (await ana.get(`/api/dossiers/${dossier.id}/manifest`)).json().manifest;
+    expect(manifest.version).toBe(5);
+    expect(manifest.warranties).toEqual([
+      expect.objectContaining({
+        title: 'Impermeabilização das áreas molhadas',
+        endsOn: addMonths(handover, 60),
+        maintenance: [expect.objectContaining({ taskId: grout, doneCount: 1, overdue: false })],
+      }),
+    ]);
+    const text = pdfPlainText((await ana.get(`/api/dossiers/${dossier.id}/pdf`)).rawPayload).replace(/\s+/g, ' ');
+    for (const expected of ['Garantias da construção', 'Impermeabilização das áreas molhadas', 'Fonte: Termo de garantia, item 4', '5 anos · Vigente', '1 registro, último em']) {
+      expect(text, expected).toContain(expected);
+    }
   });
 });

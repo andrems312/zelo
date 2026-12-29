@@ -1,3 +1,4 @@
+import { CONSTRUCTION_SYSTEMS, formatWarrantyMonths, type ConstructionSystem } from '@zelo/shared';
 import { photosLeftOutNote, type PhotosLeftOut } from '../../lib/photos-left-out';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
@@ -836,6 +837,38 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
     );
   } else {
     empty('Nenhum equipamento cadastrado.');
+  }
+  if (m.warranties) {
+    sub(
+      'Garantias da construção',
+      'Prazos informados no Zelo a partir do termo de garantia ou do manual, com a manutenção que o termo exige e os serviços registrados para ela. O que vale é o termo.',
+    );
+    if (m.warranties.length) {
+      table(
+        [
+          { title: 'Sistema', width: 0.3 },
+          { title: 'Prazo', width: 0.24 },
+          { title: 'Manutenção exigida', width: 0.46 },
+        ],
+        m.warranties.map((w) => {
+          const status = w.endsOn < d.today ? 'Encerrada' : w.startsOn > d.today ? 'Ainda não começou' : 'Vigente';
+          return [
+            `${w.title}\n${CONSTRUCTION_SYSTEMS[w.system as ConstructionSystem] ?? ''}${w.source ? `\nFonte: ${w.source}` : ''}`,
+            `${brDate(w.startsOn)} a ${brDate(w.endsOn)}\n${formatWarrantyMonths(w.months)} · ${status}`,
+            w.maintenance.length
+              ? w.maintenance
+                  .map(
+                    (x) =>
+                      `${x.title}: ${x.doneCount ? `${plural(x.doneCount, 'registro', 'registros')}, último em ${brDate(x.lastDoneOn)}` : 'sem registro'}${x.overdue && status === 'Vigente' ? ' (atrasada)' : ''}`,
+                  )
+                  .join('\n')
+              : 'Não informada',
+          ];
+        }),
+      );
+    } else {
+      empty('Nenhuma garantia da construção cadastrada.');
+    }
   }
   sub('Garantias', 'Dos equipamentos em uso e dos serviços registrados, situação conferida na data da emissão.');
   if (warranties.length) {

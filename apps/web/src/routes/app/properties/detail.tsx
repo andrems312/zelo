@@ -44,6 +44,7 @@ import { RainPrepCard } from '@/features/properties/rain-prep';
 import { healthSentence, PassportDialog } from '@/features/properties/passport';
 import { CategoryIcon, DueBadge, EmptyState, PassportRing, UpToDateChip } from '@/features/properties/ui';
 import { DocumentsTab } from '@/features/documents/documents-tab';
+import { WarrantiesSection } from '@/features/warranties/warranties-section';
 import { IssuesTab } from '@/features/issues/issues-tab';
 import { EquipmentTab } from '@/features/records/equipment-tab';
 import { HistoryTab } from '@/features/records/history-tab';
@@ -229,7 +230,12 @@ export function PropertyDetailPage() {
       {tab === 'plano' && <PlanTab property={p} canEdit={can(p.role, 'plan.edit')} />}
       {tab === 'solicitacoes' && <IssuesTab propertyId={p.id} canEdit={can(p.role, 'issues.edit')} />}
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={can(p.role, 'records.edit')} />}
-      {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={can(p.role, 'documents.edit')} />}
+      {tab === 'documentos' && (
+        <>
+          <WarrantiesSection propertyId={p.id} handoverDate={p.handoverDate} canEdit={can(p.role, 'documents.edit')} />
+          <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={can(p.role, 'documents.edit')} />
+        </>
+      )}
       {tab === 'gastos' && <FinanceTab propertyId={p.id} canEdit={can(p.role, 'finance.edit')} />}
       {tab === 'seguros' && <InsuranceTab propertyId={p.id} canEdit={can(p.role, 'insurance.edit')} />}
       {tab === 'reformas' && <RenovationsTab propertyId={p.id} canEdit={can(p.role, 'renovations.edit')} />}

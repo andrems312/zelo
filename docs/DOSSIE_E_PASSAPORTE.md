@@ -19,7 +19,7 @@ Regras:
 - **Cada papel conta só o que vê.** O profissional não vê seguros, então o item de seguro fica fora da conta dele.
 - **Dados conferidos.** É o dono quem confirma: `POST /properties/:id/confirm-data`, com a permissão `dossiers.manage`. A data volta a vazio quando o imóvel é vendido. Conferir não altera `updatedAt`, que o dossiê usa para saber se a identificação mudou.
 
-## Dossiê: o que entra (manifesto versão 4)
+## Dossiê: o que entra (manifesto versão 5)
 
 O manifesto é a fotografia do imóvel no dia da emissão. A impressão digital dele é o SHA-256 do JSON canônico.
 
@@ -29,6 +29,7 @@ O manifesto é a fotografia do imóvel no dia da emissão. A impressão digital 
 | 2 | Perfil do imóvel, solicitações e plano |
 | 3 | Nome, cidade e estado da emissão |
 | 4 | Ambientes, reformas, seguros, vistorias e a data da conferência dos dados |
+| 5 | Garantias da construção, com a manutenção exigida e os serviços registrados para ela |
 
 Cada campo novo é opcional. Um dossiê antigo continua conferindo, e a página pública mostra só as seções que ele tinha.
 
@@ -37,6 +38,7 @@ Cada campo novo é opcional. Um dossiê antigo continua conferindo, e a página 
 | Ambientes | Nome, tipo e andar | — |
 | Reformas | Em obra ou concluídas: título, área, período, ambientes, responsável técnico e ART/RRT, aprovação do condomínio e o selo do serviço gerado | Planejadas e canceladas, escopo, orçamento e pagamentos |
 | Seguros | As apólices que valiam no dia: seguradora, tipo, vigência e nomes das coberturas | Número da apólice, prêmio, franquia, limites, corretor e telefone |
+| Garantias da construção | Sistema, o que cobre, início, prazo, fim, fonte (termo ou manual) e, para cada manutenção exigida, quantos serviços foram registrados na garantia e o último | As condições escritas do termo (ficam no Zelo) |
 | Vistorias | Finalizadas, de rotina ou técnicas: data, número de itens e de problemas, riscos e a impressão digital. Na inspeção técnica, também quem assina, o registro e a ART | As de entrada e saída do inquilino, que são da locação, e as observações |
 
 O PDF mostra o orçamento e o total pago de cada reforma só quando o dono escolhe "Incluir valores". A página pública nunca mostra valores.

@@ -1,3 +1,4 @@
+import { listWarranties } from '../warranties/service';
 import { createHash } from 'node:crypto';
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne } from 'drizzle-orm';
 import {
@@ -169,6 +170,19 @@ export async function buildManifest(
     photos: input.photos.map((p) => ({ ...toFile(p), recordId: p.recordId })),
     ownership,
     ...(input.identity ? { identity: input.identity } : {}),
+    warranties: (await listWarranties(db, propertyId, todayIn('America/Sao_Paulo', input.issuedAt))).map((w) => ({
+      id: w.id,
+      system: w.system,
+      title: w.title,
+      startsOn: w.startsOn,
+      months: w.months,
+      endsOn: w.endsOn,
+      source: w.source,
+      documentId: w.documentId,
+      maintenance: w.maintenance
+        .filter((m) => m.active)
+        .map((m) => ({ taskId: m.taskId, title: m.title, doneCount: m.doneCount, lastDoneOn: m.lastDoneOn, overdue: m.status === 'overdue' })),
+    })),
     profile: {
       kind: property!.kind,
       builtYear: property!.builtYear,

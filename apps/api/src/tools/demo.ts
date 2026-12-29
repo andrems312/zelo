@@ -205,6 +205,34 @@ try {
   await upload(pid, `documentId=${manual}`, 'manual-do-proprietario.pdf', await pdf('Manual de uso, operação e manutenção', [
     'Prazos de garantia por sistema e rotinas de manutenção recomendadas.',
   ]));
+  // Garantias da construção (prazos fictícios do "termo" da demo, não referências normativas).
+  const planTasks = (await call('GET', `/properties/${pid}/tasks`)).tasks as { id: string; templateKey: string | null }[];
+  const taskOf = (key: string) => planTasks.filter((t) => t.templateKey === key).map((t) => t.id);
+  const warranty = (body: Record<string, unknown>) =>
+    call('POST', `/properties/${pid}/warranties`, { startsOn: '2019-08-15', documentId: manual, ...body });
+  await warranty({
+    system: 'structure',
+    title: 'Estrutura (solidez e segurança)',
+    months: 120,
+    source: 'Manual do proprietário, tabela de garantias (exemplo)',
+    taskIds: taskOf('cracks_inspection'),
+  });
+  await warranty({
+    system: 'electrical',
+    title: 'Quadro e circuitos elétricos',
+    startsOn: ago(4 * 365 + 330),
+    months: 60,
+    source: 'Termo de garantia da reforma elétrica (exemplo)',
+    conditions: 'Teste semestral do dispositivo DR e revisão do quadro por eletricista.',
+    taskIds: [...taskOf('dr_test'), ...taskOf('electrical_panel')],
+  });
+  await warranty({
+    system: 'waterproofing',
+    title: 'Impermeabilização das áreas molhadas',
+    months: 60,
+    source: 'Manual do proprietário, tabela de garantias (exemplo)',
+    taskIds: taskOf('grout_sealing'),
+  });
   await doc({ type: 'condominium', title: 'Convenção do condomínio' });
   const apolice = await doc({ type: 'insurance', title: 'Apólice do seguro residencial', issuedOn: ago(345), expiresOn: ahead(20) });
   await upload(pid, `documentId=${apolice}`, 'apolice.pdf', await pdf('Apólice de seguro residencial', [
