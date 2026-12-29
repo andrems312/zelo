@@ -37,7 +37,8 @@ const KINDS: Record<
   },
   nota: {
     title: 'Nota fiscal (XML)',
-    description: 'O arquivo XML da NF-e, que a loja manda por e-mail. Vira a compra e, se tiver aparelho, o equipamento com a garantia.',
+    description:
+      'O XML da NF-e, que a loja manda por e-mail, ou da NFS-e do prestador. A compra vira gasto (e o aparelho, equipamento); o serviço vai para o Histórico.',
     icon: FileCode2,
     accept: '.xml,text/xml,application/xml',
     source: 'nfe',

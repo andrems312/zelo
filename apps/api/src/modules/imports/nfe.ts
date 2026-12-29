@@ -15,7 +15,9 @@ import {
  * Nota fiscal eletrônica (NF-e, modelo 55, e NFC-e, modelo 65), no XML que a loja envia ou
  * que se baixa na Sefaz. A nota inteira vira um lançamento (gasto ou serviço, conforme o que
  * foi comprado) e cada aparelho que vale como equipamento vira uma linha de equipamento.
- * Do destinatário (CPF, endereço) nada é guardado.
+ * A nota de serviço (NFS-e) vira um serviço no Histórico: no padrão nacional, no ABRASF (o da
+ * maioria das prefeituras) e no de São Paulo.
+ * Do destinatário ou tomador (CPF, endereço) nada é guardado.
  */
 
 export interface ParsedInvoice {
@@ -27,6 +29,8 @@ export interface ParsedInvoice {
   /** Autorizada pela Sefaz (cStat 100 ou 150). null quando o XML não traz o protocolo. */
   authorized: boolean | null;
   items: InvoiceItem[];
+  /** Nota de serviço (NFS-e): o que o prestador descreveu. null numa NF-e. */
+  service: { description: string } | null;
 }
 
 export interface InvoiceItem {
@@ -76,19 +80,20 @@ const cents = (v: unknown) => {
 
 export function parseInvoiceXml(xml: string): ParsedInvoice {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new InvoiceError('Este XML tem declarações que uma nota fiscal não usa.');
-  if (/<(CompNfse|Nfse|NFSe|DPS)\b/.test(xml) && !/<infNFe\b/.test(xml)) {
-    throw new InvoiceError('Esta é uma nota de serviço (NFS-e). Por enquanto, o Zelo lê só NF-e e NFC-e. Use uma planilha ou cadastre à mão.');
-  }
   let doc: Record<string, unknown>;
   try {
     doc = parser.parse(xml) as Record<string, unknown>;
   } catch {
     throw new InvoiceError('Não deu para ler o XML. Confira se o arquivo é a nota completa.');
   }
+  if (!/<infNFe\b/.test(xml)) {
+    const service = parseServiceInvoice(doc);
+    if (service) return service;
+  }
   const proc = (doc.nfeProc ?? doc) as Record<string, unknown>;
   const nfe = proc.NFe as Record<string, unknown> | undefined;
   const inf = nfe?.infNFe as Record<string, unknown> | undefined;
-  if (!inf) throw new InvoiceError('Este XML não é uma NF-e. Envie o arquivo da nota fiscal eletrônica (o XML que a loja manda).');
+  if (!inf) throw new InvoiceError('Este XML não é uma NF-e nem uma NFS-e. Envie o arquivo da nota fiscal eletrônica (o XML que a loja ou o prestador manda).');
 
   const ide = (inf.ide ?? {}) as Record<string, unknown>;
   const emit = (inf.emit ?? {}) as Record<string, unknown>;
@@ -120,7 +125,102 @@ export function parseInvoiceXml(xml: string): ParsedInvoice {
     issuedOn: parseBrDate(text(ide.dhEmi) ?? text(ide.dEmi)),
     authorized: status === null ? null : status === '100' || status === '150',
     items,
+    service: null,
   };
+}
+
+type Node = Record<string, unknown>;
+
+/** Primeiro nó com um destes nomes, procurando em profundidade (os layouts aninham diferente). */
+function find(node: unknown, names: string[], depth = 0): unknown {
+  if (!node || typeof node !== 'object' || depth > 14) return undefined;
+  const obj = node as Node;
+  for (const n of names) if (n in obj) return obj[n];
+  for (const v of Object.values(obj)) {
+    const hit = find(v, names, depth + 1);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+const node = (v: unknown): Node | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Node) : undefined);
+
+/**
+ * NFS-e em três layouts. Só o que importa para o Histórico: prestador, número, data, valor e o
+ * que foi feito. Do tomador (quem contratou), nada.
+ */
+function parseServiceInvoice(doc: Node): ParsedInvoice | null {
+  let parsed: Omit<ParsedInvoice, 'items' | 'service'> & { description: string | null };
+
+  const national = node(find(doc, ['infNFSe']));
+  const abrasf = national ? undefined : node(find(doc, ['InfNfse']));
+  const paulistana = national || abrasf ? undefined : findParentOf(doc, 'RazaoSocialPrestador');
+
+  if (national) {
+    // Padrão nacional (Receita Federal): infNFSe com o emitente e a DPS que o originou.
+    const emit = node(national.emit);
+    const dps = node(find(national, ['infDPS']));
+    const id = text(national['@Id']);
+    parsed = {
+      number: text(national.nNFSe),
+      issuer: text(emit?.xFant) ?? text(emit?.xNome),
+      key: id ? id.replace(/^NFS/, '') : null,
+      totalCents: cents(find(national.valores, ['vLiq'])) ?? cents(find(dps, ['vServ'])),
+      issuedOn: parseBrDate(text(dps?.dhEmi) ?? text(dps?.dCompet) ?? text(national.dhProc)),
+      authorized: null,
+      description: text(find(dps, ['xDescServ'])),
+    };
+  } else if (abrasf) {
+    // ABRASF (1.0 e 2.x): CompNfse > Nfse > InfNfse; o prestador fica em PrestadorServico.
+    const provider = node(find(abrasf, ['PrestadorServico']));
+    const number = text(abrasf.Numero);
+    const doc_ = text(find(provider, ['Cnpj', 'Cpf']));
+    parsed = {
+      number,
+      issuer: text(provider?.NomeFantasia) ?? text(provider?.RazaoSocial),
+      key: number && doc_ ? `NFSE-${doc_}-${number}` : null,
+      totalCents: cents(find(abrasf, ['ValorLiquidoNfse'])) ?? cents(find(abrasf, ['ValorServicos'])),
+      issuedOn: parseBrDate(text(abrasf.DataEmissao) ?? text(find(abrasf, ['Competencia']))),
+      authorized: find(doc, ['NfseCancelamento']) !== undefined ? false : null,
+      description: text(find(abrasf, ['Discriminacao'])),
+    };
+  } else if (paulistana) {
+    // Prefeitura de São Paulo (NFS-e paulistana): campos soltos dentro de NFe.
+    const chave = node(paulistana.ChaveNFe);
+    const number = text(chave?.NumeroNFe);
+    const doc_ = text(find(paulistana.CPFCNPJPrestador, ['CNPJ', 'CPF']));
+    parsed = {
+      number,
+      issuer: text(paulistana.RazaoSocialPrestador),
+      key: number && doc_ ? `NFSE-${doc_}-${number}` : null,
+      totalCents: cents(paulistana.ValorServicos),
+      issuedOn: parseBrDate(text(paulistana.DataEmissaoNFe) ?? text(paulistana.DataFatoGeradorNFe)),
+      authorized: text(paulistana.StatusNFe) === 'C' ? false : null,
+      description: text(paulistana.Discriminacao),
+    };
+  } else return null;
+
+  return {
+    number: parsed.number,
+    issuer: parsed.issuer,
+    key: parsed.key,
+    totalCents: parsed.totalCents,
+    issuedOn: parsed.issuedOn,
+    authorized: parsed.authorized,
+    items: [],
+    service: { description: (parsed.description ?? '').replace(/\s*\|\s*/g, '\n').trim() },
+  };
+}
+
+/** O nó que contém um campo (para o layout paulistana, em que os campos ficam soltos). */
+function findParentOf(node: unknown, name: string, depth = 0): Node | undefined {
+  if (!node || typeof node !== 'object' || depth > 14) return undefined;
+  const obj = node as Node;
+  if (name in obj) return obj;
+  for (const v of Object.values(obj)) {
+    const hit = findParentOf(v, name, depth + 1);
+    if (hit) return hit;
+  }
+  return undefined;
 }
 
 /** Aparelhos que valem como equipamento do imóvel, pela posição do NCM (4 dígitos). */
@@ -222,6 +322,7 @@ const money = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currenc
 
 /** As linhas que a nota propõe: o lançamento da compra e os equipamentos. */
 export function rowsFromInvoice(inv: ParsedInvoice): ProposedRow[] {
+  if (inv.service) return rowsFromServiceInvoice(inv, inv.service.description);
   const issuer = inv.issuer ? tidyCompany(inv.issuer) : 'loja';
   const kinds = inv.items.map((i) => ({ item: i, kind: kindOf(i) }));
   const value = (k: Kind) => kinds.filter((x) => x.kind === k).reduce((s, x) => s + x.item.totalCents, 0);
@@ -307,4 +408,43 @@ export function rowsFromInvoice(inv: ParsedInvoice): ProposedRow[] {
     }
   }
   return rows;
+}
+
+/** A NFS-e vira um serviço no Histórico: quem fez, quando, quanto e o que foi feito. */
+function rowsFromServiceInvoice(inv: ParsedInvoice, description: string): ProposedRow[] {
+  const provider = inv.issuer ? tidyCompany(inv.issuer) : null;
+  const label = `NFS-e${inv.number ? ` nº ${inv.number}` : ''}`;
+  const firstLine = description.split(/\n|(?<=\.)\s/)[0]?.trim() ?? '';
+  const category = serviceCategoryFromText(description);
+  const notices: ImportIssue[] = [];
+  if (!firstLine) notices.push({ level: 'warning', field: 'title', message: 'A nota não descreve o serviço: escreva o que foi feito.' });
+  if (category === 'other') notices.push({ level: 'warning', field: 'category', message: 'Não reconhecemos o tipo de serviço: confira a área.' });
+  if (inv.authorized === false) notices.push({ level: 'warning', field: null, message: 'A nota aparece como cancelada. Confira antes de importar.' });
+  return [
+    {
+      target: 'record',
+      include: true,
+      data: {
+        ...emptyRowData(),
+        title: (firstLine ? tidyName(firstLine, 120) : `Serviço${provider ? ` de ${provider}` : ''}`).slice(0, 120),
+        date: inv.issuedOn,
+        amountCents: inv.totalCents,
+        providerName: provider,
+        category,
+        notes: `${label}.${description ? ` ${description}` : ''}`.slice(0, 4000),
+        paid: true,
+      },
+      source: {
+        label: `${label} · serviço`,
+        raw: {
+          Prestador: inv.issuer ?? '',
+          Número: inv.number ?? '',
+          Emissão: inv.issuedOn ?? '',
+          Valor: inv.totalCents !== null ? money(inv.totalCents) : '',
+          Descrição: description.slice(0, 300),
+        },
+      },
+      notices,
+    },
+  ];
 }

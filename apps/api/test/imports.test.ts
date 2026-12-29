@@ -205,10 +205,41 @@ describe('importação de nota fiscal (XML)', () => {
     expect(rows[0]).toMatchObject({ target: 'record', data: { title: 'Compra de material em Clima Frio', category: 'hydraulic', amountCents: 30940 } });
   });
 
-  it('recusa NFS-e, XML com entidades e arquivo que não é nota; avisa nota não autorizada', async () => {
+  it('NFS-e nos padrões nacional, ABRASF e paulistano vira serviço no Histórico, sem dados do tomador', async () => {
     const { c, propertyId } = await owner();
-    const nfse = await upload(c, propertyId, 'nfe', enc('<CompNfse><Nfse><InfNfse/></Nfse></CompNfse>'), 's.xml');
-    expect(nfse.json().error.message).toMatch(/NFS-e/);
+    const national = `<?xml version="1.0" encoding="UTF-8"?><NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.00"><infNFSe Id="NFS35503082123456780001990000000000001224010000001"><xLocEmi>São Paulo</xLocEmi><nNFSe>122</nNFSe><cStat>100</cStat><emit><CNPJ>12345678000199</CNPJ><xNome>HIDRO JA SERVICOS LTDA</xNome></emit><valores><vLiq>480.00</vLiq></valores><DPS versao="1.00"><infDPS Id="DPS1"><dhEmi>${today}T09:00:00-03:00</dhEmi><dCompet>${today}</dCompet><toma><CPF>12345678909</CPF><xNome>MARIA SOUZA</xNome></toma><serv><cServ><cTribNac>070201</cTribNac><xDescServ>Troca do registro do chuveiro e conserto de vazamento na tubulação do banheiro.</xDescServ></cServ></serv><valores><vServPrest><vServ>480.00</vServ></vServPrest></valores></infDPS></DPS></infNFSe></NFSe>`;
+    let res = await upload(c, propertyId, 'nfe', enc(national), 'nfse.xml');
+    expect(res.statusCode, res.body).toBe(201);
+    let batch = res.json().batch as ImportBatch;
+    expect(batch.rows).toHaveLength(1);
+    expect(batch.rows[0]).toMatchObject({
+      target: 'record',
+      include: true,
+      data: { title: 'Troca do registro do chuveiro e conserto de vazamento na tubulação do banheiro.', category: 'hydraulic', amountCents: 48000, providerName: 'Hidro Ja Servicos', date: today },
+    });
+    // Nada do tomador.
+    expect(JSON.stringify(batch)).not.toMatch(/MARIA|12345678909/);
+    expect((await c.post(`/api/imports/${batch.id}/commit`)).statusCode).toBe(200);
+    // A mesma nota de novo entra desmarcada.
+    batch = (await upload(c, propertyId, 'nfe', enc(national), 'nfse.xml')).json().batch as ImportBatch;
+    expect(batch.rows[0]!.include).toBe(false);
+
+    const abrasf = `<CompNfse xmlns="http://www.abrasf.org.br/nfse.xsd"><Nfse versao="2.04"><InfNfse Id="n1"><Numero>3051</Numero><CodigoVerificacao>AB12</CodigoVerificacao><DataEmissao>${today}T14:10:00</DataEmissao><ValoresNfse><ValorLiquidoNfse>350.00</ValorLiquidoNfse></ValoresNfse><PrestadorServico><IdentificacaoPrestador><CpfCnpj><Cnpj>98765432000110</Cnpj></CpfCnpj></IdentificacaoPrestador><RazaoSocial>ELETRICA LUZ ME</RazaoSocial></PrestadorServico><DeclaracaoPrestacaoServico><InfDeclaracaoPrestacaoServico><Servico><Valores><ValorServicos>350.00</ValorServicos></Valores><Discriminacao>Instalação de disjuntor DR no quadro de energia|Teste das tomadas</Discriminacao></Servico><Tomador><RazaoSocial>MARIA SOUZA</RazaoSocial></Tomador></InfDeclaracaoPrestacaoServico></DeclaracaoPrestacaoServico></InfNfse></Nfse></CompNfse>`;
+    batch = (await upload(c, propertyId, 'nfe', enc(abrasf), 'abrasf.xml')).json().batch as ImportBatch;
+    expect(batch.rows[0]).toMatchObject({
+      target: 'record',
+      data: { title: 'Instalação de disjuntor DR no quadro de energia', category: 'electrical', amountCents: 35000, providerName: 'Eletrica Luz' },
+    });
+    expect(batch.rows[0]!.data.notes).toContain('Teste das tomadas');
+
+    const sp = `<RetornoConsulta><NFe><ChaveNFe><InscricaoPrestador>12345678</InscricaoPrestador><NumeroNFe>77</NumeroNFe><CodigoVerificacao>XYZ</CodigoVerificacao></ChaveNFe><DataEmissaoNFe>${today}T10:00:00</DataEmissaoNFe><StatusNFe>C</StatusNFe><CPFCNPJPrestador><CNPJ>11222333000144</CNPJ></CPFCNPJPrestador><RazaoSocialPrestador>PINTURAS SILVA LTDA</RazaoSocialPrestador><ValorServicos>1200.00</ValorServicos><Discriminacao>Pintura da sala e do corredor</Discriminacao></NFe></RetornoConsulta>`;
+    batch = (await upload(c, propertyId, 'nfe', enc(sp), 'sp.xml')).json().batch as ImportBatch;
+    expect(batch.rows[0]).toMatchObject({ target: 'record', data: { amountCents: 120000, providerName: 'Pinturas Silva' } });
+    expect(batch.rows[0]!.issues.map((i) => i.message).join()).toMatch(/cancelada/);
+  });
+
+  it('recusa XML com entidades e arquivo que não é nota; avisa nota não autorizada', async () => {
+    const { c, propertyId } = await owner();
     const bomb = await upload(c, propertyId, 'nfe', enc('<?xml version="1.0"?><!DOCTYPE a [<!ENTITY a "aaaa">]><a>&a;</a>'), 'b.xml');
     expect(bomb.statusCode).toBe(400);
     expect((await upload(c, propertyId, 'nfe', enc('<html></html>'), 'x.xml')).json().error.message).toMatch(/não é uma NF-e/);
