@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, ArrowLeft, CheckCircle2, ChevronDown, Columns3, Pencil, Quote, TriangleAlert, Undo2 } from 'lucide-react';
@@ -276,6 +276,9 @@ function RowCard({ batch, row }: { batch: ImportBatch; row: ImportRow }) {
   const update = useUpdateRow(batch.id);
   const toast = useToast();
   const [editing, setEditing] = useState(false);
+  // A caixa responde no próprio clique; o lote em cache e o servidor vêm logo atrás.
+  const [included, setIncluded] = useState(row.include);
+  useEffect(() => setIncluded(row.include), [row.include]);
   const editable = batch.status === 'review' && row.status === 'pending';
   const d = row.data;
   const errors = row.issues.filter((i) => i.level === 'error');
@@ -296,8 +299,20 @@ function RowCard({ batch, row }: { batch: ImportBatch; row: ImportRow }) {
         {editable ? (
           <input
             type="checkbox"
-            checked={row.include}
-            onChange={(e) => change({ include: e.target.checked })}
+            checked={included}
+            onChange={(e) => {
+              const was = row.include;
+              setIncluded(e.target.checked);
+              update.mutate(
+                { id: row.id, input: { include: e.target.checked } },
+                {
+                  onError: (err) => {
+                    setIncluded(was);
+                    toast.error(errorMessage(err));
+                  },
+                },
+              );
+            }}
             aria-label={`Importar “${d.title ?? 'linha sem descrição'}”`}
             className="mt-1 size-5 shrink-0 rounded border-stone-300 text-brand-700 focus:ring-brand-600"
           />
