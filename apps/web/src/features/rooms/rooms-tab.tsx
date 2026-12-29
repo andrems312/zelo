@@ -11,8 +11,10 @@ import {
   Car,
   ClipboardList,
   CookingPot,
+  DoorClosed,
   DoorOpen,
   Home,
+  PartyPopper,
   Pencil,
   Plus,
   Sofa,
@@ -64,6 +66,8 @@ const ROOM_ICON: Record<RoomKind, LucideIcon> = {
   outdoor: Trees,
   roof: Home,
   technical: Wrench,
+  hall: DoorClosed,
+  leisure: PartyPopper,
   other: DoorOpen,
 };
 

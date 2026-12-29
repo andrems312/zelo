@@ -1,10 +1,12 @@
 import { Check } from 'lucide-react';
 import {
   BR_STATES,
-  FEATURES,
+  featureHint,
+  featuresFor,
   PROPERTY_IDENTITY_KEYS,
   PROPERTY_KIND_LABEL,
   PROPERTY_KINDS,
+  UNIT_KINDS,
   type FeatureKey,
   type PropertyIdentity,
   type PropertyIdentityKey,
@@ -41,16 +43,18 @@ export function KindPicker({
   value,
   onChange,
   error,
+  kinds = PROPERTY_KINDS,
 }: {
   value: PropertyKind | '';
   onChange: (kind: PropertyKind) => void;
   error?: string;
+  kinds?: readonly PropertyKind[];
 }) {
   return (
     <fieldset>
       <legend className="mb-1.5 block text-sm font-medium text-stone-800">Tipo</legend>
-      <div className="grid grid-cols-2 gap-3" role="radiogroup">
-        {PROPERTY_KINDS.map((kind) => {
+      <div className={cn('grid gap-3', kinds.length === 3 ? 'sm:grid-cols-3' : 'grid-cols-2')} role="radiogroup">
+        {kinds.map((kind) => {
           const Icon = KIND_ICON[kind];
           const selected = value === kind;
           return (
@@ -67,7 +71,10 @@ export function KindPicker({
               )}
             >
               <Icon className={cn('size-6', selected ? 'text-brand-700' : 'text-stone-500')} aria-hidden />
-              <span className="font-semibold text-stone-900">{PROPERTY_KIND_LABEL[kind]}</span>
+              <span className="min-w-0">
+                <span className="block font-semibold text-stone-900">{PROPERTY_KIND_LABEL[kind]}</span>
+                {kind === 'building' && <span className="block text-xs text-stone-500">Áreas comuns, para síndico e gestão</span>}
+              </span>
             </button>
           );
         })}
@@ -81,19 +88,29 @@ export function PropertyDetailsFields({
   values,
   errors,
   set,
+  editing = false,
 }: {
   values: PropertyFormValues;
   errors: Record<string, string>;
   set: <K extends keyof PropertyFormValues>(key: K, value: PropertyFormValues[K]) => void;
+  /** Num imóvel já criado, edifício e unidade não se trocam. */
+  editing?: boolean;
 }) {
+  const kinds = !editing ? PROPERTY_KINDS : values.kind === 'building' ? (['building'] as const) : UNIT_KINDS;
   return (
     <div className="space-y-5">
-      <KindPicker value={values.kind} onChange={(k) => set('kind', k)} error={errors.kind} />
+      {kinds.length > 1 && <KindPicker value={values.kind} onChange={(k) => set('kind', k)} error={errors.kind} kinds={kinds} />}
       <Field
-        label="Nome do imóvel"
+        label={values.kind === 'building' ? 'Nome do edifício' : 'Nome do imóvel'}
         name="name"
-        placeholder={values.kind === 'house' ? 'Ex.: Casa da praia' : 'Ex.: Apartamento Pinheiros'}
-        hint="Só para você identificar. Útil se tiver mais de um."
+        placeholder={
+          values.kind === 'house' ? 'Ex.: Casa da praia' : values.kind === 'building' ? 'Ex.: Edifício Jardim Pinheiros' : 'Ex.: Apartamento Pinheiros'
+        }
+        hint={
+          values.kind === 'building'
+            ? 'Os moradores veem este nome no painel do edifício.'
+            : 'Só para você identificar. Útil se tiver mais de um.'
+        }
         value={values.name}
         error={errors.name}
         onChange={(e) => set('name', e.target.value)}
@@ -146,7 +163,15 @@ export function PropertyDetailsFields({
   );
 }
 
-export function FeaturePicker({ value, onChange }: { value: FeatureKey[]; onChange: (next: FeatureKey[]) => void }) {
+export function FeaturePicker({
+  value,
+  onChange,
+  kind,
+}: {
+  value: FeatureKey[];
+  onChange: (next: FeatureKey[]) => void;
+  kind: PropertyKind;
+}) {
   const selected = new Set(value);
   function toggle(key: FeatureKey) {
     const next = new Set(selected);
@@ -156,15 +181,16 @@ export function FeaturePicker({ value, onChange }: { value: FeatureKey[]; onChan
   }
   return (
     <ul className="grid gap-2.5 sm:grid-cols-2">
-      {FEATURES.map((f) => {
-        const on = selected.has(f.key);
+      {featuresFor(kind).map((f) => {
+        const on = selected.has(f.key as FeatureKey);
+        const hint = featureHint(f, kind);
         return (
           <li key={f.key}>
             <button
               type="button"
               role="checkbox"
               aria-checked={on}
-              onClick={() => toggle(f.key)}
+              onClick={() => toggle(f.key as FeatureKey)}
               className={cn(
                 'flex h-full w-full items-start gap-3 rounded-xl p-3.5 text-left ring-1 transition-colors',
                 on ? 'bg-brand-50 ring-brand-300' : 'bg-white ring-stone-200 hover:bg-stone-50',
@@ -181,7 +207,7 @@ export function FeaturePicker({ value, onChange }: { value: FeatureKey[]; onChan
               </span>
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-stone-900">{f.label}</span>
-                {'hint' in f && f.hint && <span className="mt-0.5 block text-xs text-stone-500">{f.hint}</span>}
+                {hint && <span className="mt-0.5 block text-xs text-stone-500">{hint}</span>}
               </span>
             </button>
           </li>
@@ -254,7 +280,11 @@ export function IdentityFields({
           <Field label="Número" {...field('streetNumber')} />
         </div>
         <div className="grid gap-5 sm:grid-cols-3">
-          <Field label="Complemento" placeholder={kind === 'apartment' ? 'Ex.: apto 82, bloco B' : 'Ex.: casa 2'} {...field('complement')} />
+          <Field
+            label="Complemento"
+            placeholder={kind === 'apartment' ? 'Ex.: apto 82, bloco B' : kind === 'building' ? 'Ex.: torre A' : 'Ex.: casa 2'}
+            {...field('complement')}
+          />
           <Field label="Bairro" {...field('neighborhood')} />
           <Field label="CEP" inputMode="numeric" autoComplete="postal-code" placeholder="00000-000" maxLength={9} {...field('postalCode')} />
         </div>
@@ -273,17 +303,22 @@ export function IdentityFields({
           <Field label={kind === 'apartment' ? 'Área privativa (m²)' : 'Área construída (m²)'} inputMode="decimal" placeholder="Ex.: 72,45" {...field('privateAreaM2')} />
           <Field label="Área do terreno (m²)" inputMode="decimal" {...field('landAreaM2')} />
         </div>
-        <div className="grid grid-cols-3 gap-5">
-          <Field label="Quartos" inputMode="numeric" maxLength={2} {...field('bedrooms')} />
-          <Field label="Banheiros" inputMode="numeric" maxLength={2} {...field('bathrooms')} />
-          <Field label="Vagas" inputMode="numeric" maxLength={2} {...field('parkingSpaces')} />
-        </div>
+        {kind !== 'building' && (
+          <div className="grid grid-cols-3 gap-5">
+            <Field label="Quartos" inputMode="numeric" maxLength={2} {...field('bedrooms')} />
+            <Field label="Banheiros" inputMode="numeric" maxLength={2} {...field('bathrooms')} />
+            <Field label="Vagas" inputMode="numeric" maxLength={2} {...field('parkingSpaces')} />
+          </div>
+        )}
       </section>
       <section className="space-y-5">
         <h3 className={heading}>Origem</h3>
         <div className="grid gap-5 sm:grid-cols-2">
           <Field label="Construtora" {...field('builderName')} />
-          <Field label={kind === 'apartment' ? 'Condomínio ou empreendimento' : 'Loteamento ou condomínio'} {...field('developmentName')} />
+          <Field
+            label={kind === 'apartment' || kind === 'building' ? 'Condomínio ou empreendimento' : 'Loteamento ou condomínio'}
+            {...field('developmentName')}
+          />
         </div>
       </section>
     </div>

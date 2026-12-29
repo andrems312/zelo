@@ -18,7 +18,7 @@ import {
 } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
-import { Field, SelectField, TextareaField } from '@/components/ui/field';
+import { Checkbox, Field, SelectField, TextareaField } from '@/components/ui/field';
 import { Alert, Card } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
@@ -40,6 +40,7 @@ import { useForm } from '@/lib/use-form';
 const ESSENTIALS: Record<PropertyKind, DocumentType[]> = {
   apartment: ['deed', 'registry', 'occupancy', 'owner_manual', 'condominium', 'property_tax'],
   house: ['deed', 'registry', 'occupancy', 'owner_manual', 'floor_plan', 'property_tax'],
+  building: ['condominium', 'owner_manual', 'fire_certificate', 'occupancy', 'minutes', 'inspection_report'],
 };
 
 const VALIDITY_STYLE: Record<Exclude<DocumentValidity, 'none'>, string> = {
@@ -177,6 +178,7 @@ export function DocumentsTab({ propertyId, kind, canEdit }: { propertyId: string
       >
         {editing && (
           <DocumentForm
+            kind={kind}
             key={current?.id ?? `new-${editing.type}`}
             propertyId={propertyId}
             doc={current}
@@ -218,6 +220,7 @@ function DocumentList({
                   // O tipo só aparece quando acrescenta algo ao nome.
                   d.title !== DOCUMENT_TYPES[d.type] && DOCUMENT_TYPES[d.type],
                   d.issuedOn && `emitido em ${formatIsoDate(d.issuedOn)}`,
+                  d.residentsVisible && 'visível aos moradores',
                   d.attachments.length === 0 && 'sem arquivo',
                 ]
                   .filter(Boolean)
@@ -256,12 +259,14 @@ function DocumentForm({
   initialType,
   canEdit,
   onClose,
+  kind,
 }: {
   propertyId: string;
   doc: PropertyDocument | null;
   initialType: DocumentType;
   canEdit: boolean;
   onClose: () => void;
+  kind: PropertyKind;
 }) {
   const toast = useToast();
   const save = useSaveDocument(propertyId, doc?.id);
@@ -280,6 +285,7 @@ function DocumentForm({
       issuedOn: doc?.issuedOn ?? '',
       expiresOn: doc?.expiresOn ?? '',
       notes: doc?.notes ?? '',
+      residentsVisible: doc?.residentsVisible ?? false,
     },
     onSubmit: async ({ issuedOn, expiresOn, ...data }) => {
       const saved = await save.mutateAsync({ ...data, issuedOn: issuedOn || null, expiresOn: expiresOn || null });
@@ -351,6 +357,19 @@ function DocumentForm({
           placeholder="Ex.: cartório, número do registro, onde está o original"
           {...form.field('notes')}
         />
+        {kind === 'building' && (
+          <Checkbox
+            label={
+              <>
+                Visível aos moradores
+                <span className="block text-[13px] font-normal text-stone-500">
+                  Aparece, com os arquivos, no painel do edifício das unidades ligadas. Bom para convenção, atas, AVCB e laudos.
+                </span>
+              </>
+            }
+            {...form.checkbox('residentsVisible')}
+          />
+        )}
       </fieldset>
 
       <section className="space-y-2">

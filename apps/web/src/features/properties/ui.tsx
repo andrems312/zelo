@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import {
+  Building,
   Building2,
   CircleAlert,
   CircleCheck,
@@ -32,7 +33,7 @@ export const CATEGORY_ICON: Record<Category, LucideIcon> = {
   other: Wrench,
 };
 
-export const KIND_ICON: Record<PropertyKind, LucideIcon> = { house: Home, apartment: Building2 };
+export const KIND_ICON: Record<PropertyKind, LucideIcon> = { house: Home, apartment: Building2, building: Building };
 
 export function CategoryIcon({ category, className }: { category: Category; className?: string }) {
   const Icon = CATEGORY_ICON[category] ?? Wrench;

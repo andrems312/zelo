@@ -137,7 +137,7 @@ O AVCB é um documento com validade: entra em Documentos com a data de venciment
 - **Efeito de rede:** cada edifício traz as unidades, e cada unidade ligada é um proprietário que passa a usar o Zelo para o próprio imóvel. É o canal de aquisição mais barato que o produto já teve.
 - **Diferencial:** o histórico selado, o dossiê e as garantias por sistema servem à prestação de contas na assembleia, à troca de síndico e a perícias, coisas que um sistema de boletos não cobre.
 - **Fora da primeira versão, de propósito:** rateio, boletos, prestação de contas financeira e reserva de áreas. São outro produto, com risco regulatório e de suporte. A cobrança do Zelo também não foi definida (não há serviço pago contratado).
-- **Validar antes de investir mais:** entrevistas com 5 a 10 síndicos profissionais e uma administradora (ver docs/ESTUDO_DE_UTILIDADE.md).
+- **Validar antes de investir mais:** entrevistas com 5 a 10 síndicos profissionais e uma administradora (ver docs/ESTUDO_UTILIDADE.md).
 
 ## 6. Primeira versão (implementada)
 
@@ -157,7 +157,19 @@ O AVCB é um documento com validade: entra em Documentos com a data de venciment
   - o edifício não vê nada da unidade;
   - a venda da unidade troca quem vê o painel;
   - a matriz de segurança cobre as rotas novas.
-- Na demo, o "Edifício Jardim Pinheiros" tem a unidade da Ana ligada.
+- Telas:
+  - no cadastro, o tipo Edifício com as características das áreas comuns;
+  - no edifício, a aba Unidades (cadastro por andar ou uma por linha, código mostrado uma vez, situação de cada unidade) e o cartão "Passar a gestão";
+  - na unidade, a aba Edifício (ligar com o código, painel, comunicar problema, desligar);
+  - nos documentos do edifício, a opção "Visível aos moradores";
+  - nas tarefas com periodicidade a confirmar, o aviso "confirme a periodicidade".
+- Na demo, o "Edifício Jardim Pinheiros" (síndico Roberto, roberto@zelo.local) tem a unidade da Ana ligada.
+
+Limites conhecidos da v1:
+
+- O inquilino que mora na unidade vê o painel pela API (`building.view` vale para ele), mas a página do inquilino ainda não tem a aba Edifício.
+- Na lista de solicitações do edifício, a unidade de quem abriu ainda não aparece; o nome de quem abriu, sim.
+- O dossiê da unidade ainda não cita o edifício.
 
 ## 7. O que precisa de validação
 

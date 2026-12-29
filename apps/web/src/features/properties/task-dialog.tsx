@@ -6,6 +6,7 @@ import {
   can,
   addInterval,
   CATEGORIES,
+  getTemplate,
   completeTaskInput,
   formatInterval,
   formatMoney,
@@ -192,6 +193,12 @@ function TaskDetails({
         <CategoryIcon category={task.category} />
         <div className="min-w-0 flex-1 text-sm text-stone-600">
           <p>{CATEGORIES[task.category as Category]}</p>
+          {task.templateKey && getTemplate(task.templateKey)?.checkRules && (
+            <p className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-[13px] text-amber-900 ring-1 ring-amber-200">
+              Confirme a periodicidade: ela depende de lei municipal ou estadual, do Corpo de Bombeiros, da vigilância sanitária ou do
+              responsável técnico. O intervalo do Zelo é só um ponto de partida.
+            </p>
+          )}
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5">
             {formatInterval(task.intervalValue, task.intervalUnit)} ·{' '}
             {task.responsible === 'owner' ? (

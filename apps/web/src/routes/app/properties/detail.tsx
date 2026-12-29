@@ -4,15 +4,19 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Check, ClipboardList, Download, FileText, ListChecks, MapPin, Plus, Users } from 'lucide-react';
 import {
   can,
+  roleDescription,
+  roleLabel,
   PROPERTY_KIND_LABEL,
   PROPERTY_TRASH_DAYS,
   addDays,
   formatAddress,
   formatInterval,
+  getTemplate,
   todayIn,
   trashPropertyInput,
   type MaintenanceTask,
   type Permission,
+  type PropertyKind,
   type PropertySummary,
   type UpdatePropertyInput,
 } from '@zelo/shared';
@@ -60,6 +64,8 @@ import { LeaseTab } from '@/features/leases/lease-tab';
 import { InspectionsTab } from '@/features/leases/inspections-tab';
 import { TenantPropertyPage } from '@/features/leases/tenancy';
 import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
+import { BuildingTab } from '@/features/buildings/building-tab';
+import { ManagerHandoverCard, UnitsTab } from '@/features/buildings/units-tab';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/format';
@@ -79,8 +85,18 @@ const TABS = [
   ['ambientes', 'Ambientes', 'rooms.view'],
   ['equipamentos', 'Equipamentos', 'equipment.view'],
   ['prestadores', 'Prestadores', 'providers.view'],
+  // Só no edifício: as unidades. Só na unidade: o painel do edifício ligado.
+  ['unidades', 'Unidades', 'property.view'],
+  ['edificio', 'Edifício', 'building.view'],
   ['sobre', 'Sobre o imóvel', 'property.view'],
 ] as const satisfies readonly (readonly [string, string, Permission])[];
+
+/** O edifício não tem locação nem painel de edifício; a unidade não tem a lista de unidades. */
+const HIDDEN_FOR: Record<'building' | 'unit', readonly string[]> = {
+  building: ['locacao', 'edificio'],
+  unit: ['unidades'],
+};
+const BUILDING_TAB_LABEL: Record<string, string> = { ambientes: 'Áreas comuns', sobre: 'Sobre o edifício', reformas: 'Obras' };
 
 export function PropertyDetailPage() {
   const { propertyId } = useParams({ from: '/app/imoveis/$propertyId' });
@@ -128,7 +144,11 @@ export function PropertyDetailPage() {
   if (p.historyUntil) return <SoldPropertyPage property={p} soldAt={p.historyUntil} />;
   if (p.role === 'tenant') return <TenantPropertyPage property={p} tab={aba} />;
   // Só as abas que o papel alcança (o profissional não tem Gastos, Seguros nem Locação).
-  const tabs = TABS.filter(([, , permission]) => can(p.role, permission));
+  const isBuilding = p.kind === 'building';
+  const hidden = HIDDEN_FOR[isBuilding ? 'building' : 'unit'];
+  const tabs = TABS.filter(([key, , permission]) => can(p.role, permission) && !hidden.includes(key)).map(
+    ([key, label, permission]) => [key, (isBuilding && BUILDING_TAB_LABEL[key]) || label, permission] as const,
+  );
   const tab = tabs.some(([key]) => key === aba) ? aba! : 'plano';
 
   return (
@@ -188,7 +208,14 @@ export function PropertyDetailPage() {
           )}
         </div>
       </div>
-      {p.role !== 'owner' && (
+      {isBuilding && (
+        <p className="-mt-3 mb-5 text-sm text-stone-500">
+          {p.role === 'owner'
+            ? 'Você é o síndico deste edifício no Zelo'
+            : `${roleLabel(p.role, 'building')} deste edifício · ${roleDescription(p.role, 'building').toLowerCase()}`}
+        </p>
+      )}
+      {!isBuilding && p.role !== 'owner' && (
         <p className="-mt-3 mb-5 text-sm text-stone-500">
           {p.role === 'professional'
             ? 'Você cuida deste imóvel como profissional · o financeiro, os seguros e a locação ficam com o proprietário'
@@ -246,6 +273,8 @@ export function PropertyDetailPage() {
       )}
       {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={can(p.role, 'equipment.edit')} />}
       {tab === 'prestadores' && <ProvidersTab propertyId={p.id} canEdit={can(p.role, 'providers.edit')} />}
+      {tab === 'unidades' && <UnitsTab buildingId={p.id} canEdit={can(p.role, 'property.edit')} />}
+      {tab === 'edificio' && <BuildingTab propertyId={p.id} canLink={can(p.role, 'building.link')} />}
       {tab === 'sobre' && <AboutTab property={p} canEdit={can(p.role, 'property.edit')} />}
     </>
   );
@@ -398,6 +427,9 @@ function TaskRow({
           </span>
           <span className="mt-0.5 block text-sm text-stone-500">
             {formatInterval(task.intervalValue, task.intervalUnit)}
+            {task.templateKey && getTemplate(task.templateKey)?.checkRules && (
+              <span className="text-amber-700"> · confirme a periodicidade</span>
+            )}
             {task.lastDoneOn && ' · já registrada'}
           </span>
         </span>
@@ -512,7 +544,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
           <Card>
             <CardHeader title="Dados do imóvel" />
             <div className="p-5 sm:p-6">
-              <PropertyDetailsFields values={values} errors={errors} set={set} />
+              <PropertyDetailsFields values={values} errors={errors} set={set} editing />
             </div>
           </Card>
           <Card>
@@ -538,7 +570,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
               description="Ao marcar um item, as manutenções dele entram no plano. Ao desmarcar, elas são pausadas, e o histórico é mantido."
             />
             <div className="p-5 sm:p-6">
-              <FeaturePicker value={values.features} onChange={(f) => set('features', f)} />
+              <FeaturePicker value={values.features} onChange={(f) => set('features', f)} kind={(values.kind || 'apartment') as PropertyKind} />
             </div>
           </Card>
         </fieldset>
@@ -551,8 +583,9 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
         )}
       </form>
 
-      {can(property.role, 'ownership.view') && <OwnershipCard property={property} />}
-      {can(property.role, 'transfer.manage') && <TransferCard property={property} />}
+      {property.kind !== 'building' && can(property.role, 'ownership.view') && <OwnershipCard property={property} />}
+      {property.kind !== 'building' && can(property.role, 'transfer.manage') && <TransferCard property={property} />}
+      {property.kind === 'building' && can(property.role, 'members.manage') && <ManagerHandoverCard property={property} />}
       {property.role !== 'owner' && me.data && <LeaveCard property={property} userId={me.data.id} />}
 
       {can(property.role, 'property.export') && <ExportCard property={property} />}

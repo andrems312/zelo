@@ -6,10 +6,11 @@ import {
   can,
   createInviteInput,
   MAX_MEMBERS_PER_PROPERTY,
-  ROLE_DESCRIPTION,
-  ROLE_LABEL,
+  roleDescription,
+  roleLabel,
   type InviteRole,
   type PendingInvite,
+  type PropertyKind,
   type PropertySummary,
 } from '@zelo/shared';
 import { Button, buttonClass } from '@/components/ui/button';
@@ -34,7 +35,7 @@ import {
 } from './queries';
 
 /** Escolha do tipo de acesso em cartões, com a explicação de cada um. */
-function RolePicker({ value, onChange }: { value: InviteRole; onChange: (role: InviteRole) => void }) {
+function RolePicker({ value, onChange, kind }: { value: InviteRole; onChange: (role: InviteRole) => void; kind: PropertyKind }) {
   return (
     <fieldset>
       <legend className="mb-1.5 text-sm font-medium text-stone-800">Tipo de acesso</legend>
@@ -55,8 +56,8 @@ function RolePicker({ value, onChange }: { value: InviteRole; onChange: (role: I
               onChange={() => onChange(role)}
               className="sr-only"
             />
-            <span className="block text-sm font-semibold text-stone-900">{ROLE_LABEL[role]}</span>
-            <span className="mt-0.5 block text-[13px] leading-snug text-stone-600">{ROLE_DESCRIPTION[role]}</span>
+            <span className="block text-sm font-semibold text-stone-900">{roleLabel(role, kind)}</span>
+            <span className="mt-0.5 block text-[13px] leading-snug text-stone-600">{roleDescription(role, kind)}</span>
           </label>
         ))}
       </div>
@@ -64,7 +65,7 @@ function RolePicker({ value, onChange }: { value: InviteRole; onChange: (role: I
   );
 }
 
-function InviteForm({ propertyId, full }: { propertyId: string; full: boolean }) {
+function InviteForm({ propertyId, full, kind }: { propertyId: string; full: boolean; kind: PropertyKind }) {
   const toast = useToast();
   const invite = useInvite(propertyId);
   const initial = { email: '', role: 'editor' as InviteRole };
@@ -97,7 +98,7 @@ function InviteForm({ propertyId, full }: { propertyId: string; full: boolean })
         placeholder="nome@exemplo.com"
         {...form.field('email')}
       />
-      <RolePicker value={form.values.role as InviteRole} onChange={(r) => form.setValue('role', r)} />
+      <RolePicker kind={kind} value={form.values.role as InviteRole} onChange={(r) => form.setValue('role', r)} />
       <div className="flex justify-end">
         <Button type="submit" loading={form.submitting}>
           <Send className="size-4" aria-hidden /> Enviar convite
@@ -107,7 +108,7 @@ function InviteForm({ propertyId, full }: { propertyId: string; full: boolean })
   );
 }
 
-function InviteRow({ invite }: { invite: PendingInvite }) {
+function InviteRow({ invite, kind }: { invite: PendingInvite; kind: PropertyKind }) {
   const toast = useToast();
   const revoke = useRevokeInvite();
   return (
@@ -118,7 +119,7 @@ function InviteRow({ invite }: { invite: PendingInvite }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-stone-900">{invite.email}</span>
         <span className="block text-[13px] text-stone-500">
-          {invite.kind === 'transfer' ? 'Transferência' : ROLE_LABEL[invite.role]} · expira{' '}
+          {invite.kind === 'transfer' ? 'Transferência' : roleLabel(invite.role, kind)} · expira{' '}
           {formatRelative(invite.expiresAt)}
         </span>
       </span>
@@ -171,9 +172,13 @@ export function PeopleDialog({
         size="lg"
         title="Pessoas com acesso"
         description={
-          canManage
-            ? 'Convide quem divide a casa com você, a administradora ou quem cuida da manutenção. Cada pessoa usa a própria conta.'
-            : 'Quem acompanha este imóvel no Zelo.'
+          property.kind === 'building'
+            ? canManage
+              ? 'A gestão do edifício: administradora, subsíndico, zelador, conselho e técnicos. Moradores não entram aqui: eles ligam a própria unidade na aba Unidades.'
+              : 'Quem cuida deste edifício no Zelo.'
+            : canManage
+              ? 'Convide quem divide a casa com você, a administradora ou quem cuida da manutenção. Cada pessoa usa a própria conta.'
+              : 'Quem acompanha este imóvel no Zelo.'
         }
       >
         {members.isPending ? (
@@ -206,16 +211,16 @@ export function PeopleDialog({
                       onChange={async (e) => {
                         try {
                           await changeRole.mutateAsync({ userId: m.userId, role: e.target.value as InviteRole });
-                          toast.success(`${m.name} agora: ${ROLE_LABEL[e.target.value as InviteRole].toLowerCase()}.`);
+                          toast.success(`${m.name} agora: ${roleLabel(e.target.value as InviteRole, property.kind).toLowerCase()}.`);
                         } catch (err) {
                           toast.error(errorMessage(err));
                         }
                       }}
                       className="h-9 rounded-md bg-white pr-2 pl-2 text-sm text-stone-800 ring-1 ring-stone-300 ring-inset focus:ring-2 focus:ring-brand-600 focus:outline-none"
                     >
-                      <option value="editor">{ROLE_LABEL.editor}</option>
-                      <option value="viewer">{ROLE_LABEL.viewer}</option>
-                      <option value="professional">{ROLE_LABEL.professional}</option>
+                      <option value="editor">{roleLabel('editor', property.kind)}</option>
+                      <option value="viewer">{roleLabel('viewer', property.kind)}</option>
+                      <option value="professional">{roleLabel('professional', property.kind)}</option>
                     </select>
                     <button
                       type="button"
@@ -234,7 +239,7 @@ export function PeopleDialog({
                       m.role === 'owner' ? 'bg-brand-50 text-brand-800' : 'bg-stone-100 text-stone-600',
                     )}
                   >
-                    {ROLE_LABEL[m.role]}
+                    {roleLabel(m.role, property.kind)}
                   </span>
                 )}
                 {/* Em linha própria, alinhada ao nome: no celular não cabe ao lado do seletor. */}
@@ -261,7 +266,7 @@ export function PeopleDialog({
                 </h3>
                 <ul className="divide-y divide-stone-100">
                   {memberInvites.map((i) => (
-                    <InviteRow key={i.id} invite={i} />
+                    <InviteRow key={i.id} invite={i} kind={property.kind} />
                   ))}
                 </ul>
               </section>
@@ -270,7 +275,7 @@ export function PeopleDialog({
               <h3 id="invite-title" className="mb-3 flex items-center gap-2 text-sm font-semibold text-stone-900">
                 <UserPlus className="size-4 text-brand-700" aria-hidden /> Convidar alguém
               </h3>
-              <InviteForm propertyId={property.id} full={full} />
+              <InviteForm propertyId={property.id} full={full} kind={property.kind} />
             </section>
             {!full && (
               <section className="mt-5 border-t border-stone-100 pt-5" aria-labelledby="connect-title">

@@ -48,7 +48,9 @@ export function NewPropertyPage() {
     setValues((v) => {
       const next = { ...v, [key]: value };
       // Ao escolher o tipo, sugerimos as características comuns, até a pessoa mexer nelas.
-      if (key === 'kind' && !featuresTouched) next.features = defaultFeatures(value as PropertyKind);
+      // Entre edifício e unidade as características são outras: recomeça das sugeridas.
+      const switchedScope = key === 'kind' && (v.kind === 'building') !== (value === 'building');
+      if (key === 'kind' && (!featuresTouched || switchedScope)) next.features = defaultFeatures(value as PropertyKind);
       return next;
     });
     setErrors(({ [key]: _removed, ...rest }) => rest);
@@ -59,7 +61,7 @@ export function NewPropertyPage() {
     window.scrollTo({ top: 0 });
   }, [step]);
 
-  const plan = useMemo(() => templatesFor(values.features), [values.features]);
+  const plan = useMemo(() => templatesFor((values.kind || 'apartment') as PropertyKind, values.features), [values.kind, values.features]);
   const grouped = useMemo(() => {
     const map = new Map<Category, typeof plan>();
     for (const t of plan) map.set(t.category, [...(map.get(t.category) ?? []), t]);
@@ -139,11 +141,16 @@ export function NewPropertyPage() {
 
         {step === 1 && (
           <div>
-            <h2 className="text-lg font-semibold text-stone-900">O que existe no seu imóvel?</h2>
+            <h2 className="text-lg font-semibold text-stone-900">
+              {values.kind === 'building' ? 'O que o edifício tem nas áreas comuns?' : 'O que existe no seu imóvel?'}
+            </h2>
             <p className="mt-1 mb-5 text-sm text-stone-600">
               Marque o que você tem. Cada item acrescenta as manutenções que ele exige. Dá para mudar depois.
+              {values.kind === 'building' &&
+                ' As periodicidades são pontos de partida: as que dependem de lei local ou do Corpo de Bombeiros vêm marcadas para você confirmar.'}
             </p>
             <FeaturePicker
+              kind={(values.kind || 'apartment') as PropertyKind}
               value={values.features}
               onChange={(f) => {
                 setFeaturesTouched(true);

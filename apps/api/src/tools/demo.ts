@@ -12,7 +12,7 @@
 import { crc32, deflateSync } from 'node:zlib';
 import PDFDocument from 'pdfkit';
 import { eq } from 'drizzle-orm';
-import { addDays, addMonths, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, suggestedRooms, todayIn } from '@zelo/shared';
+import { addDays, addMonths, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, suggestedRooms, todayIn, unitsByFloor } from '@zelo/shared';
 import { buildApp } from '../app';
 import { loadConfig } from '../config';
 import { createDb } from '../db/client';
@@ -27,6 +27,8 @@ const PARTNER_EMAIL = 'carlos@zelo.local';
 const TENANT_EMAIL = 'julia@zelo.local';
 /** A engenheira que cuida do apartamento: entrou pelo código de conexão e fez o laudo. */
 const PROFESSIONAL_EMAIL = 'marina@zelo.local';
+/** O síndico do prédio da Ana: o edifício tem as áreas comuns, e o apartamento dela está ligado. */
+const MANAGER_EMAIL = 'roberto@zelo.local';
 
 const config = loadConfig();
 if (config.isProduction) {
@@ -109,7 +111,7 @@ function photo(width: number, height: number, from: [number, number, number], to
 try {
   // Recomeçar do zero: os imóveis próprios vão para a lixeira, e a exclusão da conta os apaga
   // de vez, com os arquivos (a conta só sai sem imóvel próprio ativo).
-  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL, PROFESSIONAL_EMAIL]) {
+  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL, PROFESSIONAL_EMAIL, MANAGER_EMAIL]) {
     const existing = await db.query.users.findFirst({ where: eq(users.email, email) });
     if (existing) {
       await call('POST', '/auth/login', { email, password: DEMO_PASSWORD });
@@ -659,6 +661,74 @@ try {
   await call('POST', `/records/${eletrica.id}/seal`);
   cookie = ana;
 
+  // O edifício da Ana (docs/EDIFICIOS.md): o síndico cadastrou as áreas comuns e as unidades,
+  // liberou alguns documentos aos moradores e entregou o código do apto 84 para a Ana.
+  cookie = '';
+  await call('POST', '/auth/register', { name: 'Roberto Almeida', email: MANAGER_EMAIL, password: DEMO_PASSWORD, acceptTerms: true });
+  await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.email, MANAGER_EMAIL));
+  const { property: predio } = await call('POST', '/properties', {
+    name: 'Edifício Jardim Pinheiros',
+    kind: 'building',
+    city: 'São Paulo',
+    state: 'SP',
+    builtYear: 2019,
+    handoverDate: '2019-08-15',
+    features: [...defaultFeatures('building'), 'pool', 'generator'],
+    street: 'Rua dos Pinheiros',
+    streetNumber: '1200',
+    neighborhood: 'Pinheiros',
+    builderName: 'Construtora Exemplo',
+    rooms: suggestedRooms('building', [...defaultFeatures('building'), 'pool']),
+  });
+  const bid = predio.id as string;
+  const { units: predioUnits } = await call('POST', `/properties/${bid}/units`, { units: unitsByFloor(1, 8, 4) });
+  const bdoc = async (body: Record<string, unknown>) => (await call('POST', `/properties/${bid}/documents`, body)).document.id as string;
+  const convencao = await bdoc({ type: 'condominium', title: 'Convenção do condomínio', residentsVisible: true });
+  await upload(bid, `documentId=${convencao}`, 'convencao.pdf', await pdf('Convenção do Condomínio Edifício Jardim Pinheiros', ['Documento fictício, apenas para demonstração.']));
+  const ata = await bdoc({ type: 'minutes', title: 'Ata da assembleia ordinária', issuedOn: ago(60), residentsVisible: true });
+  await upload(bid, `documentId=${ata}`, 'ata-assembleia.pdf', await pdf('Ata da assembleia geral ordinária', [
+    'Aprovada a previsão orçamentária e o programa de manutenção das áreas comuns.',
+    'Documento fictício, apenas para demonstração.',
+  ]));
+  await bdoc({ type: 'fire_certificate', title: 'AVCB', issuedOn: ago(900), expiresOn: ahead(140), residentsVisible: true });
+  await bdoc({ type: 'contract', title: 'Contrato da conservadora de elevadores' });
+  const btasks = (await call('GET', `/properties/${bid}/tasks`)).tasks as { id: string; templateKey: string | null }[];
+  const btask = (key: string) => btasks.find((x) => x.templateKey === key)?.id;
+  for (const [key, days] of [['reservoir_cleaning', 40], ['elevator_service', 12], ['booster_pumps_check', 20], ['spda_inspection', 200]] as const) {
+    const id = btask(key);
+    if (id) await call('POST', `/tasks/${id}/complete`, { doneOn: ago(days) });
+  }
+  await call('POST', `/properties/${bid}/warranties`, {
+    system: 'structure',
+    title: 'Estrutura do edifício (solidez e segurança)',
+    startsOn: '2019-08-15',
+    months: 120,
+    source: 'Termo de garantia da construtora (exemplo)',
+    taskIds: [btask('building_inspection')].filter(Boolean),
+  });
+  await call('POST', `/properties/${bid}/warranties`, {
+    system: 'waterproofing',
+    title: 'Impermeabilização da cobertura e da piscina',
+    startsOn: '2019-08-15',
+    months: 60,
+    source: 'Termo de garantia da construtora (exemplo)',
+  });
+  // A mesma engenheira cuida do prédio: o síndico deu acesso pelo código dela.
+  await call('POST', `/properties/${bid}/professionals`, { code: marinaProfile.connectCode });
+  const apto84 = (predioUnits as { id: string; label: string }[]).find((u) => u.label === 'Apto 84')!;
+  const { code: codigo84 } = await call('POST', `/building-units/${apto84.id}/code`);
+  const roberto = cookie;
+  cookie = ana;
+  await call('POST', `/properties/${pid}/building/link`, { code: codigo84 });
+  await call('POST', `/properties/${pid}/building/issues`, {
+    title: 'Luz do corredor do 8º andar queimada',
+    description: 'Desde ontem à noite, perto do elevador social.',
+  });
+  // Um código entregue e ainda não usado, para a lista mostrar a situação.
+  cookie = roberto;
+  await call('POST', `/building-units/${(predioUnits as { id: string }[])[0]!.id}/code`);
+  cookie = ana;
+
   // Os avisos com data (manutenções, garantias, documentos, solicitações) saem do job diário:
   // roda uma vez agora para a central já ter o que mostrar.
   await runReminderScan({ db, mailer, config });
@@ -669,6 +739,7 @@ try {
   console.log(`  Senha:     ${DEMO_PASSWORD}`);
   console.log(`  Inquilina: ${TENANT_EMAIL} (mesma senha)`);
   console.log(`  Engenheira: ${PROFESSIONAL_EMAIL} (mesma senha)`);
+  console.log(`  Síndico:   ${MANAGER_EMAIL} (mesma senha)`);
   console.log(`  Dossiê:    ${config.APP_URL}/verificar/${dossier.code}\n`);
 } finally {
   await app.close();
