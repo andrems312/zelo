@@ -22,7 +22,7 @@ test('no celular: importar a planilha de gastos, corrigir na revisão, confirmar
   // A revisão: nada entrou ainda; o conserto vai para o Histórico; a linha sem data trava a confirmação.
   await expect(page).toHaveURL(/\/app\/importacoes\//);
   const rows = page.getByRole('list', { name: 'Linhas da importação' });
-  await expect(rows.getByText('Condomínio janeiro')).toBeVisible();
+  await expect(rows.getByRole('listitem').filter({ hasText: 'Condomínio janeiro' })).toBeVisible();
   const service = rows.getByRole('listitem').filter({ hasText: 'Conserto do portão' });
   await expect(service.getByRole('button', { name: 'Serviço', pressed: true })).toBeVisible();
   await expect(rows.getByText('Falta a data.')).toBeVisible();
