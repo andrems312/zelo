@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, Clock, Home, KeyRound, LogOut, Mail, Send, Trash2, UserPlus } from 'lucide-react';
+import { ArrowRightLeft, Briefcase, Clock, Home, KeyRound, LogOut, Mail, Send, Trash2, UserPlus } from 'lucide-react';
 import {
   can,
   createInviteInput,
@@ -22,6 +22,7 @@ import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate, formatRelative } from '@/lib/format';
 import { useForm } from '@/lib/use-form';
+import { ConnectByCode, ProfessionalSummary } from '@/features/professionals/ui';
 import {
   invitesQuery,
   membersQuery,
@@ -37,8 +38,8 @@ function RolePicker({ value, onChange }: { value: InviteRole; onChange: (role: I
   return (
     <fieldset>
       <legend className="mb-1.5 text-sm font-medium text-stone-800">Tipo de acesso</legend>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {(['editor', 'viewer'] as const).map((role) => (
+      <div className="grid gap-2 sm:grid-cols-3">
+        {(['editor', 'viewer', 'professional'] as const).map((role) => (
           <label
             key={role}
             className={cn(
@@ -184,7 +185,7 @@ export function PeopleDialog({
         ) : (
           <ul className="divide-y divide-stone-100">
             {members.data.map((m) => (
-              <li key={m.userId} className="flex items-center gap-3 py-3">
+              <li key={m.userId} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3">
                 <Avatar name={m.name} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-stone-900">
@@ -214,6 +215,7 @@ export function PeopleDialog({
                     >
                       <option value="editor">{ROLE_LABEL.editor}</option>
                       <option value="viewer">{ROLE_LABEL.viewer}</option>
+                      <option value="professional">{ROLE_LABEL.professional}</option>
                     </select>
                     <button
                       type="button"
@@ -233,6 +235,16 @@ export function PeopleDialog({
                     )}
                   >
                     {ROLE_LABEL[m.role]}
+                  </span>
+                )}
+                {/* Em linha própria, alinhada ao nome: no celular não cabe ao lado do seletor. */}
+                {(m.professional || m.role === 'professional') && (
+                  <span className="basis-full pl-12">
+                    {m.professional ? (
+                      <ProfessionalSummary professional={m.professional} />
+                    ) : (
+                      <span className="block text-[13px] text-stone-500">Profissional, ainda sem perfil</span>
+                    )}
                   </span>
                 )}
               </li>
@@ -260,6 +272,17 @@ export function PeopleDialog({
               </h3>
               <InviteForm propertyId={property.id} full={full} />
             </section>
+            {!full && (
+              <section className="mt-5 border-t border-stone-100 pt-5" aria-labelledby="connect-title">
+                <h3 id="connect-title" className="mb-1 flex items-center gap-2 text-sm font-semibold text-stone-900">
+                  <Briefcase className="size-4 text-brand-700" aria-hidden /> Tem o código de um profissional?
+                </h3>
+                <p className="mb-3 text-[13px] leading-snug text-stone-600">
+                  Engenheiros, arquitetos e técnicos com perfil no Zelo têm um código. Digite aqui para dar acesso sem precisar do e-mail.
+                </p>
+                <ConnectByCode propertyId={property.id} />
+              </section>
+            )}
           </>
         )}
       </Dialog>

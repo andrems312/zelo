@@ -28,6 +28,8 @@ const TITLES: [RegExp, string | null][] = [
   [/^\/app\/notificacoes$/, 'Notificações'],
   [/^\/app\/solicitacoes\/[^/]+$/, null],
   [/^\/app\/configuracoes$/, 'Configurações'],
+  [/^\/app\/profissional$/, 'Clientes'],
+  [/^\/app\/conectar$/, 'Dar acesso a um profissional'],
 ];
 
 export function formatTitle(title: string) {

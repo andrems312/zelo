@@ -180,6 +180,20 @@ describe('profissionais', () => {
     expect((await owner.get(`/api/properties/${propertyId}/records/verify`)).json().report.ok).toBe(false);
   });
 
+  it('os avisos de orçamento (decisão pendente, valor aprovado) não chegam ao profissional', async () => {
+    const { pro, owner, propertyId } = await connected();
+    const issue = (await owner.post(`/api/properties/${propertyId}/issues`, { title: 'Vazamento', category: 'hydraulic' })).json().issue;
+    await owner.post(`/api/issues/${issue.id}/quotes`, { providerName: 'Hidro Já', amountCents: 25000 });
+    await owner.patch(`/api/issues/${issue.id}`, { status: 'awaiting_approval' });
+    const quoteId = (await owner.get(`/api/issues/${issue.id}`)).json().issue.quoteList[0].id as string;
+    await owner.post(`/api/issues/${issue.id}/quotes/${quoteId}/approve`);
+    const notes = (await pro.get('/api/notifications')).json().notifications as { kind: string; data: Record<string, unknown> }[];
+    expect(notes.some((n) => n.kind === 'issue_awaiting_approval')).toBe(false);
+    expect(notes.some((n) => n.data.action === 'quote_approved' || 'amountCents' in n.data)).toBe(false);
+    // A solicitação em si ele acompanha.
+    expect(notes.some((n) => n.kind === 'issue_update' && n.data.action === 'created')).toBe(true);
+  });
+
   it('o laudo classifica os problemas por risco, assina com o registro e abre as solicitações', async () => {
     const { pro, owner, propertyId } = await connected();
     const created = await pro.post(`/api/properties/${propertyId}/inspections`, { kind: 'technical', performedOn: today, artNumber: 'ART-99' });

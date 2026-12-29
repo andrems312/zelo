@@ -18,8 +18,8 @@ import {
 import {
   ADJUSTMENT_INDEXES,
   GUARANTEE_KINDS,
-  INSPECTION_KINDS,
   LEASE_STATUSES,
+  inspectionTitle,
   can,
   formatMoney,
   monthLabel,
@@ -462,6 +462,16 @@ function LeaseView({
 
 export function InspectionStatusLine({ inspection: i }: { inspection: InspectionSummary }) {
   if (i.status === 'draft') return <>Em andamento · {i.filledCount} de {i.itemCount} itens avaliados</>;
+  if (i.kind === 'technical') {
+    const { critical, medium, minimal } = i.riskCounts;
+    const total = critical + medium + minimal;
+    return (
+      <>
+        Laudo finalizado · {total === 0 ? 'nenhum problema' : `${critical} crítico, ${medium} médio, ${minimal} mínimo`}
+        {i.technicalRegistry ? ` · ${i.technicalRegistry}` : ''}
+      </>
+    );
+  }
   return (
     <>
       Finalizada · {i.itemCount} itens{i.problemCount > 0 ? `, ${i.problemCount} com problema` : ''} · {i.photoCount}{' '}
@@ -484,7 +494,7 @@ export function InspectionList({ inspections }: { inspections: InspectionSummary
             <ClipboardCheck className={cn('size-5 shrink-0', i.status === 'done' ? 'text-brand-700' : 'text-stone-400')} aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block font-medium text-stone-900">
-                Vistoria de {INSPECTION_KINDS[i.kind].toLowerCase()} · {formatIsoDate(i.performedOn)}
+                {inspectionTitle(i.kind)} · {formatIsoDate(i.performedOn)}
               </span>
               <span className="block text-[13px] text-stone-500">
                 <InspectionStatusLine inspection={i} />

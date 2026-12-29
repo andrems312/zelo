@@ -12,6 +12,7 @@ import {
   todayIn,
   trashPropertyInput,
   type MaintenanceTask,
+  type Permission,
   type PropertySummary,
   type UpdatePropertyInput,
 } from '@zelo/shared';
@@ -54,12 +55,30 @@ import { FinanceTab } from '@/features/finance/finance-tab';
 import { InsuranceTab } from '@/features/insurance/insurance-tab';
 import { RenovationsTab } from '@/features/renovations/ui';
 import { LeaseTab } from '@/features/leases/lease-tab';
+import { InspectionsTab } from '@/features/leases/inspections-tab';
 import { TenantPropertyPage } from '@/features/leases/tenancy';
 import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/format';
 import { usePageTitle } from '@/lib/page-title';
+
+/** As abas do imóvel e a permissão que cada uma pede. */
+const TABS = [
+  ['plano', 'Plano', 'plan.view'],
+  ['solicitacoes', 'Solicitações', 'issues.view'],
+  ['historico', 'Histórico', 'records.view'],
+  ['documentos', 'Documentos', 'documents.view'],
+  ['gastos', 'Gastos', 'finance.view'],
+  ['seguros', 'Seguros', 'insurance.view'],
+  ['reformas', 'Reformas', 'renovations.view'],
+  ['locacao', 'Locação', 'leases.view'],
+  ['vistorias', 'Vistorias', 'inspections.view'],
+  ['ambientes', 'Ambientes', 'rooms.view'],
+  ['equipamentos', 'Equipamentos', 'equipment.view'],
+  ['prestadores', 'Prestadores', 'providers.view'],
+  ['sobre', 'Sobre o imóvel', 'property.view'],
+] as const satisfies readonly (readonly [string, string, Permission])[];
 
 export function PropertyDetailPage() {
   const { propertyId } = useParams({ from: '/app/imoveis/$propertyId' });
@@ -106,7 +125,9 @@ export function PropertyDetailPage() {
   const p = property.data;
   if (p.historyUntil) return <SoldPropertyPage property={p} soldAt={p.historyUntil} />;
   if (p.role === 'tenant') return <TenantPropertyPage property={p} tab={aba} />;
-  const tab = aba ?? 'plano';
+  // Só as abas que o papel alcança (o profissional não tem Gastos, Seguros nem Locação).
+  const tabs = TABS.filter(([, , permission]) => can(p.role, permission));
+  const tab = tabs.some(([key]) => key === aba) ? aba! : 'plano';
 
   return (
     <>
@@ -145,10 +166,12 @@ export function PropertyDetailPage() {
           </p>
         </div>
         <div className="flex w-full gap-2 sm:w-auto">
-          <Button variant="secondary" className="flex-1 sm:flex-none" onClick={() => setDialog('people')}>
-            <Users className="size-4" aria-hidden />
-            {p.memberCount > 1 ? `${p.memberCount} pessoas` : 'Compartilhar'}
-          </Button>
+          {can(p.role, 'members.view') && (
+            <Button variant="secondary" className="flex-1 sm:flex-none" onClick={() => setDialog('people')}>
+              <Users className="size-4" aria-hidden />
+              {p.memberCount > 1 ? `${p.memberCount} pessoas` : 'Compartilhar'}
+            </Button>
+          )}
           {can(p.role, 'dossiers.manage') && (
             <Button variant="secondary" className="flex-1 sm:flex-none" onClick={() => setDialog('dossier')}>
               <FileText className="size-4" aria-hidden /> Dossiê PDF
@@ -158,7 +181,9 @@ export function PropertyDetailPage() {
       </div>
       {p.role !== 'owner' && (
         <p className="-mt-3 mb-5 text-sm text-stone-500">
-          Compartilhado com você · {p.role === 'editor' ? 'você pode registrar serviços' : 'acesso só de leitura'}
+          {p.role === 'professional'
+            ? 'Você cuida deste imóvel como profissional · o financeiro, os seguros e a locação ficam com o proprietário'
+            : `Compartilhado com você · ${p.role === 'editor' ? 'você pode registrar serviços' : 'acesso só de leitura'}`}
         </p>
       )}
       <PeopleDialog property={p} open={dialog === 'people'} onClose={() => setDialog(null)} />
@@ -175,22 +200,7 @@ export function PropertyDetailPage() {
         className="-mx-4 mb-6 flex gap-1 overflow-x-auto border-b border-stone-200 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0"
         aria-label="Seções do imóvel"
       >
-        {(
-          [
-            ['plano', 'Plano'],
-            ['solicitacoes', 'Solicitações'],
-            ['historico', 'Histórico'],
-            ['documentos', 'Documentos'],
-            ['gastos', 'Gastos'],
-            ['seguros', 'Seguros'],
-            ['reformas', 'Reformas'],
-            ['locacao', 'Locação'],
-            ['ambientes', 'Ambientes'],
-            ['equipamentos', 'Equipamentos'],
-            ['prestadores', 'Prestadores'],
-            ['sobre', 'Sobre o imóvel'],
-          ] as const
-        ).map(([key, label]) => (
+        {tabs.map(([key, label]) => (
           <Link
             key={key}
             to="/app/imoveis/$propertyId"
@@ -216,6 +226,7 @@ export function PropertyDetailPage() {
       {tab === 'seguros' && <InsuranceTab propertyId={p.id} canEdit={can(p.role, 'insurance.edit')} />}
       {tab === 'reformas' && <RenovationsTab propertyId={p.id} canEdit={can(p.role, 'renovations.edit')} />}
       {tab === 'locacao' && <LeaseTab propertyId={p.id} role={p.role} />}
+      {tab === 'vistorias' && <InspectionsTab propertyId={p.id} canEdit={can(p.role, 'inspections.edit')} />}
       {tab === 'ambientes' && (
         <RoomsTab propertyId={p.id} kind={p.kind} features={p.features} canEdit={can(p.role, 'rooms.edit')} />
       )}
@@ -525,7 +536,7 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
         )}
       </form>
 
-      <OwnershipCard property={property} />
+      {can(property.role, 'ownership.view') && <OwnershipCard property={property} />}
       {can(property.role, 'transfer.manage') && <TransferCard property={property} />}
       {property.role !== 'owner' && me.data && <LeaveCard property={property} userId={me.data.id} />}
 

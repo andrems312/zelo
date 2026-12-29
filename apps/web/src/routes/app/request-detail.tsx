@@ -163,7 +163,8 @@ export function RequestDetailPage() {
           </dl>
         </Card>
 
-        {property.data && can(property.data.role, 'issues.view') && (
+        {/* Orçamentos são dinheiro do dono: quem não vê o financeiro (o profissional) não os vê. */}
+        {property.data && can(property.data.role, 'issues.view') && can(property.data.role, 'finance.view') && (
           <QuotesSection issue={issue} canEdit={canEdit && active} onAdd={() => setDialog('quote')} />
         )}
 

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import {
+  can,
   CATEGORIES,
   CONDO_APPROVALS,
   formatMoney,
@@ -16,6 +17,7 @@ import { Checkbox, Field, SelectField, TextareaField } from '@/components/ui/fie
 import { Alert } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { formatIsoDate } from '@/features/properties/ui';
+import { propertyQuery } from '@/features/properties/queries';
 import { centsToText, moneyText, ProviderSelect } from '@/features/records/fields';
 import { documentsQuery } from '@/features/records/queries';
 import { roomsQuery } from '@/features/rooms/queries';
@@ -71,6 +73,8 @@ export function RenovationDialog({
   const save = useSaveRenovation(propertyId, renovation?.id);
   const rooms = useQuery(roomsQuery(propertyId));
   const docs = useQuery(documentsQuery(propertyId));
+  const property = useQuery(propertyQuery(propertyId));
+  const canBudget = property.data ? can(property.data.role, 'finance.edit') : false;
   const r = renovation;
   const form = useForm({
     schema: renovationForm.extend({ roomIds: z.array(z.string()) }),
@@ -190,13 +194,15 @@ export function RenovationDialog({
           <Field label="Fim previsto (opcional)" type="date" {...form.field('plannedEndOn')} />
         </div>
         <div className="grid gap-5 sm:grid-cols-2">
-          <Field
-            label="Orçamento (R$, opcional)"
-            inputMode="decimal"
-            placeholder="0,00"
-            hint="O planejado. O realizado vem dos pagamentos."
-            {...form.field('budgetCents')}
-          />
+          {canBudget && (
+            <Field
+              label="Orçamento (R$, opcional)"
+              inputMode="decimal"
+              placeholder="0,00"
+              hint="O planejado. O realizado vem dos pagamentos."
+              {...form.field('budgetCents')}
+            />
+          )}
           <ProviderSelect
             propertyId={propertyId}
             label="Quem executa (opcional)"

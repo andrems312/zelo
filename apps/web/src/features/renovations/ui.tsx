@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Camera, ChevronRight, Hammer, Plus } from 'lucide-react';
-import { RENOVATION_STATUSES, budgetUse, formatMoney, type Renovation, type RenovationStatus } from '@zelo/shared';
+import { RENOVATION_STATUSES, budgetUse, can, formatMoney, type Renovation, type RenovationStatus } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Alert, Card } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { EmptyState, formatIsoDate } from '@/features/properties/ui';
+import { propertyQuery } from '@/features/properties/queries';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { RenovationDialog } from './forms';
@@ -76,6 +77,9 @@ function period(r: Renovation) {
 export function RenovationsTab({ propertyId, canEdit }: { propertyId: string; canEdit: boolean }) {
   const list = useQuery(renovationsQuery(propertyId));
   const [creating, setCreating] = useState(false);
+  // Orçamento e pagamentos são do financeiro: o profissional acompanha a obra sem os valores.
+  const property = useQuery(propertyQuery(propertyId));
+  const showMoney = property.data ? can(property.data.role, 'finance.view') : false;
 
   if (list.isPending) {
     return (
@@ -133,7 +137,7 @@ export function RenovationsTab({ propertyId, canEdit }: { propertyId: string; ca
                     <ChevronRight className="mt-1 size-4 shrink-0 text-stone-400" aria-hidden />
                   </span>
                   {period(r) && <span className="mt-2 block text-[13px] text-stone-600">{period(r)}</span>}
-                  {r.status !== 'canceled' && <BudgetBar renovation={r} className="mt-3" />}
+                  {showMoney && r.status !== 'canceled' && <BudgetBar renovation={r} className="mt-3" />}
                   {r.photoCounts.before + r.photoCounts.during + r.photoCounts.after > 0 && (
                     <span className="mt-2 inline-flex items-center gap-1 text-[13px] text-stone-500">
                       <Camera className="size-3.5" aria-hidden />

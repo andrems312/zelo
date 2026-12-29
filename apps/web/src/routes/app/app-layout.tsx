@@ -1,10 +1,11 @@
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
-import { Bell, Building2, CalendarDays, ChevronsUpDown, ClipboardList, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
+import { Bell, Briefcase, Building2, CalendarDays, ChevronsUpDown, ClipboardList, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
 import { NotificationBell, UnreadBadge, useUnreadNotifications } from '@/features/properties/notification-bell';
 import { Avatar, Logo } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { useCurrentUser, useLogout } from '@/features/auth/queries';
+import { useIsProfessional } from '@/features/professionals/queries';
 import { errorMessage } from '@/lib/api';
 
 interface NavItem {
@@ -29,6 +30,20 @@ const NAV: NavItem[] = [
   { to: '/app/configuracoes', label: 'Configurações', icon: Settings },
 ];
 
+/**
+ * Para o profissional, o painel de clientes entra logo depois de Imóveis. No celular ele toma o
+ * lugar de Configurações na barra (que continua no menu da conta, no topo).
+ */
+function useNav(): NavItem[] {
+  const professional = useIsProfessional();
+  if (!professional) return NAV;
+  return NAV.flatMap((item) => {
+    if (item.to === '/app/configuracoes') return [{ ...item, desktopOnly: true }];
+    if (item.to === '/app/imoveis') return [item, { to: '/app/profissional', label: 'Clientes', icon: Briefcase }];
+    return [item];
+  });
+}
+
 export function AppLayout() {
   return (
     <div className="min-h-dvh lg:pl-64">
@@ -44,6 +59,7 @@ export function AppLayout() {
 
 function Sidebar() {
   const unread = useUnreadNotifications();
+  const nav = useNav();
   return (
     <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-stone-200 bg-white lg:flex">
       <div className="flex h-16 items-center justify-between px-5">
@@ -52,7 +68,7 @@ function Sidebar() {
         </Link>
       </div>
       <nav aria-label="Principal" className="flex-1 space-y-1 px-3 py-4">
-        {NAV.map((item) => (
+        {nav.map((item) => (
           <Link
             key={item.to}
             to={item.to}
@@ -92,13 +108,14 @@ function MobileTopBar() {
 }
 
 function MobileTabBar() {
+  const nav = useNav();
   return (
     <nav
       aria-label="Principal"
       className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
     >
       <ul className="mx-auto flex max-w-md">
-        {NAV.filter((item) => !item.desktopOnly).map((item) => (
+        {nav.filter((item) => !item.desktopOnly).map((item) => (
           <li key={item.to} className="flex-1">
             <Link
               to={item.to}

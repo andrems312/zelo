@@ -53,7 +53,7 @@ function useInvalidate() {
   const qc = useQueryClient();
   return () =>
     Promise.all(
-      ['leases', 'tenancy', 'inspections', 'finance', 'notifications', 'overview', 'properties', 'members', 'invites', 'tasks', 'agenda'].map(
+      ['leases', 'tenancy', 'inspections', 'issues', 'professional', 'finance', 'notifications', 'overview', 'properties', 'members', 'invites', 'tasks', 'agenda'].map(
         (key) => qc.invalidateQueries({ queryKey: [key] }),
       ),
     );
@@ -117,6 +117,11 @@ export function useInspectionAction(id: string) {
     reopen: useMutation({ mutationFn: () => call('POST', `/inspections/${id}/reopen`), onSuccess: put }),
     ack: useMutation({ mutationFn: (note: string | null) => call('POST', `/inspections/${id}/ack`, { note }), onSuccess: put }),
     remove: useMutation({ mutationFn: () => api('DELETE', `/inspections/${id}`), onSuccess: invalidate }),
+    /** Laudo: abre uma solicitação para cada problema crítico ou médio. */
+    openIssues: useMutation({
+      mutationFn: () => api<{ created: number; inspection: InspectionDetail }>('POST', `/inspections/${id}/issues`),
+      onSuccess: (r) => put(r.inspection),
+    }),
   };
 }
 
@@ -136,6 +141,11 @@ export function useSaveInspectionItem(inspectionId: string) {
           items,
           filledCount: items.filter((i) => i.condition).length,
           problemCount: items.filter((i) => i.condition === 'damaged' || i.condition === 'missing').length,
+          riskCounts: {
+            critical: items.filter((i) => i.risk === 'critical').length,
+            medium: items.filter((i) => i.risk === 'medium').length,
+            minimal: items.filter((i) => i.risk === 'minimal').length,
+          },
         };
       });
     },

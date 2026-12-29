@@ -38,6 +38,8 @@ const RequestsPage = lazyRouteComponent(() => import('@/routes/app/requests'), '
 const RequestDetailPage = lazyRouteComponent(() => import('@/routes/app/request-detail'), 'RequestDetailPage');
 const RenovationDetailPage = lazyRouteComponent(() => import('@/routes/app/renovation-detail'), 'RenovationDetailPage');
 const InspectionDetailPage = lazyRouteComponent(() => import('@/routes/app/inspection-detail'), 'InspectionDetailPage');
+const ProfessionalPage = lazyRouteComponent(() => import('@/routes/app/professional'), 'ProfessionalPage');
+const ConnectPage = lazyRouteComponent(() => import('@/routes/app/connect'), 'ConnectPage');
 const InvitePage = lazyRouteComponent(() => import('@/routes/public/invite'), 'InvitePage');
 const VerifyDossierPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierPage');
 const VerifyDossierFormPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierFormPage');
@@ -151,7 +153,22 @@ const propertyRoute = createRoute({
   validateSearch: z.object({
     // "pendencias" é o nome antigo da aba Solicitações: links antigos continuam funcionando.
     aba: z
-      .enum(['plano', 'solicitacoes', 'pendencias', 'historico', 'documentos', 'gastos', 'seguros', 'reformas', 'locacao', 'ambientes', 'equipamentos', 'prestadores', 'sobre'])
+      .enum([
+        'plano',
+        'solicitacoes',
+        'pendencias',
+        'historico',
+        'documentos',
+        'gastos',
+        'seguros',
+        'reformas',
+        'locacao',
+        'vistorias',
+        'ambientes',
+        'equipamentos',
+        'prestadores',
+        'sobre',
+      ])
       .transform((a) => (a === 'pendencias' ? 'solicitacoes' : a))
       .optional()
       .catch(undefined),
@@ -186,6 +203,14 @@ const inspectionRoute = createRoute({
   component: InspectionDetailPage,
 });
 
+const professionalRoute = createRoute({ getParentRoute: () => appRoute, path: '/profissional', component: ProfessionalPage });
+const connectRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/conectar',
+  validateSearch: z.object({ codigo: z.string().max(20).optional().catch(undefined) }),
+  component: ConnectPage,
+});
+
 const routeTree = rootRoute.addChildren([
   landingRoute,
   loginRoute,
@@ -209,6 +234,8 @@ const routeTree = rootRoute.addChildren([
     requestDetailRoute,
     renovationRoute,
     inspectionRoute,
+    professionalRoute,
+    connectRoute,
     notificationsRoute,
     transferRoute,
   ]),

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { PASSWORD_MIN_LENGTH, registerInput } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
@@ -12,12 +13,16 @@ export function RegisterPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: '/criar-conta' });
   const register = useRegister();
+  // Profissional (autocadastro): depois da conta, vai direto criar o perfil e pegar o código.
+  const [professional, setProfessional] = useState(false);
   const form = useForm({
     schema: registerInput,
     initial: { name: '', email: search.email ?? '', password: '', acceptTerms: false as unknown as true },
     onSubmit: async (data) => {
       await register.mutateAsync(data);
-      await navigate({ to: safeRedirect(search.redirect), replace: true });
+      // Quem veio por um convite volta para ele; o profissional sem convite vai para o painel.
+      if (professional && !search.redirect) await navigate({ to: '/app/profissional', replace: true });
+      else await navigate({ to: safeRedirect(search.redirect), replace: true });
     },
   });
 
@@ -45,6 +50,15 @@ export function RegisterPage() {
           hint={`Pelo menos ${PASSWORD_MIN_LENGTH} caracteres. Uma frase fácil de lembrar funciona bem.`}
           {...form.field('password')}
         />
+        {/* Quem chega por um convite já tem o papel definido nele. */}
+        {!search.redirect && (
+          <Checkbox
+            name="professional"
+            checked={professional}
+            onChange={(e) => setProfessional(e.target.checked)}
+            label="Sou profissional: engenheiro, arquiteto, técnico ou vistoriador que cuida de imóveis de clientes"
+          />
+        )}
         <Checkbox
           {...form.checkbox('acceptTerms')}
           label={

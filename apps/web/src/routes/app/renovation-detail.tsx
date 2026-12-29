@@ -2,15 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, CheckCircle2, FileText, Hammer, History, Pencil, Plus, ShieldCheck } from 'lucide-react';
-import {
-  CATEGORIES,
-  CONDO_APPROVALS,
-  PHOTO_STAGES,
-  can,
-  formatMoney,
-  type PhotoStage,
-  type RenovationDetail,
-} from '@zelo/shared';
+import { CATEGORIES, CONDO_APPROVALS, PHOTO_STAGES, can, formatMoney, type PhotoStage, type RenovationDetail } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
@@ -84,64 +76,66 @@ export function RenovationDetailPage() {
       <div className="space-y-6">
         <NextStep renovation={r} canEdit={canEdit} onComplete={() => setDialog('complete')} onOpenRecord={setOpenRecord} />
 
-        <Card>
-          <CardHeader
-            title="Planejado × realizado"
-            description="O orçamento contra o que já foi pago e o que está lançado a pagar. Os pagamentos entram em Gastos, na categoria Reforma."
-            action={
-              canPay &&
-              r.status !== 'canceled' && (
-                <Button size="sm" variant="secondary" onClick={() => setDialog('payment')}>
-                  <Plus className="size-4" aria-hidden /> Pagamento
-                </Button>
-              )
-            }
-          />
-          <div className="px-5 py-4 sm:px-6">
-            <BudgetBar renovation={r} />
-          </div>
-          {r.payments.length > 0 && (
-            <ul className="divide-y divide-stone-100 border-t border-stone-100">
-              {r.payments.map((p) => (
-                <li key={p.id} className="flex items-center gap-3 px-5 py-3 text-sm sm:px-6">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-stone-900">{p.title}</span>
-                    <span className="text-[13px] text-stone-500">
-                      {p.paidOn ? `Pago em ${formatIsoDate(p.paidOn)}` : `Vence em ${formatIsoDate(p.dueOn)}`}
+        {role && can(role, 'finance.view') && (
+          <Card>
+            <CardHeader
+              title="Planejado × realizado"
+              description="O orçamento contra o que já foi pago e o que está lançado a pagar. Os pagamentos entram em Gastos, na categoria Reforma."
+              action={
+                canPay &&
+                r.status !== 'canceled' && (
+                  <Button size="sm" variant="secondary" onClick={() => setDialog('payment')}>
+                    <Plus className="size-4" aria-hidden /> Pagamento
+                  </Button>
+                )
+              }
+            />
+            <div className="px-5 py-4 sm:px-6">
+              <BudgetBar renovation={r} />
+            </div>
+            {r.payments.length > 0 && (
+              <ul className="divide-y divide-stone-100 border-t border-stone-100">
+                {r.payments.map((p) => (
+                  <li key={p.id} className="flex items-center gap-3 px-5 py-3 text-sm sm:px-6">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-stone-900">{p.title}</span>
+                      <span className="text-[13px] text-stone-500">
+                        {p.paidOn ? `Pago em ${formatIsoDate(p.paidOn)}` : `Vence em ${formatIsoDate(p.dueOn)}`}
+                      </span>
                     </span>
-                  </span>
-                  {!p.paidOn && (
-                    <span
-                      className={cn(
-                        'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
-                        p.status === 'overdue' ? 'bg-red-50 text-red-800 ring-red-200' : 'bg-amber-50 text-amber-900 ring-amber-200',
-                      )}
-                    >
-                      {p.status === 'overdue' ? 'Atrasado' : 'A pagar'}
+                    {!p.paidOn && (
+                      <span
+                        className={cn(
+                          'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+                          p.status === 'overdue' ? 'bg-red-50 text-red-800 ring-red-200' : 'bg-amber-50 text-amber-900 ring-amber-200',
+                        )}
+                      >
+                        {p.status === 'overdue' ? 'Atrasado' : 'A pagar'}
+                      </span>
+                    )}
+                    <span className={cn('shrink-0 font-semibold tabular-nums', p.paidOn ? 'text-stone-900' : 'text-stone-500')}>
+                      {formatMoney(p.amountCents)}
                     </span>
-                  )}
-                  <span className={cn('shrink-0 font-semibold tabular-nums', p.paidOn ? 'text-stone-900' : 'text-stone-500')}>
-                    {formatMoney(p.amountCents)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {r.pendingCents > 0 && (
-            <p className="border-t border-stone-100 px-5 py-3 text-[13px] text-stone-500 sm:px-6">
-              Para pagar uma parcela, use as contas a pagar em{' '}
-              <Link
-                to="/app/imoveis/$propertyId"
-                params={{ propertyId: r.propertyId }}
-                search={{ aba: 'gastos' }}
-                className="font-medium text-brand-700 hover:underline"
-              >
-                Gastos
-              </Link>
-              .
-            </p>
-          )}
-        </Card>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {r.pendingCents > 0 && (
+              <p className="border-t border-stone-100 px-5 py-3 text-[13px] text-stone-500 sm:px-6">
+                Para pagar uma parcela, use as contas a pagar em{' '}
+                <Link
+                  to="/app/imoveis/$propertyId"
+                  params={{ propertyId: r.propertyId }}
+                  search={{ aba: 'gastos' }}
+                  className="font-medium text-brand-700 hover:underline"
+                >
+                  Gastos
+                </Link>
+                .
+              </p>
+            )}
+          </Card>
+        )}
 
         <Photos renovation={r} canEdit={canEdit} />
 
@@ -245,8 +239,8 @@ function NextStep({
         <p className="flex min-w-0 flex-1 gap-2.5 text-sm text-stone-700">
           <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-brand-700" aria-hidden />
           <span>
-          Concluída{r.finishedOn && ` em ${formatIsoDate(r.finishedOn)}`}. Está no Histórico do imóvel
-          {r.record.sealedAt ? ', selada.' : '; será selada em até 48 horas (até lá, dá para corrigir).'}
+            Concluída{r.finishedOn && ` em ${formatIsoDate(r.finishedOn)}`}. Está no Histórico do imóvel
+            {r.record.sealedAt ? ', selada.' : '; será selada em até 48 horas (até lá, dá para corrigir).'}
           </span>
         </p>
         <Button size="sm" variant="secondary" onClick={() => onOpenRecord(r.record!.id)}>
@@ -260,7 +254,12 @@ function NextStep({
     return (
       <Card className="flex flex-wrap items-center gap-3 px-5 py-4 sm:px-6">
         <p className="min-w-0 flex-1 text-sm text-stone-600">Reforma cancelada. Os pagamentos feitos continuam em Gastos.</p>
-        <Button size="sm" variant="secondary" loading={action.isPending} onClick={() => run(() => action.mutateAsync('reopen'), 'Reforma reaberta.')}>
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={action.isPending}
+          onClick={() => run(() => action.mutateAsync('reopen'), 'Reforma reaberta.')}
+        >
           Reabrir
         </Button>
       </Card>

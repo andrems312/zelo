@@ -5,19 +5,23 @@ import { Laptop, Smartphone } from 'lucide-react';
 import { z } from 'zod';
 import {
   PASSWORD_MIN_LENGTH,
+  PROFESSIONS,
+  registryLabel,
   changePasswordInput,
   deleteAccountInput,
   updateProfileInput,
   type PublicUser,
   type SessionInfo,
 } from '@zelo/shared';
-import { Button } from '@/components/ui/button';
+import { Button, buttonClass } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Alert, Card, CardHeader, PageHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
 import { meQuery, useCurrentUser } from '@/features/auth/queries';
+import { myProfessionalProfileQuery } from '@/features/professionals/queries';
+import { ProfileDialog } from '@/features/professionals/ui';
 import { propertiesQuery, trashQuery } from '@/features/properties/queries';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -30,12 +34,44 @@ export function SettingsPage() {
       <PageHeader title="Configurações" description="Seus dados, sua segurança e sua privacidade." />
       <div className="space-y-6">
         <ProfileCard />
+        <ProfessionalCard />
         <NotificationsCard />
         <PasswordCard />
         <SessionsCard />
         <DangerZone />
       </div>
     </>
+  );
+}
+
+/** Autocadastro do profissional: o perfil e o código ficam no painel de clientes. */
+function ProfessionalCard() {
+  const profile = useQuery(myProfessionalProfileQuery);
+  const [editing, setEditing] = useState(false);
+  if (profile.isPending) return null;
+  return (
+    <Card>
+      <CardHeader
+        title="Área do profissional"
+        description={
+          profile.data
+            ? `${PROFESSIONS[profile.data.profession]}${registryLabel(profile.data) ? ` · ${registryLabel(profile.data)}` : ''}`
+            : 'Engenheiro, arquiteto, técnico ou vistoriador? Crie o perfil para atender clientes no Zelo, com o seu registro nos serviços e laudos.'
+        }
+        action={
+          profile.data ? (
+            <Link to="/app/profissional" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+              Abrir painel
+            </Link>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
+              Criar perfil
+            </Button>
+          )
+        }
+      />
+      {editing && <ProfileDialog profile={null} onClose={() => setEditing(false)} />}
+    </Card>
   );
 }
 

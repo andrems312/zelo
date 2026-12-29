@@ -20,7 +20,7 @@ test('convite: a pessoa cria a conta pelo link e entra só com acesso de leitura
   await expect(friend.getByLabel('E-mail')).toHaveValue(friendEmail);
   await friend.getByLabel('Seu nome').fill('Bia');
   await friend.getByLabel('Senha', { exact: true }).fill(PASSWORD);
-  await friend.getByRole('checkbox').check();
+  await friend.getByRole('checkbox', { name: /Li e aceito/ }).check();
   await friend.getByRole('button', { name: 'Criar conta' }).click();
   await friend.getByRole('button', { name: 'Aceitar convite' }).click();
 

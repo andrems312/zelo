@@ -27,9 +27,10 @@ type NewNotification = typeof notifications.$inferInsert;
  */
 export async function issueAlertCandidates(db: Executor, now: Date = new Date(), issueId?: string): Promise<NewNotification[]> {
   const only = issueId ? eq(issues.id, issueId) : undefined;
-  // `who`: quem é avisado. Decisão de orçamento é de quem vê as solicitações; a visita marcada
-  // avisa também o inquilino que abriu a solicitação.
-  const members = (q: ReturnType<typeof and>, who: 'team' | 'all') =>
+  // `who`: quem é avisado. Decisão de orçamento é de quem vê o dinheiro (o profissional
+  // vê a solicitação, mas não os orçamentos); a visita marcada avisa também o inquilino que
+  // abriu a solicitação.
+  const members = (q: ReturnType<typeof and>, who: 'money' | 'all') =>
     db
       .select({
         userId: users.id,
@@ -50,15 +51,15 @@ export async function issueAlertCandidates(db: Executor, now: Date = new Date(),
         and(
           eq(propertyMembers.propertyId, issues.propertyId),
           activeMember(),
-          who === 'team'
-            ? roleCanSql(propertyMembers.role, 'issues.view')
+          who === 'money'
+            ? and(roleCanSql(propertyMembers.role, 'issues.view'), roleCanSql(propertyMembers.role, 'finance.view'))
             : issueVisibleSql(propertyMembers.role, issues.createdById, propertyMembers.userId),
         ),
       )
       .innerJoin(users, eq(users.id, propertyMembers.userId))
       .where(and(isNull(issues.resolvedAt), only, q));
 
-  const awaiting = await members(eq(issues.status, 'awaiting_approval'), 'team');
+  const awaiting = await members(eq(issues.status, 'awaiting_approval'), 'money');
   // Janela larga em UTC; o corte exato é feito no fuso de cada pessoa.
   const utcToday = todayIn('UTC', now);
   const scheduled = await members(
@@ -150,9 +151,10 @@ export async function notifyIssueEvent(
       and(
         eq(propertyMembers.propertyId, issue.propertyId),
         activeMember(),
-        // O inquilino é avisado das solicitações dele, mas não de orçamentos.
+        // O inquilino é avisado das solicitações dele, mas não de orçamentos; o profissional
+        // também não (o aviso leva o valor aprovado).
         e.action === 'quote_approved'
-          ? roleCanSql(propertyMembers.role, 'issues.view')
+          ? and(roleCanSql(propertyMembers.role, 'issues.view'), roleCanSql(propertyMembers.role, 'finance.view'))
           : issueVisibleSql(propertyMembers.role, sql`${issue.createdById}::uuid`, propertyMembers.userId),
         e.actorId ? ne(propertyMembers.userId, e.actorId) : undefined,
       ),

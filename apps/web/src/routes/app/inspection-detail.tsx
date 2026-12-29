@@ -1,16 +1,22 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Camera, CheckCircle2, Columns2, Download, Fingerprint, MessageSquare, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowLeft, Camera, CheckCircle2, ClipboardList, Columns2, Download, ExternalLink, Fingerprint, MessageSquare, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
-  INSPECTION_KINDS,
   ITEM_CONDITIONS,
+  RISK_DESCRIPTION,
+  RISK_LEVELS,
+  RISKS_THAT_OPEN_ISSUES,
   can,
   compareInspections,
+  inspectionTitle,
+  needsRisk,
   type ComparisonRow,
   type InspectionDetail,
   type InspectionItem,
   type ItemCondition,
+  type MemberRole,
+  type RiskLevel,
 } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { TextareaField } from '@/components/ui/field';
@@ -44,6 +50,29 @@ const CONDITION_BADGE: Record<ItemCondition, string> = {
   na: 'bg-stone-100 text-stone-600 ring-stone-200',
 };
 
+const RISK_ORDER: RiskLevel[] = ['critical', 'medium', 'minimal'];
+const RISK_STYLE: Record<RiskLevel, string> = {
+  critical: 'bg-red-700 text-white ring-red-700',
+  medium: 'bg-amber-600 text-white ring-amber-600',
+  minimal: 'bg-stone-600 text-white ring-stone-600',
+};
+const RISK_BADGE: Record<RiskLevel, string> = {
+  critical: 'bg-red-50 text-red-800 ring-red-200',
+  medium: 'bg-amber-50 text-amber-900 ring-amber-200',
+  minimal: 'bg-stone-100 text-stone-700 ring-stone-200',
+};
+
+function RiskBadge({ risk }: { risk: RiskLevel }) {
+  return (
+    <span className={cn('inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset', RISK_BADGE[risk])}>
+      Risco {RISK_LEVELS[risk].toLowerCase()}
+    </span>
+  );
+}
+
+/** Para onde volta: o laudo e a periódica ficam em Vistorias; as da locação, em Locação. */
+const backTab = (v: InspectionDetail) => (v.leaseId && v.kind !== 'technical' ? ('locacao' as const) : ('vistorias' as const));
+
 function ConditionBadge({ condition }: { condition: ItemCondition | null }) {
   if (!condition) return <span className="text-[13px] text-stone-400">Sem avaliação</span>;
   return (
@@ -69,7 +98,7 @@ export function InspectionDetailPage() {
   const query = useQuery(inspectionQuery(inspectionId));
   const property = useQuery({ ...propertyQuery(query.data?.propertyId ?? ''), enabled: Boolean(query.data) });
   const [comparing, setComparing] = useState(false);
-  usePageTitle(query.data ? `Vistoria de ${INSPECTION_KINDS[query.data.kind].toLowerCase()}` : 'Vistoria');
+  usePageTitle(query.data ? inspectionTitle(query.data.kind) : 'Vistoria');
 
   if (query.isPending) {
     return (
@@ -85,36 +114,48 @@ export function InspectionDetailPage() {
   const canEdit = role ? can(role, 'inspections.edit') : false;
   const isTenant = role === 'tenant';
   const draft = v.status === 'draft';
+  const technical = v.kind === 'technical';
 
   return (
     <div className={cn(draft && canEdit && 'pb-20')}>
       <Link
         to="/app/imoveis/$propertyId"
         params={{ propertyId: v.propertyId }}
-        search={{ aba: 'locacao' }}
+        search={{ aba: role === 'tenant' ? 'locacao' : backTab(v) }}
         className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900"
       >
         <ArrowLeft className="size-4" aria-hidden /> {property.data?.name ?? 'Imóvel'}
       </Link>
       <header className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight text-stone-900 sm:text-[28px]">Vistoria de {INSPECTION_KINDS[v.kind].toLowerCase()}</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-stone-900 sm:text-[28px]">{inspectionTitle(v.kind)}</h1>
         <p className="mt-1 text-sm text-stone-600">
           {formatIsoDate(v.performedOn)}
-          {v.inspectorName && ` · por ${v.inspectorName}`}
+          {v.inspectorName && ` · ${technical ? 'responsável' : 'por'} ${v.inspectorName}`}
+          {v.technicalRegistry && ` · ${v.technicalRegistry}`}
+          {v.artNumber && ` · ART ${v.artNumber}`}
           {v.tenantName && ` · inquilino ${v.tenantName}`}
         </p>
       </header>
 
       <div className="space-y-6">
         {draft ? (
-          canEdit && (
+          canEdit &&
+          (technical ? (
+            <>
+              <Alert tone="info">
+                Avalie cada item e, nos regulares, danificados ou faltando, classifique o risco: crítico (corrigir já), médio (programar)
+                ou mínimo (acompanhar). Ao finalizar, os críticos e médios podem virar solicitações.
+              </Alert>
+              <SignatureCard inspection={v} />
+            </>
+          ) : (
             <Alert tone="info">
               Avalie cada item tocando no estado e fotografe o que importa. Use “Não se aplica” no que não existe. Ao finalizar, a
               vistoria ganha uma impressão digital e não muda mais.
             </Alert>
-          )
+          ))
         ) : (
-          <DoneCard inspection={v} canEdit={canEdit} isTenant={isTenant} />
+          <DoneCard inspection={v} canEdit={canEdit} isTenant={isTenant} role={role} />
         )}
 
         {v.compareWithId && !draft && (
@@ -164,6 +205,21 @@ function ItemRow({ inspection, item, editable }: { inspection: InspectionDetail;
   const [note, setNote] = useState(item.notes ?? '');
   const [photosOpen, setPhotosOpen] = useState(false);
   const shown = pending !== undefined ? pending : item.condition;
+  const [pendingRisk, setPendingRisk] = useState<RiskLevel | null | undefined>(undefined);
+  const shownRisk = pendingRisk !== undefined ? pendingRisk : item.risk;
+  const asksRisk = needsRisk(inspection.kind, shown);
+
+  async function chooseRisk(risk: RiskLevel) {
+    const next = shownRisk === risk ? null : risk;
+    setPendingRisk(next);
+    try {
+      await save.mutateAsync({ id: item.id, risk: next });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setPendingRisk(undefined);
+    }
+  }
 
   async function choose(condition: ItemCondition) {
     const next = shown === condition ? null : condition;
@@ -198,11 +254,23 @@ function ItemRow({ inspection, item, editable }: { inspection: InspectionDetail;
   if (!editable) {
     return (
       <li className="px-5 py-3.5 sm:px-6">
-        <div className="flex items-start gap-3">
-          <span className="min-w-0 flex-1 font-medium text-stone-900">{item.label}</span>
-          <ConditionBadge condition={item.condition} />
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+          <span className="min-w-40 flex-1 font-medium break-words text-stone-900">{item.label}</span>
+          <span className="flex flex-wrap justify-end gap-1">
+            <ConditionBadge condition={item.condition} />
+            {item.risk && <RiskBadge risk={item.risk} />}
+          </span>
         </div>
         {item.notes && <p className="mt-1 text-sm whitespace-pre-line text-stone-600">{item.notes}</p>}
+        {item.issueId && (
+          <Link
+            to="/app/solicitacoes/$issueId"
+            params={{ issueId: item.issueId }}
+            className="mt-1 inline-flex items-center gap-1 text-[13px] font-semibold text-brand-700 hover:underline"
+          >
+            <ExternalLink className="size-3.5" aria-hidden /> Ver a solicitação
+          </Link>
+        )}
         {item.attachments.length > 0 && (
           <div className="mt-2">
             <AttachmentGallery attachments={item.attachments} canDelete={false} />
@@ -241,6 +309,31 @@ function ItemRow({ inspection, item, editable }: { inspection: InspectionDetail;
           </button>
         ))}
       </div>
+      {asksRisk && (
+        <div className="mt-2 rounded-lg bg-stone-50 p-2 ring-1 ring-stone-200 ring-inset">
+          <p className="mb-1.5 px-0.5 text-[13px] font-medium text-stone-700">
+            Risco{!shownRisk && <span className="font-normal text-red-700"> · falta classificar</span>}
+          </p>
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label={`Risco de ${item.label}`}>
+            {RISK_ORDER.map((r) => (
+              <button
+                key={r}
+                type="button"
+                aria-pressed={shownRisk === r}
+                title={RISK_DESCRIPTION[r]}
+                onClick={() => chooseRisk(r)}
+                className={cn(
+                  'min-h-10 rounded-lg px-2 py-2 text-[13px] font-semibold ring-1 transition-colors ring-inset sm:min-h-0 sm:py-1.5',
+                  shownRisk === r ? RISK_STYLE[r] : 'bg-white text-stone-700 ring-stone-200 hover:bg-stone-100',
+                )}
+              >
+                {RISK_LEVELS[r]}
+              </button>
+            ))}
+          </div>
+          {shownRisk && <p className="mt-1.5 px-0.5 text-[12px] leading-snug text-stone-500">{RISK_DESCRIPTION[shownRisk]}</p>}
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
         <button
           type="button"
@@ -355,11 +448,13 @@ function FinalizeBar({ inspection: v }: { inspection: InspectionDetail }) {
   const { finalize } = useInspectionAction(v.id);
   const toast = useToast();
   const missing = v.itemCount - v.filledCount;
+  const unrated = v.items.filter((i) => needsRisk(v.kind, i.condition) && !i.risk).length;
+  const noun = v.kind === 'technical' ? 'o laudo' : 'a vistoria';
   async function submit() {
-    if (!window.confirm('Finalizar a vistoria? Depois disso os itens e as fotos não mudam mais (dá para reabrir em até 48 horas).')) return;
+    if (!window.confirm(`Finalizar ${noun}? Depois disso os itens e as fotos não mudam mais (dá para reabrir em até 48 horas).`)) return;
     try {
       await finalize.mutateAsync();
-      toast.success('Vistoria finalizada.');
+      toast.success(v.kind === 'technical' ? 'Laudo finalizado.' : 'Vistoria finalizada.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       toast.error(errorMessage(err));
@@ -372,12 +467,18 @@ function FinalizeBar({ inspection: v }: { inspection: InspectionDetail }) {
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-stone-900">
             {v.filledCount} de {v.itemCount} avaliados
+            {unrated > 0 && <span className="font-medium text-red-700"> · falta o risco de {unrated}</span>}
           </p>
           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-stone-100" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-label="Itens avaliados">
             <div className="h-full rounded-full bg-brand-600 transition-[width]" style={{ width: `${percent}%` }} />
           </div>
         </div>
-        <Button onClick={submit} loading={finalize.isPending} disabled={missing > 0 || v.itemCount === 0} title={missing > 0 ? `Faltam ${missing} itens` : undefined}>
+        <Button
+          onClick={submit}
+          loading={finalize.isPending}
+          disabled={missing > 0 || unrated > 0 || v.itemCount === 0}
+          title={missing > 0 ? `Faltam ${missing} itens` : unrated > 0 ? `Falta o risco de ${unrated} problemas` : undefined}
+        >
           <CheckCircle2 className="size-4" aria-hidden /> Finalizar
         </Button>
       </div>
@@ -394,7 +495,7 @@ function DeleteDraft({ inspection }: { inspection: InspectionDetail }) {
     try {
       await remove.mutateAsync();
       toast.success('Rascunho excluído.');
-      void navigate({ to: '/app/imoveis/$propertyId', params: { propertyId: inspection.propertyId }, search: { aba: 'locacao' } });
+      void navigate({ to: '/app/imoveis/$propertyId', params: { propertyId: inspection.propertyId }, search: { aba: backTab(inspection) } });
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -409,8 +510,29 @@ function DeleteDraft({ inspection }: { inspection: InspectionDetail }) {
 }
 
 /** Finalizada: a impressão digital, o laudo, reabrir no prazo e a ciência do inquilino. */
-function DoneCard({ inspection: v, canEdit, isTenant }: { inspection: InspectionDetail; canEdit: boolean; isTenant: boolean }) {
-  const { reopen, ack } = useInspectionAction(v.id);
+function DoneCard({
+  inspection: v,
+  canEdit,
+  isTenant,
+  role,
+}: {
+  inspection: InspectionDetail;
+  canEdit: boolean;
+  isTenant: boolean;
+  role: MemberRole | undefined;
+}) {
+  const { reopen, ack, openIssues } = useInspectionAction(v.id);
+  const technical = v.kind === 'technical';
+  const toOpen = v.items.filter((i) => i.risk && RISKS_THAT_OPEN_ISSUES.includes(i.risk) && !i.issueId).length;
+  const opened = v.items.filter((i) => i.issueId).length;
+  async function doOpenIssues() {
+    try {
+      const r = await openIssues.mutateAsync();
+      toast.success(r.created === 1 ? '1 solicitação aberta.' : `${r.created} solicitações abertas.`);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
   const toast = useToast();
   const [note, setNote] = useState('');
   async function doReopen() {
@@ -441,8 +563,10 @@ function DoneCard({ inspection: v, canEdit, isTenant }: { inspection: Inspection
               {v.finalizedByName && ` por ${v.finalizedByName}`}
             </p>
             <p className="mt-0.5 text-sm text-stone-600">
-              {v.itemCount} itens{v.problemCount > 0 ? `, ${v.problemCount} com problema` : ''} · {v.photoCount}{' '}
-              {v.photoCount === 1 ? 'foto' : 'fotos'}
+              {technical
+                ? `${v.riskCounts.critical} crítico, ${v.riskCounts.medium} médio, ${v.riskCounts.minimal} mínimo`
+                : `${v.itemCount} itens${v.problemCount > 0 ? `, ${v.problemCount} com problema` : ''}`}{' '}
+              · {v.photoCount} {v.photoCount === 1 ? 'foto' : 'fotos'}
             </p>
           </div>
         </div>
@@ -462,12 +586,30 @@ function DoneCard({ inspection: v, canEdit, isTenant }: { inspection: Inspection
           >
             <Download className="size-4" aria-hidden /> Baixar laudo em PDF
           </a>
-          {canEdit && v.reopenable && (
+          {canEdit && v.reopenable && opened === 0 && (
             <Button variant="secondary" onClick={doReopen} loading={reopen.isPending}>
               <RotateCcw className="size-4" aria-hidden /> Reabrir para corrigir
             </Button>
           )}
         </div>
+        {technical && canEdit && role && can(role, 'issues.edit') && (toOpen > 0 || opened > 0) && (
+          <div className="flex flex-col gap-2 border-t border-stone-100 pt-4 sm:flex-row sm:items-center">
+            <p className="flex-1 text-sm text-stone-700">
+              {toOpen > 0
+                ? `${toOpen} ${toOpen === 1 ? 'problema crítico ou médio ainda não virou' : 'problemas críticos ou médios ainda não viraram'} solicitação. A prioridade vem do risco.`
+                : `${opened} ${opened === 1 ? 'solicitação aberta' : 'solicitações abertas'} a partir deste laudo.`}
+            </p>
+            {toOpen > 0 ? (
+              <Button onClick={doOpenIssues} loading={openIssues.isPending}>
+                <ClipboardList className="size-4" aria-hidden /> Abrir solicitações
+              </Button>
+            ) : (
+              <Link to="/app/imoveis/$propertyId" params={{ propertyId: v.propertyId }} search={{ aba: 'solicitacoes' }} className="text-sm font-semibold text-brand-700 hover:underline">
+                Ver solicitações
+              </Link>
+            )}
+          </div>
+        )}
         {v.tenantAck ? (
           <div className="border-t border-stone-100 pt-4 text-sm">
             <p className="font-medium text-stone-900">
@@ -569,5 +711,48 @@ function ComparisonItem({ row: r }: { row: ComparisonRow }) {
         {side(r.after, 'Saída')}
       </div>
     </li>
+  );
+}
+
+/** Laudo em andamento: quem assina, o registro e a ART (salvos ao sair do campo). */
+function SignatureCard({ inspection: v }: { inspection: InspectionDetail }) {
+  const { update } = useInspectionAction(v.id);
+  const toast = useToast();
+  const [values, setValues] = useState({ inspectorName: v.inspectorName ?? '', technicalRegistry: v.technicalRegistry ?? '', artNumber: v.artNumber ?? '' });
+  async function save(key: keyof typeof values) {
+    const next = values[key].trim() || null;
+    if (next === (v[key] ?? null)) return;
+    try {
+      await update.mutateAsync({ [key]: next });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+  const input =
+    'mt-1 block w-full rounded-lg border-0 bg-white px-3 py-2 text-sm ring-1 ring-stone-200 ring-inset placeholder:text-stone-400 focus:ring-2 focus:ring-brand-600';
+  const fields: [keyof typeof values, string, string][] = [
+    ['inspectorName', 'Responsável técnico', 'Nome de quem assina'],
+    ['technicalRegistry', 'Registro', 'CREA-SP 5061234567'],
+    ['artNumber', 'ART ou RRT', 'Número (opcional)'],
+  ];
+  return (
+    <Card>
+      <CardHeader title="Quem assina o laudo" description="Sai no PDF, com a linha de assinatura." />
+      <div className="grid gap-3 px-5 py-4 sm:grid-cols-3 sm:px-6">
+        {fields.map(([key, label, placeholder]) => (
+          <label key={key} className="block text-[13px] font-medium text-stone-700">
+            {label}
+            <input
+              value={values[key]}
+              onChange={(e) => setValues((s) => ({ ...s, [key]: e.target.value }))}
+              onBlur={() => void save(key)}
+              placeholder={placeholder}
+              maxLength={key === 'inspectorName' ? 120 : key === 'technicalRegistry' ? 40 : 60}
+              className={input}
+            />
+          </label>
+        ))}
+      </div>
+    </Card>
   );
 }

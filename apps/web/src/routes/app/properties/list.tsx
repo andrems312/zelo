@@ -172,6 +172,8 @@ function PropertyCardStatus({
           <Users className="size-3" aria-hidden />
           {p.role === "tenant"
             ? "Você mora de aluguel"
+            : p.role === "professional"
+            ? "Você é o profissional deste imóvel"
             : p.role !== "owner"
             ? "Compartilhado com você"
             : `Compartilhado · ${p.memberCount} pessoas`}

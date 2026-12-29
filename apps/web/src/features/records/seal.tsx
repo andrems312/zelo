@@ -55,8 +55,8 @@ export function SealPanel({ record, canEdit }: { record: ServiceRecord; canEdit:
           <Hourglass className="size-4" aria-hidden /> Aberto para correções
         </p>
         <p className="mt-1 text-sm leading-relaxed text-amber-950/80">
-          Até {dateTime.format(until)} você pode corrigir e incluir fotos. Depois, o registro é selado: fica com uma
-          impressão digital própria e não pode mais ser alterado sem que isso apareça.
+          Até {dateTime.format(until)} você pode corrigir e incluir fotos. Depois, o registro é selado: fica com uma impressão digital
+          própria e não pode mais ser alterado sem que isso apareça.
         </p>
         {canEdit && (
           <Button
@@ -88,25 +88,35 @@ export function SealPanel({ record, canEdit }: { record: ServiceRecord; canEdit:
         <Lock className="size-4" aria-hidden /> Selado em {formatDateTime(record.seal.sealedAt)} · registro nº {record.seal.seq}
       </p>
       <p className="mt-1 text-sm leading-relaxed text-brand-950/75">
-        Esta impressão digital resume o conteúdo, as fotos e o registro anterior. Qualquer alteração faria ela mudar.
+        O conteúdo e as fotos estão travados. Qualquer alteração apareceria na conferência do histórico.
       </p>
-      <div className="mt-2 flex items-center gap-2">
-        <code className="min-w-0 flex-1 truncate rounded-md bg-white px-2 py-1.5 font-mono text-xs text-stone-700 ring-1 ring-brand-100" title={hash}>
-          {hash}
-        </code>
-        <button
-          type="button"
-          className="rounded-md p-1.5 text-brand-800 hover:bg-white"
-          aria-label="Copiar impressão digital"
-          onClick={async () => {
-            await navigator.clipboard.writeText(hash);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          }}
-        >
-          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
-        </button>
-      </div>
+      {/* O código interessa a quem confere (perito, comprador); para o dia a dia, fica recolhido. */}
+      <details className="mt-2">
+        <summary className="cursor-pointer text-[13px] font-medium text-brand-800 select-none hover:underline">Detalhes técnicos</summary>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-brand-950/75">
+          Impressão digital (SHA-256) do conteúdo, das fotos e do registro anterior.
+        </p>
+        <div className="mt-1.5 flex items-center gap-2">
+          <code
+            className="min-w-0 flex-1 truncate rounded-md bg-white px-2 py-1.5 font-mono text-xs text-stone-700 ring-1 ring-brand-100"
+            title={hash}
+          >
+            {hash}
+          </code>
+          <button
+            type="button"
+            className="rounded-md p-1.5 text-brand-800 hover:bg-white"
+            aria-label="Copiar impressão digital"
+            onClick={async () => {
+              await navigator.clipboard.writeText(hash);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          </button>
+        </div>
+      </details>
     </div>
   );
 }

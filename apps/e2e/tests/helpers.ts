@@ -38,7 +38,7 @@ export async function register(page: Page, name: string, email: string) {
   await page.getByLabel('Seu nome').fill(name);
   await page.getByLabel('E-mail').fill(email);
   await page.getByLabel('Senha', { exact: true }).fill(PASSWORD);
-  await page.getByRole('checkbox').check();
+  await page.getByRole('checkbox', { name: /Li e aceito/ }).check();
   await page.getByRole('button', { name: 'Criar conta' }).click();
   await page.waitForURL('**/app');
 }

@@ -59,7 +59,7 @@ test('locação no celular: contrato, aluguel marcado à mão, vistoria finaliza
   await tenant.getByRole('link', { name: 'Criar conta grátis' }).click();
   await tenant.getByLabel('Seu nome').fill('Caio Lima');
   await tenant.getByLabel('Senha', { exact: true }).fill(PASSWORD);
-  await tenant.getByRole('checkbox').check();
+  await tenant.getByRole('checkbox', { name: /Li e aceito/ }).check();
   await tenant.getByRole('button', { name: 'Criar conta' }).click();
   await tenant.getByRole('button', { name: 'Aceitar convite' }).click();
 

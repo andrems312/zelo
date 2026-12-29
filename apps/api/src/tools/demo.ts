@@ -25,6 +25,8 @@ export const DEMO_PASSWORD = 'casa-azul-2026!';
 /** Segunda pessoa, com quem o apartamento é compartilhado (para ver os avisos de solicitação). */
 const PARTNER_EMAIL = 'carlos@zelo.local';
 const TENANT_EMAIL = 'julia@zelo.local';
+/** A engenheira que cuida do apartamento: entrou pelo código de conexão e fez o laudo. */
+const PROFESSIONAL_EMAIL = 'marina@zelo.local';
 
 const config = loadConfig();
 if (config.isProduction) {
@@ -107,7 +109,7 @@ function photo(width: number, height: number, from: [number, number, number], to
 try {
   // Recomeçar do zero: os imóveis próprios vão para a lixeira, e a exclusão da conta os apaga
   // de vez, com os arquivos (a conta só sai sem imóvel próprio ativo).
-  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL]) {
+  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL, PROFESSIONAL_EMAIL]) {
     const existing = await db.query.users.findFirst({ where: eq(users.email, email) });
     if (existing) {
       await call('POST', '/auth/login', { email, password: DEMO_PASSWORD });
@@ -562,6 +564,59 @@ try {
   });
   cookie = ana;
 
+  // A engenheira se cadastrou sozinha como profissional; a Ana usou o código dela para dar acesso.
+  // Ela fez a inspeção técnica do apartamento (com riscos), abriu as solicitações do laudo
+  // e registrou a revisão elétrica com ART.
+  cookie = '';
+  await call('POST', '/auth/register', { name: 'Marina Costa', email: PROFESSIONAL_EMAIL, password: DEMO_PASSWORD, acceptTerms: true });
+  await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.email, PROFESSIONAL_EMAIL));
+  const { profile: marinaProfile } = await call('PUT', '/professional/profile', {
+    profession: 'engineer',
+    council: 'crea',
+    registryNumber: '5063218790',
+    registryState: 'SP',
+    company: 'Costa Engenharia Predial',
+    phone: '(11) 97777-4321',
+    specialties: 'Inspeção predial, patologias, instalações elétricas',
+  });
+  const marina = cookie;
+  cookie = ana;
+  await call('POST', `/properties/${pid}/professionals`, { code: marinaProfile.connectCode });
+  cookie = marina;
+  const { inspection: laudo } = await call('POST', `/properties/${pid}/inspections`, {
+    kind: 'technical',
+    performedOn: addDays(today, -6),
+    artNumber: '28027230251987654',
+  });
+  type LaudoItem = { id: string; roomName: string; label: string };
+  const findings: Record<string, { condition: string; risk?: string; notes?: string }> = {
+    'Impermeabilização e infiltrações': {
+      condition: 'damaged',
+      risk: 'critical',
+      notes: 'Umidade ativa no teto do banheiro social, vinda da unidade de cima. Corrigir antes que chegue à armadura.',
+    },
+    'Instalações elétricas e quadro': { condition: 'fair', risk: 'medium', notes: 'Quadro sem DR nos circuitos das áreas molhadas.' },
+    'Esquadrias e vidros': { condition: 'fair', risk: 'minimal', notes: 'Borracha da janela da sala ressecada. Acompanhar.' },
+  };
+  for (const item of laudo.items as LaudoItem[]) {
+    const f = findings[item.label];
+    await call('PATCH', `/inspection-items/${item.id}`, f ?? { condition: item.label === 'Gás' ? 'na' : 'good' });
+  }
+  await call('POST', `/inspections/${laudo.id}/finalize`);
+  await call('POST', `/inspections/${laudo.id}/issues`);
+  const { record: eletrica } = await call('POST', `/properties/${pid}/records`, {
+    title: 'Revisão do quadro elétrico e instalação de DR',
+    performedOn: addDays(today, -2),
+    category: 'electrical',
+    kind: 'repair',
+    description: 'DR de 30 mA nos circuitos do banheiro e da cozinha. Reaperto geral dos bornes.',
+    technicalName: 'Marina Costa',
+    technicalRegistry: 'CREA-SP 5063218790',
+    artNumber: '28027230251990012',
+  });
+  await call('POST', `/records/${eletrica.id}/seal`);
+  cookie = ana;
+
   // Os avisos com data (manutenções, garantias, documentos, solicitações) saem do job diário:
   // roda uma vez agora para a central já ter o que mostrar.
   await runReminderScan({ db, mailer, config });
@@ -571,6 +626,7 @@ try {
   console.log(`  E-mail:    ${DEMO_EMAIL}`);
   console.log(`  Senha:     ${DEMO_PASSWORD}`);
   console.log(`  Inquilina: ${TENANT_EMAIL} (mesma senha)`);
+  console.log(`  Engenheira: ${PROFESSIONAL_EMAIL} (mesma senha)`);
   console.log(`  Dossiê:    ${config.APP_URL}/verificar/${dossier.code}\n`);
 } finally {
   await app.close();

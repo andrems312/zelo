@@ -14,6 +14,11 @@ import type { RoomKind } from './rooms';
 export const INSPECTION_KINDS = { move_in: 'Entrada', move_out: 'Saída', routine: 'Periódica', technical: 'Inspeção técnica' } as const;
 export type InspectionKind = keyof typeof INSPECTION_KINDS;
 
+/** "Vistoria de entrada", "Inspeção técnica" (o nome que aparece nas listas e no PDF). */
+export function inspectionTitle(kind: InspectionKind): string {
+  return kind === 'technical' ? 'Inspeção técnica' : `Vistoria de ${INSPECTION_KINDS[kind].toLowerCase()}`;
+}
+
 // ---------------------------------------------------------------------------
 // Inspeção técnica (laudo): feita por um profissional, classifica cada problema pelo risco, no
 // estilo da NBR 16747 (inspeção predial). Os problemas críticos e médios viram solicitações.

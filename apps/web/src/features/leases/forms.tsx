@@ -9,6 +9,7 @@ import {
   formatMoney,
   monthLabel,
   monthOf,
+  registryLabel,
   todayIn,
   type AdjustmentIndex,
   type GuaranteeKind,
@@ -30,6 +31,8 @@ import { roomsQuery } from '@/features/rooms/queries';
 import { errorMessage } from '@/lib/api';
 import { useForm } from '@/lib/use-form';
 import { useCreateInspection, useLeaseAction, useSaveLease, useSaveTenantDuties } from './queries';
+import { useCurrentUser } from '@/features/auth/queries';
+import { myProfessionalProfileQuery } from '@/features/professionals/queries';
 
 const today = () => todayIn();
 const blank = (s: string | undefined) => (s && s.trim() ? s.trim() : null);
@@ -413,21 +416,38 @@ export function NewInspectionDialog({
   const navigate = useNavigate();
   const create = useCreateInspection(propertyId);
   const rooms = useQuery(roomsQuery(propertyId));
+  const me = useCurrentUser();
+  const profile = useQuery(myProfessionalProfileQuery);
   const hasEntry = lease?.inspections.some((i) => i.kind === 'move_in') ?? false;
+  const myRegistry = profile.data ? registryLabel(profile.data) : null;
   const form = useForm({
     schema: z.object({
       kind: z.string(),
       performedOn: date,
       inspectorName: z.string().max(120, 'Nome longo demais.').optional(),
+      technicalRegistry: z.string().max(40, 'Registro longo demais.').optional(),
+      artNumber: z.string().max(60, 'Número longo demais.').optional(),
       roomIds: z.array(z.string()),
     }),
-    initial: { kind: defaultKind, performedOn: today(), inspectorName: '', roomIds: [] as string[] },
+    initial: {
+      kind: defaultKind,
+      performedOn: today(),
+      // O laudo sai assinado: quem tem perfil profissional já vem preenchido.
+      inspectorName: defaultKind === 'technical' && profile.data ? me.name : '',
+      technicalRegistry: myRegistry ?? '',
+      artNumber: '',
+      roomIds: [] as string[],
+    },
     onSubmit: async (v) => {
+      const technical = v.kind === 'technical';
       const created = await create.mutateAsync({
         kind: v.kind as InspectionKind,
         performedOn: v.performedOn,
         inspectorName: blank(v.inspectorName),
-        leaseId: lease?.id ?? null,
+        technicalRegistry: technical ? blank(v.technicalRegistry) : null,
+        artNumber: technical ? blank(v.artNumber) : null,
+        // A inspeção técnica é do imóvel, não do contrato.
+        leaseId: technical ? null : (lease?.id ?? null),
         roomIds: v.roomIds,
       });
       onClose();
@@ -435,21 +455,26 @@ export function NewInspectionDialog({
     },
   });
   const copiesEntry = form.values.kind === 'move_out' && hasEntry;
+  const technical = form.values.kind === 'technical';
   const toggleRoom = (id: string) =>
     form.setValue('roomIds', form.values.roomIds.includes(id) ? form.values.roomIds.filter((x) => x !== id) : [...form.values.roomIds, id]);
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Nova vistoria"
-      description="Ambiente por ambiente, com o estado de cada item e fotos. Ao finalizar, a vistoria ganha uma impressão digital e não muda mais."
+      title={technical ? 'Nova inspeção técnica' : 'Nova vistoria'}
+      description={
+        technical
+          ? 'Laudo por ambiente e por sistema, com fotos e a classificação de risco de cada problema. Os críticos e médios viram solicitações.'
+          : 'Ambiente por ambiente, com o estado de cada item e fotos. Ao finalizar, a vistoria ganha uma impressão digital e não muda mais.'
+      }
     >
       <form onSubmit={form.handleSubmit} noValidate className="space-y-5">
         {form.formError && <Alert tone="error">{form.formError}</Alert>}
         <div className="grid gap-5 sm:grid-cols-2">
           <SelectField label="Tipo" {...form.field('kind')}>
             {Object.entries(INSPECTION_KINDS)
-              .filter(([k]) => lease || k === 'routine')
+              .filter(([k]) => lease || k === 'routine' || k === 'technical')
               .map(([k, label]) => (
                 <option key={k} value={k}>
                   {label}
@@ -458,14 +483,29 @@ export function NewInspectionDialog({
           </SelectField>
           <Field label="Data" type="date" {...form.field('performedOn')} />
         </div>
-        <Field label="Quem vistoria (opcional)" autoComplete="off" placeholder="Seu nome ou o da imobiliária" {...form.field('inspectorName')} />
+        <Field
+          label={technical ? 'Responsável técnico' : 'Quem vistoria (opcional)'}
+          autoComplete="off"
+          placeholder={technical ? 'Nome de quem assina o laudo' : 'Seu nome ou o da imobiliária'}
+          {...form.field('inspectorName')}
+        />
+        {technical && (
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Registro (CREA, CAU)" autoComplete="off" placeholder="CREA-SP 5061234567" {...form.field('technicalRegistry')} />
+            <Field label="ART ou RRT (opcional)" autoComplete="off" inputMode="numeric" {...form.field('artNumber')} />
+          </div>
+        )}
         {copiesEntry ? (
           <Alert tone="info">A vistoria de saída repete os itens da de entrada, para comparar lado a lado.</Alert>
         ) : (
           (rooms.data?.length ?? 0) > 0 && (
             <fieldset>
               <legend className="text-sm font-medium text-stone-800">Ambientes</legend>
-              <p className="mt-0.5 text-[13px] text-stone-500">Nenhum marcado = todos. Os itens “Gerais” (chaves, medidores) entram sempre.</p>
+              <p className="mt-0.5 text-[13px] text-stone-500">
+                {technical
+                  ? 'Nenhum marcado = todos. O bloco “Sistemas” (estrutura, impermeabilização, instalações) entra sempre.'
+                  : 'Nenhum marcado = todos. Os itens “Gerais” (chaves, medidores) entram sempre.'}
+              </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {rooms.data!.map((room) => {
                   const on = form.values.roomIds.includes(room.id);
@@ -489,7 +529,7 @@ export function NewInspectionDialog({
             </fieldset>
           )
         )}
-        <Actions onCancel={onClose} submitLabel="Começar vistoria" submitting={form.submitting} />
+        <Actions onCancel={onClose} submitLabel={technical ? 'Começar inspeção' : 'Começar vistoria'} submitting={form.submitting} />
       </form>
     </Dialog>
   );

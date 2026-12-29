@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, CalendarDays, DoorOpen, ListChecks, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wrench } from 'lucide-react';
+import { BadgeCheck, Ban, CalendarDays, DoorOpen, ListChecks, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
   can,
@@ -10,6 +10,7 @@ import {
   formatMoney,
   isoDateSchema,
   recordInput,
+  registryLabel,
   todayIn,
   voidRecordInput,
   warrantyStatus,
@@ -23,7 +24,9 @@ import { Field, SelectField, TextareaField } from '@/components/ui/field';
 import { Alert } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
 import { useToast } from '@/components/ui/toast';
-import { propertyTasksQuery } from '@/features/properties/queries';
+import { propertyQuery, propertyTasksQuery } from '@/features/properties/queries';
+import { useCurrentUser } from '@/features/auth/queries';
+import { myProfessionalProfileQuery } from '@/features/professionals/queries';
 import { CategoryIcon, formatIsoDate } from '@/features/properties/ui';
 import { errorMessage } from '@/lib/api';
 import { useForm } from '@/lib/use-form';
@@ -226,8 +229,18 @@ export function RecordDetails({
           <div className="flex items-center gap-1.5">
             <User className="size-4 text-stone-400" aria-hidden />
             <dt className="sr-only">Quem fez</dt>
-            <dd>{record.providerName ?? 'Feito pelo morador'}</dd>
+            <dd>{record.providerName ?? record.technicalName ?? 'Feito pelo morador'}</dd>
           </div>
+          {(record.technicalName || record.technicalRegistry || record.artNumber) && (
+            <div className="flex items-start gap-1.5">
+              <BadgeCheck className="mt-0.5 size-4 shrink-0 text-stone-400" aria-hidden />
+              <dt className="sr-only">Responsável técnico</dt>
+              <dd>
+                Responsável técnico: {[record.technicalName, record.technicalRegistry].filter(Boolean).join(' · ') || '—'}
+                {record.artNumber && <span className="block text-[13px] text-stone-500">ART/RRT nº {record.artNumber}</span>}
+              </dd>
+            </div>
+          )}
           {record.costCents !== null && (
             <div className="flex items-center gap-1.5">
               <Wallet className="size-4 text-stone-400" aria-hidden />
@@ -457,6 +470,11 @@ export function RecordForm({
   const [taskId, setTaskId] = useState('');
   const tasks = useQuery({ ...propertyTasksQuery(propertyId), enabled: !record });
   const equipmentRoom = useEquipmentRoom(propertyId);
+  // O profissional do imóvel assina o serviço novo: nome e registro já vêm do perfil.
+  const me = useCurrentUser();
+  const property = useQuery(propertyQuery(propertyId));
+  const profile = useQuery(myProfessionalProfileQuery);
+  const signs = !record && property.data?.role === 'professional' && profile.data;
 
   const form = useForm({
     schema: formSchema,
@@ -473,6 +491,9 @@ export function RecordForm({
       warrantyMode: record?.warrantyUntil ? 'date' : 'none',
       warrantyDate: record?.warrantyUntil ?? '',
       description: record?.description ?? '',
+      technicalName: record?.technicalName ?? (signs ? me.name : ''),
+      technicalRegistry: record?.technicalRegistry ?? (signs ? (registryLabel(signs) ?? '') : ''),
+      artNumber: record?.artNumber ?? '',
     },
     onSubmit: async ({ warrantyMode, warrantyDate, providerId, kind, equipmentId, roomId, ...data }) => {
       const input = {
@@ -558,6 +579,20 @@ export function RecordForm({
         hint="Contada a partir da data do serviço. Avisamos 30 dias antes de acabar."
       />
       <TextareaField label="Detalhes (opcional)" rows={3} placeholder="Peças trocadas, recomendações do técnico…" {...form.field('description')} />
+      <details className="group rounded-lg ring-1 ring-stone-200 ring-inset" open={Boolean(record?.technicalName || record?.artNumber || signs)}>
+        <summary className="cursor-pointer list-none px-3.5 py-3 text-sm font-medium text-stone-800 select-none [&::-webkit-details-marker]:hidden">
+          <span className="inline-flex items-center gap-1.5">
+            <BadgeCheck className="size-4 text-brand-700" aria-hidden /> Responsável técnico e ART/RRT
+            <span className="font-normal text-stone-500">(opcional)</span>
+          </span>
+        </summary>
+        <div className="grid gap-4 border-t border-stone-100 px-3.5 pt-3 pb-4 sm:grid-cols-3">
+          <Field label="Nome" autoComplete="off" {...form.field('technicalName')} />
+          <Field label="Registro" autoComplete="off" placeholder="CREA-SP 5061234567" {...form.field('technicalRegistry')} />
+          <Field label="Nº da ART ou RRT" autoComplete="off" {...form.field('artNumber')} />
+          <p className="text-[13px] leading-snug text-stone-500 sm:col-span-3">Entram no selo do serviço: depois de selado, não mudam mais.</p>
+        </div>
+      </details>
       {!record && (
         <PlanTaskSelect
           propertyId={propertyId}
