@@ -352,6 +352,9 @@ describe('financeiro: acesso, avisos e venda', () => {
     const listed = (await expensesOf(viewer, propertyId)).find((e) => e.id === iptu.id)!;
     expect(listed.attachments.map((a) => a.filename)).toEqual(['guia-iptu.pdf']);
     expect((await viewer.get(`/api/attachments/${fileId}`)).statusCode).toBe(200);
+    // A lista de lançamentos mostra o clipe.
+    const entries = (await viewer.get(`/api/properties/${propertyId}/finance/entries`)).json().entries as { id: string; files: number }[];
+    expect(entries.find((e) => e.id === iptu.id)!.files).toBe(1);
 
     // Excluir a despesa leva o comprovante junto (linha e arquivo).
     const luz = await addExpense(owner, propertyId, { title: 'Luz', category: 'utilities', amountCents: 9000, dueOn: today, paidOn: today });

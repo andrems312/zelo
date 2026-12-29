@@ -398,10 +398,10 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
     const { item } = await requireInspection(user.id, req.params.id, 'view');
     const [inspection, property] = await Promise.all([detail(item.id), db.query.properties.findFirst({ where: eq(properties.id, item.propertyId) })]);
     const photos = new Map<string, Buffer>();
-    const images = inspection.items
-      .flatMap((i) => i.attachments)
-      .filter((a) => a.mimeType === 'image/jpeg' || a.mimeType === 'image/png')
-      .slice(0, MAX_PDF_PHOTOS);
+    const allImages = inspection.items.flatMap((i) => i.attachments).filter((a) => a.mimeType.startsWith('image/'));
+    const drawable = allImages.filter((a) => a.mimeType === 'image/jpeg' || a.mimeType === 'image/png');
+    const images = drawable.slice(0, MAX_PDF_PHOTOS);
+    const photosLeftOut = { format: allImages.length - drawable.length, limit: drawable.length - images.length, unreadable: 0 };
     if (images.length) {
       const rows = await db
         .select({ id: attachments.id, key: attachments.storageKey })
@@ -410,6 +410,7 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
       for (const r of rows) {
         const data = await readAll(storage, r.key, 16 * 1024 * 1024);
         if (data) photos.set(r.id, data);
+        else photosLeftOut.unreadable++;
       }
     }
     const pdf = await renderInspectionPdf({
@@ -418,6 +419,8 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
       identity: propertyIdentity(property!),
       place: [property!.city, property!.state].filter(Boolean).join(' - '),
       photos,
+      photosLeftOut,
+      maxPhotos: MAX_PDF_PHOTOS,
       generatedAt: new Date(),
     });
     const name = `${inspection.kind === 'technical' ? 'laudo' : 'vistoria'}-${INSPECTION_KINDS[inspection.kind].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-')}-${inspection.performedOn}.pdf`;

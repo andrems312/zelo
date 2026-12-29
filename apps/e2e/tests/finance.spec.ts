@@ -37,3 +37,39 @@ test('financeiro no celular: conta recorrente vira conta a pagar, é paga e entr
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 });
+
+test('comprovante da despesa: enviar pela despesa, ver o clipe na lista e abrir o arquivo', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await register(page, 'Rui', uniqueEmail('comprovante'));
+  const propertyId = await createProperty(page);
+
+  await page.goto(`/app/imoveis/${propertyId}?aba=gastos`);
+  await page.getByRole('button', { name: 'Lançar uma despesa' }).click();
+  let dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Descrição').fill('IPTU 2026');
+  await dialog.getByLabel('Categoria').selectOption('tax');
+  await dialog.getByLabel('Valor (R$)').fill('1.420,00');
+  await dialog.getByRole('button', { name: 'Lançar despesa' }).click();
+  await expect(page.getByText('Despesa lançada.')).toBeVisible();
+
+  // O comprovante entra ao editar a despesa, e a lista da janela atualiza na hora.
+  const row = page.getByRole('button', { name: /^IPTU 2026/ });
+  await row.click();
+  dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'Comprovantes' })).toBeVisible();
+  await dialog
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'guia-iptu.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%guia paga\n') });
+  await expect(page.getByText('Arquivos adicionados.')).toBeVisible();
+  const link = dialog.getByRole('link', { name: 'guia-iptu.pdf', exact: true });
+  await expect(link).toBeVisible();
+
+  // O arquivo abre como PDF.
+  const href = await link.getAttribute('href');
+  const res = await page.request.get(href!);
+  expect(res.status()).toBe(200);
+  expect(res.headers()['content-type']).toContain('application/pdf');
+
+  await page.keyboard.press('Escape');
+  await expect(row.getByLabel('Com comprovante')).toBeVisible();
+});

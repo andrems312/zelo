@@ -1,3 +1,4 @@
+import { photosLeftOutNote, type PhotosLeftOut } from '../../lib/photos-left-out';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import {
@@ -56,6 +57,9 @@ export interface DossierData {
   unsealedCount: number;
   equipment: EquipmentRow[];
   photos: { data: Buffer; caption: string }[];
+  /** Fotos dos serviços que não entraram, e por quê (avisado no PDF). */
+  photosLeftOut: PhotosLeftOut;
+  maxPhotos: number;
   includeCosts: boolean;
   headHash: string | null;
   /** A fotografia da emissão: documentos, passagens de dono e, se pedida, a identificação. */
@@ -1007,7 +1011,8 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   // 10. Fotos
   // -------------------------------------------------------------------------
   let next = 10;
-  if (d.photos.length) {
+  const leftOut = { ...d.photosLeftOut };
+  if (d.photos.length || leftOut.format + leftOut.limit + leftOut.unreadable > 0) {
     section(next++, 'Fotos dos serviços', 'Algumas das fotos anexadas aos serviços selados, das mais recentes às mais antigas.');
     const cols = 2;
     const gap = 14;
@@ -1021,12 +1026,15 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
         rowY = doc.y;
       }
       const x = MARGIN + col * (cellW + gap);
+      let shown = true;
       try {
         doc.image(photo.data, x, rowY, { fit: [cellW, imgH], align: 'center', valign: 'center' });
       } catch {
+        shown = false;
+        leftOut.unreadable++;
         doc.rect(x, rowY, cellW, imgH).fill('#f5f5f4');
       }
-      doc.font('Helvetica').fontSize(8.5).fillColor(MUTED).text(text(photo.caption), x, rowY + imgH + 4, {
+      doc.font('Helvetica').fontSize(8.5).fillColor(MUTED).text(text(shown ? photo.caption : `${photo.caption} · a foto não pôde ser mostrada`), x, rowY + imgH + 4, {
         width: cellW,
         height: 22,
         ellipsis: true,
@@ -1038,6 +1046,12 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
       }
     }
     doc.y = rowY + (col ? imgH + 34 : 0);
+    const note = photosLeftOutNote(leftOut, d.maxPhotos, 'nos serviços do Histórico');
+    if (note) {
+      doc.x = MARGIN;
+      doc.font('Helvetica').fontSize(9).fillColor(MUTED).text(text(note), MARGIN, doc.y, { width: pageWidth });
+      doc.moveDown(0.6);
+    }
     doc.x = MARGIN;
   }
 
@@ -1109,12 +1123,15 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   doc.moveDown(1.5);
   doc.font('Helvetica-Bold').fontSize(10).fillColor(INK).text('Sobre esta emissão', MARGIN, doc.y, { width: pageWidth });
   doc.moveDown(0.4);
+  // Fotos que o PDF não conseguiu desenhar contam como não incluídas.
+  const shownPhotos = d.photos.length - (leftOut.unreadable - d.photosLeftOut.unreadable);
+  const leftOutNote = photosLeftOutNote(leftOut, d.maxPhotos, 'nos serviços do Histórico');
   const scope = [
     `Código de verificação ${formatDossierCode(d.code)}, emitido em ${brDateTime(d.createdAt)}.`,
     d.includeCosts ? 'Inclui os valores dos serviços, dos orçamentos aprovados e das reformas.' : 'Não inclui valores.',
     m.identity ? 'Inclui endereço e dados de registro.' : 'Não inclui endereço nem dados de registro.',
     openIncluded ? 'Inclui as solicitações em andamento, sem valores.' : 'Não inclui as solicitações em andamento.',
-    d.photos.length ? `Inclui ${plural(d.photos.length, 'foto', 'fotos')} dos serviços.` : 'Sem fotos dos serviços.',
+    [shownPhotos ? `Inclui ${plural(shownPhotos, 'foto', 'fotos')} dos serviços.` : 'Sem fotos dos serviços.', leftOutNote].filter(Boolean).join(' '),
     d.allowFiles ? 'Os arquivos podem ser abertos na página de verificação.' : 'Os arquivos não foram liberados para quem recebe o link.',
   ];
   doc.font('Helvetica').fontSize(9.5).fillColor(MUTED).list(scope.map(text), MARGIN, doc.y, {

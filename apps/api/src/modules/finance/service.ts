@@ -433,6 +433,8 @@ export interface LedgerEntry {
   recurring: boolean;
   /** De onde veio o lançamento (digitado, importado ou lido por IA). Aluguéis são sempre digitados. */
   origin: DataOrigin;
+  /** Arquivos juntados: comprovantes da despesa ou notas e fotos do serviço. */
+  files: number;
 }
 
 /**
@@ -477,6 +479,24 @@ export async function ledger(
     .orderBy(desc(incomes.receivedOn))
     .limit(1000);
 
+  // Quantos arquivos cada lançamento tem (o clipe na lista).
+  const fileCounts = new Map<string, number>();
+  const recordIds = services.map((r) => r.id);
+  const expenseIds = own.map((e) => e.id);
+  if (recordIds.length || expenseIds.length) {
+    const counted = await db
+      .select({ id: sql<string>`coalesce(${attachments.recordId}, ${attachments.expenseId})`, n: sql<number>`count(*)::int` })
+      .from(attachments)
+      .where(
+        or(
+          recordIds.length ? inArray(attachments.recordId, recordIds) : undefined,
+          expenseIds.length ? inArray(attachments.expenseId, expenseIds) : undefined,
+        ),
+      )
+      .groupBy(sql`1`);
+    for (const c of counted) fileCounts.set(c.id, c.n);
+  }
+
   const entries: LedgerEntry[] = [
     ...services.map((r) => ({
       id: r.id,
@@ -496,6 +516,7 @@ export async function ledger(
       renovationId: null,
       leaseId: null,
       origin: r.origin as DataOrigin,
+      files: fileCounts.get(r.id) ?? 0,
     })),
     ...own.map((e) => ({
       id: e.id,
@@ -515,6 +536,7 @@ export async function ledger(
       renovationId: e.renovationId,
       leaseId: null,
       origin: e.origin as DataOrigin,
+      files: fileCounts.get(e.id) ?? 0,
     })),
     ...received.map((r) => ({
       id: r.id,
@@ -534,6 +556,7 @@ export async function ledger(
       renovationId: null,
       leaseId: r.leaseId,
       origin: 'manual' as const,
+      files: 0,
     })),
   ];
   // Mais recentes primeiro; no mesmo dia, o que foi lançado por último primeiro.

@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { AlertTriangle, CalendarClock, Download, Pencil, Plus, Repeat, Target, Wallet } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Download, Paperclip, Pencil, Plus, Repeat, Target, Wallet } from 'lucide-react';
 import {
   CATEGORIES,
   FINANCE_CATEGORIES,
@@ -725,6 +725,12 @@ function EntryRow({ entry: e, canEdit, onEdit }: { entry: LedgerEntry; canEdit: 
           <span className="truncate font-medium text-stone-900">{e.title}</span>
           {e.recurring && <Repeat className="size-3.5 shrink-0 text-stone-400" aria-label="Conta recorrente" />}
           {e.source === 'service' && <CalendarClock className="size-3.5 shrink-0 text-stone-400" aria-label="Serviço do Histórico" />}
+          {e.files > 0 && (
+            <Paperclip
+              className="size-3.5 shrink-0 text-stone-400"
+              aria-label={e.files === 1 ? 'Com comprovante' : `Com ${e.files} arquivos`}
+            />
+          )}
           <OriginChip origin={e.origin} />
         </span>
         <span className="block truncate text-[13px] text-stone-500">{detail}</span>

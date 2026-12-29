@@ -844,6 +844,20 @@ describe('dossiê', () => {
     expect((await stranger.get(`/api/dossiers/${dossier.id}/manifest`)).statusCode).toBe(404);
   });
 
+  it('foto que o PDF não mostra (WebP) fica de fora com aviso, e a contagem diz quantas entraram', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const rec = (await owner.post(`${p}/records`, { title: 'Troca do piso', category: 'finishes', performedOn: today })).json().record;
+    const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([20, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(8)]);
+    expect((await owner.upload(`${p}/attachments?recordId=${rec.id}`, PNG, 'antes.png')).statusCode).toBe(201);
+    expect((await owner.upload(`${p}/attachments?recordId=${rec.id}`, webp, 'depois.webp')).statusCode).toBe(201);
+    await sealPendingRecords(t.db, 0);
+    const dossier = (await owner.post(`${p}/dossiers`, { includePhotos: true })).json().dossier;
+    const text = pdfPlainText((await owner.get(`/api/dossiers/${dossier.id}/pdf`)).rawPayload).replace(/\s+/g, ' ');
+    expect(text).toContain('Inclui 1 foto dos serviços.');
+    expect(text).toContain('1 foto não entrou neste PDF: 1 em formato que o PDF não mostra (como WebP). Ela continua no Zelo, nos serviços do Histórico.');
+  });
+
   it('o PDF traz proprietários, documentos, reformas e equipamentos fora de uso; a identificação só se pedida', async () => {
     const { owner, propertyId } = await setup();
     const p = `/api/properties/${propertyId}`;

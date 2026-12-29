@@ -1,3 +1,4 @@
+import { photosLeftOutNote, type PhotosLeftOut } from '../../lib/photos-left-out';
 import PDFDocument from 'pdfkit';
 import {
   formatAddress,
@@ -28,6 +29,9 @@ export interface InspectionPdfData {
   place: string;
   /** Fotos já lidas do armazenamento (JPEG e PNG), por id do anexo. */
   photos: Map<string, Buffer>;
+  /** Fotos dos itens que não entraram, e por quê (avisado no PDF). */
+  photosLeftOut: PhotosLeftOut;
+  maxPhotos: number;
   generatedAt: Date;
 }
 
@@ -75,6 +79,9 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
   doc.moveDown(0.8);
 
   const rc = i.riskCounts;
+  const leftOutBefore = d.photosLeftOut.format + d.photosLeftOut.limit + d.photosLeftOut.unreadable;
+  const photoFact = leftOutBefore ? `${i.photoCount} (${i.photoCount - leftOutBefore} neste PDF)` : String(i.photoCount);
+  const leftOut = { ...d.photosLeftOut };
   const facts: [string, string][] = technical
     ? [
         ['Data da inspeção', brDate(i.performedOn)],
@@ -89,7 +96,7 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
         ['Vistoriador', i.inspectorName ?? '—'],
         ['Inquilino', i.tenantName ?? '—'],
         ['Itens', `${i.itemCount} (${i.problemCount} com problema)`],
-        ['Fotos', String(i.photoCount)],
+        ['Fotos', photoFact],
         ['Finalizada em', i.finalizedAt ? brDateTime(new Date(i.finalizedAt)) : 'ainda não finalizada'],
       ];
   const colW = width / 2;
@@ -222,6 +229,7 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
         try {
           doc.image(photo.data, x, rowY, { fit: [cell, imgH], align: 'center', valign: 'center' });
         } catch {
+          leftOut.unreadable++;
           doc.rect(x, rowY, cell, imgH).fill('#f5f5f4');
         }
         doc
@@ -238,6 +246,14 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
       doc.y = col === 0 ? rowY : rowY + imgH + 20;
       doc.x = MARGIN;
     }
+  }
+
+  // Foto que ficou de fora precisa de aviso: sem ele, o PDF daria a entender que não havia foto.
+  const note = photosLeftOutNote(leftOut, d.maxPhotos, 'no item da vistoria, e entra na impressão digital');
+  if (note) {
+    ensure(40);
+    doc.moveDown(0.8);
+    doc.font('Helvetica').fontSize(9).fillColor(WARN).text(t(note), MARGIN, doc.y, { width });
   }
 
   if (technical) {

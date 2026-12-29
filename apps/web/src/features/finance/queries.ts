@@ -33,6 +33,7 @@ export interface LedgerEntry {
   planned: boolean;
   recurring: boolean;
   origin: DataOrigin;
+  files: number;
 }
 
 export const overviewQuery = (propertyId: string, year: number) =>

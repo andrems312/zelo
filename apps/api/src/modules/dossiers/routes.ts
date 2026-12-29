@@ -50,6 +50,7 @@ import { currentAuth, requireAuth } from '../../plugins/auth';
 import { getPropertySummary, propertyIdentity } from '../properties/service';
 import { verifyProperty } from '../records/seal';
 import { buildManifest, compareManifest, manifestHash } from './manifest';
+import { noPhotosLeftOut } from '../../lib/photos-left-out';
 import { renderDossierPdf } from './pdf';
 
 const idParams = z.object({ id: z.uuid() });
@@ -279,14 +280,19 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         for (const f of [...files].reverse()) fileNames.set(f.recordId!, [...(fileNames.get(f.recordId!) ?? []), f.filename]);
 
         const photos: { data: Buffer; caption: string }[] = [];
+        const photosLeftOut = noPhotosLeftOut();
         const photoFiles: (AttachmentRow & { recordId: string })[] = [];
         if (includePhotos) {
           const byId = new Map(sealed.map((r) => [r.id, r]));
-          const candidates = files
-            .filter((f) => (f.mimeType === 'image/jpeg' || f.mimeType === 'image/png') && !byId.get(f.recordId!)?.voidedAt)
+          const images = files.filter((f) => f.mimeType.startsWith('image/') && !byId.get(f.recordId!)?.voidedAt);
+          const candidates = images
+            .filter((f) => f.mimeType === 'image/jpeg' || f.mimeType === 'image/png')
             .sort((a, b) => byId.get(b.recordId!)!.performedOn.localeCompare(byId.get(a.recordId!)!.performedOn));
+          photosLeftOut.format = images.length - candidates.length;
+          photosLeftOut.limit = Math.max(0, candidates.length - MAX_PHOTOS);
           for (const f of candidates.slice(0, MAX_PHOTOS)) {
             const data = await readAll(storage, f.storageKey, 16 * 1024 * 1024);
+            if (!data) photosLeftOut.unreadable++;
             const r = byId.get(f.recordId!)!;
             const [y, m, d] = r.performedOn.split('-');
             if (data) {
@@ -370,6 +376,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           unsealedCount,
           equipment: equipmentRows,
           photos,
+          photosLeftOut,
+          maxPhotos: MAX_PHOTOS,
           includeCosts,
           headHash: head?.sealHash ?? null,
           manifest,
