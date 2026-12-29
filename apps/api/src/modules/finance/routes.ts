@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { CATEGORIES, type Category, type FinanceSummary } from '@zelo/shared';
 import { properties, serviceRecords } from '../../db/schema';
-import { requirePropertyRole } from '../../lib/access';
+import { requirePermission } from '../../lib/access';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
 const params = z.object({ id: z.uuid() });
@@ -34,7 +34,7 @@ export const financeRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get('/properties/:id/finance', { schema: { params, querystring: query } }, async (req): Promise<{ finance: FinanceSummary }> => {
     const { user } = currentAuth(req);
     const propertyId = req.params.id;
-    await requirePropertyRole(db, user.id, propertyId, 'viewer');
+    await requirePermission(db, user.id, propertyId, 'finance.view');
     const year = req.query.year ?? null;
 
     const base = and(eq(serviceRecords.propertyId, propertyId), isNull(serviceRecords.voidedAt));
@@ -132,7 +132,7 @@ export const financeRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
-      await requirePropertyRole(db, user.id, propertyId, 'viewer');
+      await requirePermission(db, user.id, propertyId, 'finance.view');
       const year = req.query.year;
       const property = await db.query.properties.findFirst({ where: eq(properties.id, propertyId) });
 

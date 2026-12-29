@@ -11,7 +11,7 @@ import {
 } from '@zelo/shared';
 import { attachments, equipment, issues, serviceRecords } from '../../db/schema';
 import { assertWithinUndoWindow, logDocumentEvent, requireOpenDocument } from '../documents/routes';
-import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { cleanFilename, FileTooLargeError, sniffMimeType } from '../../lib/storage';
 import { queryBoolean } from '../../lib/sanitize';
@@ -64,7 +64,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
-      await requirePropertyRole(db, user.id, propertyId, 'editor');
+      await requirePermission(db, user.id, propertyId, 'files.edit');
       const { recordId, equipmentId, documentId, issueId } = req.query;
 
       if (recordId) {
@@ -185,7 +185,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
-      const { item, historyUntil } = await requireItemRole(db, user.id, row, 'viewer', 'Arquivo não encontrado.', {
+      const { item, historyUntil } = await requireItemPermission(db, user.id, row, 'files.view', 'Arquivo não encontrado.', {
         history: true,
       });
       // Ex-proprietário: só os arquivos dos serviços registrados até a venda.
@@ -224,7 +224,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
   app.delete('/attachments/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
-    const { item } = await requireItemRole(db, user.id, row, 'editor', 'Arquivo não encontrado.');
+    const { item } = await requireItemPermission(db, user.id, row, 'files.edit', 'Arquivo não encontrado.');
     if (item.recordId) {
       const record = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, item.recordId) });
       // Arquivo selado não sai. O complementar só no prazo de correção, como o de um documento.

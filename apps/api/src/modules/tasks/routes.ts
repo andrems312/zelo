@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { addInterval, completeTaskInput, todayIn, updateTaskInput, type TaskCompletion } from '@zelo/shared';
 import { attachments, maintenanceTasks, serviceRecords, taskCompletions, users } from '../../db/schema';
-import { fromPreviousOwnerSql, periodName, requireTaskRole } from '../../lib/access';
+import { fromPreviousOwnerSql, periodName, requireTaskPermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toTask } from '../properties/service';
@@ -20,7 +20,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const { task, role } = await requireTaskRole(db, user.id, req.params.id, 'viewer');
+    const { task, role } = await requireTaskPermission(db, user.id, req.params.id, 'plan.view');
     const history = await db
       .select({
         id: taskCompletions.id,
@@ -78,7 +78,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.patch('/:id', { schema: { params: idParams, body: updateTaskInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
+    const { task } = await requireTaskPermission(db, user.id, req.params.id, 'plan.edit');
     const changes = { ...req.body };
     // Mudou a frequência sem informar a data: a próxima vez passa a contar da última execução.
     const intervalValue = changes.intervalValue ?? task.intervalValue;
@@ -99,7 +99,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.delete('/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
+    const { task } = await requireTaskPermission(db, user.id, req.params.id, 'plan.edit');
     if (task.templateKey) {
       // Tarefas do catálogo são pausadas, para não serem recriadas e para manter o histórico.
       throw new AppError('VALIDATION_ERROR', 'Tarefas do plano sugerido não podem ser excluídas. Pause a tarefa.');
@@ -115,7 +115,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.post('/:id/complete', { schema: { params: idParams, body: completeTaskInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
+    const { task } = await requireTaskPermission(db, user.id, req.params.id, 'plan.edit');
     const today = todayIn(user.timezone);
     const { doneOn, notes, providerId, equipmentId, costCents, warrantyUntil } = req.body;
     if (doneOn > today) {
@@ -174,7 +174,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { params: idParams.extend({ completionId: z.uuid() }) } },
     async (req, reply) => {
       const { user } = currentAuth(req);
-      const { task } = await requireTaskRole(db, user.id, req.params.id, 'editor');
+      const { task } = await requireTaskPermission(db, user.id, req.params.id, 'plan.edit');
       await deleteWithFiles(db, storage, 'completion_undone', async (tx) => ({
         files: fileTargets(await undoCompletion(tx, task, req.params.completionId, user.id, { keepLinkedRecord: true })),
         result: null,

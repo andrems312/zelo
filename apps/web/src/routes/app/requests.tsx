@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { can } from '@zelo/shared';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
@@ -19,7 +20,7 @@ export function RequestsPage() {
   const properties = useQuery(propertiesQuery);
   const list = useQuery(allIssuesQuery(propertyId || undefined));
   const multiple = (properties.data?.length ?? 0) > 1;
-  const canCreate = properties.data?.some((p) => p.role !== 'viewer') ?? false;
+  const canCreate = properties.data?.some((p) => can(p.role, 'issues.edit')) ?? false;
 
   return (
     <>

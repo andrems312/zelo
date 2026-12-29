@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Paperclip, ChevronDown, Pencil, Plus, Power, PowerOff, Refrigerator, Trash2, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
+  can,
   CATEGORIES,
   EQUIPMENT_FIELD_LABELS,
   EQUIPMENT_UNDO_HOURS,
@@ -215,7 +216,7 @@ function EquipmentSheetDialog({
   }
   const query = useQuery({ ...equipmentDetailQuery(id ?? ''), enabled: Boolean(id) });
   const item = query.data?.equipment;
-  const canEdit = query.data ? query.data.role !== 'viewer' : false;
+  const canEdit = query.data ? can(query.data.role, 'equipment.edit') : false;
 
   return (
     <Dialog

@@ -1,10 +1,10 @@
 import { and, asc, count, eq, isNull, max, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { providerInput, updateProviderInput, type Category, type Provider } from '@zelo/shared';
+import { providerInput, updateProviderInput, type Category, type Permission, type Provider } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { providers, serviceRecords, type ProviderRow } from '../../db/schema';
-import { requireItemRole, requirePropertyRole } from '../../lib/access';
+import { requireItemPermission, requirePermission } from '../../lib/access';
 import { errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
@@ -56,20 +56,20 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app;
   app.addHook('onRequest', requireAuth);
 
-  async function requireProvider(userId: string, id: string, minRole: 'viewer' | 'editor') {
+  async function requireProvider(userId: string, id: string, permission: Permission) {
     const row = await db.query.providers.findFirst({ where: eq(providers.id, id) });
-    return (await requireItemRole(db, userId, row, minRole, 'Prestador não encontrado.')).item;
+    return (await requireItemPermission(db, userId, row, permission, 'Prestador não encontrado.')).item;
   }
 
   app.get('/properties/:id/providers', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+    await requirePermission(db, user.id, req.params.id, 'providers.view');
     return { providers: await listProviders(db, req.params.id) };
   });
 
   app.post('/properties/:id/providers', { schema: { params: idParams, body: providerInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'editor');
+    await requirePermission(db, user.id, req.params.id, 'providers.edit');
     if ((await db.$count(providers, eq(providers.propertyId, req.params.id))) >= MAX_PROVIDERS_PER_PROPERTY) {
       throw errors.forbidden(`Limite de ${MAX_PROVIDERS_PER_PROPERTY} prestadores por imóvel atingido.`);
     }
@@ -91,7 +91,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.patch('/providers/:id', { schema: { params: idParams, body: updateProviderInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const provider = await requireProvider(user.id, req.params.id, 'editor');
+    const provider = await requireProvider(user.id, req.params.id, 'providers.edit');
     await db.update(providers).set(req.body).where(eq(providers.id, provider.id));
     return { provider: (await listProviders(db, provider.propertyId, provider.id))[0]! };
   });
@@ -99,7 +99,7 @@ export const providerRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Os registros antigos mantêm o nome do prestador (foi copiado), então a prova não muda. */
   app.delete('/providers/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const provider = await requireProvider(user.id, req.params.id, 'editor');
+    const provider = await requireProvider(user.id, req.params.id, 'providers.edit');
     await db.delete(providers).where(eq(providers.id, provider.id));
     return reply.status(204).send();
   });

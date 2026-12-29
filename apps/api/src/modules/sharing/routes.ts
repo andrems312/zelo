@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
   acceptInviteInput,
+  can,
   createInviteInput,
   inviteTokenInput,
   todayIn,
@@ -26,7 +27,7 @@ import {
   users,
   type PropertyInviteRow,
 } from '../../db/schema';
-import { historyOnlySql, requirePropertyRole } from '../../lib/access';
+import { historyOnlySql, requirePermission } from '../../lib/access';
 import { audit } from '../../lib/audit';
 import { generateToken, hashToken } from '../../lib/crypto';
 import {
@@ -180,7 +181,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
 
     scoped.get('/properties/:id/members', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
-      const me = await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+      const me = await requirePermission(db, user.id, req.params.id, 'members.view');
       const rows = await db
         .select({
           userId: users.id,
@@ -196,7 +197,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       const members: PropertyMember[] = rows.map((r) => ({
         ...r,
         // Só o proprietário vê os e-mails de quem tem acesso.
-        email: me.role === 'owner' || r.userId === user.id ? r.email : null,
+        email: can(me.role, 'members.manage') || r.userId === user.id ? r.email : null,
         joinedAt: r.joinedAt.toISOString(),
         isYou: r.userId === user.id,
       }));
@@ -206,14 +207,14 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
     /** Cadastro e transferências do imóvel, só com as datas: qualquer pessoa com acesso pode ver. */
     scoped.get('/properties/:id/ownership', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
-      await requirePropertyRole(db, user.id, req.params.id, 'viewer', { history: true });
+      await requirePermission(db, user.id, req.params.id, 'ownership.view', { history: true });
       return { history: await ownershipHistory(db, req.params.id) };
     });
 
     /** Preparação e acompanhamento da transferência: só o proprietário. */
     scoped.get('/properties/:id/transfer', { schema: { params: idParams } }, async (req): Promise<TransferOverview> => {
       const { user } = currentAuth(req);
-      await requirePropertyRole(db, user.id, req.params.id, 'owner');
+      await requirePermission(db, user.id, req.params.id, 'transfer.manage');
       // A última transferência aceita marca o início da posse atual: tentativas anteriores
       // (com e-mails de outros interessados) pertencem ao dono anterior e não aparecem.
       const lastAccepted = await db.query.propertyInvites.findFirst({
@@ -238,7 +239,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
 
     scoped.get('/properties/:id/invites', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
-      await requirePropertyRole(db, user.id, req.params.id, 'owner');
+      await requirePermission(db, user.id, req.params.id, 'members.manage');
       const rows = await db
         .select({ invite: propertyInvites, invitedByName: users.name })
         .from(propertyInvites)
@@ -257,7 +258,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       async (req, reply) => {
         const { user } = currentAuth(req);
         const propertyId = req.params.id;
-        await requirePropertyRole(db, user.id, propertyId, 'owner');
+        await requirePermission(db, user.id, propertyId, 'members.manage');
         const { email, role } = req.body;
 
         const current = await memberEmails(propertyId);
@@ -282,7 +283,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       async (req, reply) => {
         const { user } = currentAuth(req);
         const propertyId = req.params.id;
-        await requirePropertyRole(db, user.id, propertyId, 'owner');
+        await requirePermission(db, user.id, propertyId, 'transfer.manage');
         if (req.body.email === user.email) {
           throw new AppError('VALIDATION_ERROR', 'Você já é o proprietário.', {
             email: 'Informe o e-mail da conta de quem vai receber o imóvel.',
@@ -315,7 +316,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       const invite = await db.query.propertyInvites.findFirst({ where: eq(propertyInvites.id, req.params.id) });
       if (!invite) throw errors.notFound('Convite não encontrado.');
       try {
-        await requirePropertyRole(db, user.id, invite.propertyId, 'owner');
+        await requirePermission(db, user.id, invite.propertyId, invite.kind === 'transfer' ? 'transfer.manage' : 'members.manage');
       } catch (err) {
         if ((err as AppError).code === 'NOT_FOUND') throw errors.notFound('Convite não encontrado.');
         throw err;
@@ -340,7 +341,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
 
     scoped.patch('/properties/:id/members/:userId', { schema: { params: memberParams, body: updateMemberInput } }, async (req) => {
       const { user } = currentAuth(req);
-      await requirePropertyRole(db, user.id, req.params.id, 'owner');
+      await requirePermission(db, user.id, req.params.id, 'members.manage');
       if (req.params.userId === user.id) {
         throw errors.forbidden('Para deixar de ser o proprietário, transfira o imóvel para outra conta.');
       }
@@ -365,11 +366,11 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       const propertyId = req.params.id;
       const self = req.params.userId === user.id;
       // Sair do imóvel vale também para o ex-proprietário que ficou só com o histórico.
-      const me = await requirePropertyRole(db, user.id, propertyId, 'viewer', { history: self });
+      const me = await requirePermission(db, user.id, propertyId, 'property.view', { history: self });
       if (self && me.role === 'owner') {
         throw errors.forbidden('O proprietário não pode sair do imóvel. Transfira-o ou exclua-o.');
       }
-      if (!self && me.role !== 'owner') throw errors.forbidden('Só o proprietário pode remover pessoas.');
+      if (!self && !can(me.role, 'members.manage')) throw errors.forbidden('Só o proprietário pode remover pessoas.');
 
       const target = await db.query.propertyMembers.findFirst({
         where: and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, req.params.userId)),

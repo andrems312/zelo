@@ -12,7 +12,7 @@ import {
   type TrashedProperty,
 } from '@zelo/shared';
 import { maintenanceTasks, notifications, properties, propertyInvites, propertyMembers } from '../../db/schema';
-import { requirePropertyRole } from '../../lib/access';
+import { requirePermission } from '../../lib/access';
 import { audit } from '../../lib/audit';
 import { verifyPassword } from '../../lib/crypto';
 import { AppError, errors } from '../../lib/errors';
@@ -66,14 +66,14 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'viewer', { history: true });
+    await requirePermission(db, user.id, req.params.id, 'property.view', { history: true });
     return { property: await getPropertySummary(db, user.id, req.params.id, todayIn(user.timezone)) };
   });
 
   app.patch('/:id', { schema: { params: idParams, body: updatePropertyInput } }, async (req) => {
     const { user } = currentAuth(req);
     const today = todayIn(user.timezone);
-    await requirePropertyRole(db, user.id, req.params.id, 'editor');
+    await requirePermission(db, user.id, req.params.id, 'property.edit');
     const input = req.body;
 
     await db.transaction(async (tx) => {
@@ -116,7 +116,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
-      await requirePropertyRole(db, user.id, propertyId, 'owner');
+      await requirePermission(db, user.id, propertyId, 'property.delete');
       if (!(await verifyPassword(user.passwordHash, req.body.password))) {
         throw new AppError('VALIDATION_ERROR', 'Senha incorreta.', { password: 'Senha incorreta.' });
       }
@@ -191,7 +191,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post('/:id/restore', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
     const propertyId = req.params.id;
-    await requirePropertyRole(db, user.id, propertyId, 'owner', { trashed: true });
+    await requirePermission(db, user.id, propertyId, 'property.delete', { trashed: true });
     await db.transaction(async (tx) => {
       const [restored] = await tx
         .update(properties)
@@ -221,7 +221,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { params: idParams, querystring: z.object({ includeInactive: queryBoolean }) } },
     async (req) => {
       const { user } = currentAuth(req);
-      await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+      await requirePermission(db, user.id, req.params.id, 'plan.view');
       const rows = await db
         .select()
         .from(maintenanceTasks)
@@ -240,7 +240,7 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Tarefa personalizada, fora do catálogo. */
   app.post('/:id/tasks', { schema: { params: idParams, body: taskInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'editor');
+    await requirePermission(db, user.id, req.params.id, 'plan.edit');
     const count = await db.$count(maintenanceTasks, eq(maintenanceTasks.propertyId, req.params.id));
     if (count >= 300) throw errors.forbidden('Limite de 300 tarefas por imóvel atingido.');
     const [row] = await db

@@ -14,6 +14,7 @@ import {
   Send,
 } from 'lucide-react';
 import {
+  can,
   createTransferInput,
   formatDossierCode,
   ISSUE_STATUSES,
@@ -661,8 +662,8 @@ function AttemptsCard({ attempts }: { attempts: TransferAttempt[] }) {
 export function TransferPage() {
   const { propertyId } = useParams({ from: '/app/imoveis/$propertyId/transferencia' });
   const property = useQuery(propertyQuery(propertyId));
-  const isOwner = property.data?.role === 'owner';
-  const overview = useQuery({ ...transferQuery(propertyId), enabled: isOwner });
+  const canTransfer = !!property.data && can(property.data.role, 'transfer.manage');
+  const overview = useQuery({ ...transferQuery(propertyId), enabled: canTransfer });
   const [step, setStep] = useState(0);
   const [delivery, setDelivery] = useState<Delivery>({ email: '', keepAccess: false, dossierId: null });
   usePageTitle(property.data ? `Transferir ${property.data.name}` : undefined);
@@ -678,7 +679,7 @@ export function TransferPage() {
     </Link>
   );
 
-  if (property.isPending || (isOwner && overview.isPending)) {
+  if (property.isPending || (canTransfer && overview.isPending)) {
     return (
       <div className="flex justify-center py-16 text-brand-700">
         <Spinner className="size-6" label="Carregando transferência" />
@@ -693,7 +694,7 @@ export function TransferPage() {
       </>
     );
   }
-  if (!isOwner || !overview.data) {
+  if (!canTransfer || !overview.data) {
     return (
       <>
         {back}

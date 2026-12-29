@@ -12,10 +12,11 @@ import {
   type DocumentEventAction,
   type DocumentType,
   type PropertyDocument,
+  type Permission,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, documentEvents, propertyDocuments, users, type PropertyDocumentRow } from '../../db/schema';
-import { periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
+import { periodName, requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toAttachment } from '../records/service';
@@ -147,9 +148,9 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
 
-  async function requireDocument(userId: string, id: string, minRole: 'viewer' | 'editor') {
+  async function requireDocument(userId: string, id: string, permission: Permission) {
     const row = await db.query.propertyDocuments.findFirst({ where: eq(propertyDocuments.id, id) });
-    return (await requireItemRole(db, userId, row, minRole, 'Documento não encontrado.')).item;
+    return (await requireItemPermission(db, userId, row, permission, 'Documento não encontrado.')).item;
   }
 
   async function one(id: string, timezone: string) {
@@ -159,13 +160,13 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/properties/:id/documents', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+    await requirePermission(db, user.id, req.params.id, 'documents.view');
     return { documents: await listDocuments(db, eq(propertyDocuments.propertyId, req.params.id), todayIn(user.timezone)) };
   });
 
   app.post('/properties/:id/documents', { schema: { params: idParams, body: documentInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'editor');
+    await requirePermission(db, user.id, req.params.id, 'documents.edit');
     if ((await db.$count(propertyDocuments, eq(propertyDocuments.propertyId, req.params.id))) >= MAX_DOCUMENTS_PER_PROPERTY) {
       throw errors.forbidden(`Limite de ${MAX_DOCUMENTS_PER_PROPERTY} documentos por imóvel atingido.`);
     }
@@ -192,7 +193,7 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.patch('/documents/:id', { schema: { params: idParams, body: updateDocumentInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireDocument(user.id, req.params.id, 'editor');
+    const item = await requireDocument(user.id, req.params.id, 'documents.edit');
     const b = req.body;
     checkDates(
       todayIn(user.timezone),
@@ -216,7 +217,7 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Arquivar tira o documento da lista principal (e dos avisos de vencimento), sem apagar nada. */
   app.post('/documents/:id/archive', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireDocument(user.id, req.params.id, 'editor');
+    const item = await requireDocument(user.id, req.params.id, 'documents.edit');
     await db.transaction(async (tx) => {
       // A condição `archived_at is null` faz um segundo pedido não registrar o arquivamento de novo.
       const updated = await tx
@@ -232,7 +233,7 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post('/documents/:id/unarchive', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireDocument(user.id, req.params.id, 'editor');
+    const item = await requireDocument(user.id, req.params.id, 'documents.edit');
     await db.transaction(async (tx) => {
       const updated = await tx
         .update(propertyDocuments)
@@ -247,14 +248,14 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Registro de alterações do documento, do mais recente para o mais antigo. */
   app.get('/documents/:id/events', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireDocument(user.id, req.params.id, 'viewer');
+    const item = await requireDocument(user.id, req.params.id, 'documents.view');
     return { events: await loadEvents(db, item.id) };
   });
 
   /** Excluir de vez só serve para corrigir um engano, logo depois de cadastrar. */
   app.delete('/documents/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const item = await requireDocument(user.id, req.params.id, 'editor');
+    const item = await requireDocument(user.id, req.params.id, 'documents.edit');
     assertWithinUndoWindow(item.createdAt, 'Este documento');
     await deleteWithFiles(db, storage, 'document_deleted', async (tx) => {
       const files = await tx.select({ key: attachments.storageKey }).from(attachments).where(eq(attachments.documentId, item.id));

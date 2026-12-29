@@ -3,6 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeft, Clock, Home, KeyRound, LogOut, Mail, Send, Trash2, UserPlus } from 'lucide-react';
 import {
+  can,
   createInviteInput,
   MAX_MEMBERS_PER_PROPERTY,
   ROLE_DESCRIPTION,
@@ -149,9 +150,9 @@ export function PeopleDialog({
   open: boolean;
   onClose: () => void;
 }) {
-  const isOwner = property.role === 'owner';
+  const canManage = can(property.role, 'members.manage');
   const members = useQuery({ ...membersQuery(property.id), enabled: open });
-  const invites = useQuery({ ...invitesQuery(property.id), enabled: open && isOwner });
+  const invites = useQuery({ ...invitesQuery(property.id), enabled: open && canManage });
   const changeRole = useChangeRole(property.id);
   const remove = useRemoveMember(property.id);
   const toast = useToast();
@@ -169,7 +170,7 @@ export function PeopleDialog({
         size="lg"
         title="Pessoas com acesso"
         description={
-          isOwner
+          canManage
             ? 'Convide quem divide a casa com você, a administradora ou quem cuida da manutenção. Cada pessoa usa a própria conta.'
             : 'Quem acompanha este imóvel no Zelo.'
         }
@@ -192,7 +193,7 @@ export function PeopleDialog({
                   </span>
                   {m.email && <span className="block truncate text-[13px] text-stone-500">{m.email}</span>}
                 </span>
-                {isOwner && m.role !== 'owner' ? (
+                {canManage && m.role !== 'owner' ? (
                   <>
                     <label className="sr-only" htmlFor={`role-${m.userId}`}>
                       Acesso de {m.name}
@@ -239,7 +240,7 @@ export function PeopleDialog({
           </ul>
         )}
 
-        {isOwner && (
+        {canManage && (
           <>
             {memberInvites.length > 0 && (
               <section className="mt-4" aria-labelledby="pending-invites">

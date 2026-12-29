@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Check, ClipboardList, FileText, ListChecks, MapPin, Plus, Users } from 'lucide-react';
 import {
+  can,
   PROPERTY_KIND_LABEL,
   PROPERTY_TRASH_DAYS,
   addDays,
@@ -92,7 +93,6 @@ export function PropertyDetailPage() {
 
   const p = property.data;
   if (p.historyUntil) return <SoldPropertyPage property={p} soldAt={p.historyUntil} />;
-  const canEdit = p.role !== 'viewer';
   const tab = aba ?? 'plano';
 
   return (
@@ -136,7 +136,7 @@ export function PropertyDetailPage() {
             <Users className="size-4" aria-hidden />
             {p.memberCount > 1 ? `${p.memberCount} pessoas` : 'Compartilhar'}
           </Button>
-          {p.role === 'owner' && (
+          {can(p.role, 'dossiers.manage') && (
             <Button variant="secondary" className="flex-1 sm:flex-none" onClick={() => setDialog('dossier')}>
               <FileText className="size-4" aria-hidden /> Dossiê PDF
             </Button>
@@ -155,7 +155,7 @@ export function PropertyDetailPage() {
         onClose={() => setDialog(null)}
         onLeave={() => setDialogState(null)}
       />
-      {p.role === 'owner' && <DossierDialog property={p} open={dialog === 'dossier'} onClose={() => setDialog(null)} />}
+      {can(p.role, 'dossiers.manage') && <DossierDialog property={p} open={dialog === 'dossier'} onClose={() => setDialog(null)} />}
 
       <nav
         className="-mx-4 mb-6 flex gap-1 overflow-x-auto border-b border-stone-200 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0"
@@ -190,14 +190,14 @@ export function PropertyDetailPage() {
         ))}
       </nav>
 
-      {tab === 'plano' && <PlanTab property={p} canEdit={canEdit} />}
-      {tab === 'solicitacoes' && <IssuesTab propertyId={p.id} canEdit={canEdit} />}
-      {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={canEdit} />}
-      {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={canEdit} />}
+      {tab === 'plano' && <PlanTab property={p} canEdit={can(p.role, 'plan.edit')} />}
+      {tab === 'solicitacoes' && <IssuesTab propertyId={p.id} canEdit={can(p.role, 'issues.edit')} />}
+      {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={can(p.role, 'records.edit')} />}
+      {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={can(p.role, 'documents.edit')} />}
       {tab === 'gastos' && <FinanceTab propertyId={p.id} />}
-      {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={canEdit} />}
-      {tab === 'prestadores' && <ProvidersTab propertyId={p.id} canEdit={canEdit} />}
-      {tab === 'sobre' && <AboutTab property={p} canEdit={canEdit} />}
+      {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={can(p.role, 'equipment.edit')} />}
+      {tab === 'prestadores' && <ProvidersTab propertyId={p.id} canEdit={can(p.role, 'providers.edit')} />}
+      {tab === 'sobre' && <AboutTab property={p} canEdit={can(p.role, 'property.edit')} />}
     </>
   );
 }
@@ -502,10 +502,10 @@ function AboutTab({ property, canEdit }: { property: PropertySummary; canEdit: b
       </form>
 
       <OwnershipCard property={property} />
-      {property.role === 'owner' && <TransferCard property={property} />}
+      {can(property.role, 'transfer.manage') && <TransferCard property={property} />}
       {property.role !== 'owner' && me.data && <LeaveCard property={property} userId={me.data.id} />}
 
-      {property.role === 'owner' && <TrashCard property={property} />}
+      {can(property.role, 'property.delete') && <TrashCard property={property} />}
     </div>
   );
 }

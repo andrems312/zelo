@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { z } from 'zod';
 import {
+  can,
   ACTIVE_ISSUE_STATUSES,
   CATEGORIES,
   ISSUE_STATUSES,
@@ -86,7 +87,7 @@ export function RequestDetailPage() {
   }
 
   const issue = query.data;
-  const canEdit = property.data ? property.data.role !== 'viewer' : false;
+  const canEdit = property.data ? can(property.data.role, 'issues.edit') : false;
   const active = isActiveIssue(issue.status);
   const today = todayIn();
 

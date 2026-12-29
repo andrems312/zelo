@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import {
+  can,
   ACTIVE_ISSUE_STATUSES,
   CATEGORIES,
   ISSUE_PRIORITIES,
@@ -66,7 +67,7 @@ function IssueForm({ propertyId, issue, onDone }: { propertyId?: string; issue: 
   const navigate = useNavigate();
   const today = todayIn();
   const properties = useQuery({ ...propertiesQuery, enabled: !propertyId });
-  const editable = properties.data?.filter((p) => p.role !== 'viewer') ?? [];
+  const editable = properties.data?.filter((p) => can(p.role, 'issues.edit')) ?? [];
   const form = useForm({
     schema: issueForm,
     initial: {

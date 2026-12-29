@@ -6,6 +6,7 @@ export * from './errors';
 export * from './issues';
 export * from './notifications';
 export * from './passport';
+export * from './permissions';
 export * from './plan';
 export * from './properties';
 export * from './records';

@@ -40,7 +40,7 @@ import {
   type DossierRow,
 } from '../../db/schema';
 import type { Db } from '../../db/client';
-import { dossierVisibleSql, fromPreviousOwnerSql, periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
+import { dossierVisibleSql, fromPreviousOwnerSql, periodName, requireItemPermission, requirePermission } from '../../lib/access';
 import { audit } from '../../lib/audit';
 import { AppError, errors } from '../../lib/errors';
 import type { Storage } from '../../lib/storage';
@@ -213,7 +213,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
 
     scoped.get('/properties/:id/dossiers', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
-      await requirePropertyRole(db, user.id, req.params.id, 'owner');
+      await requirePermission(db, user.id, req.params.id, 'dossiers.manage');
       const rows = await db
         .select({
           dossier: dossiers,
@@ -237,7 +237,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
       async (req, reply) => {
         const { user } = currentAuth(req);
         const propertyId = req.params.id;
-        await requirePropertyRole(db, user.id, propertyId, 'owner');
+        await requirePermission(db, user.id, propertyId, 'dossiers.manage');
         const { includeCosts, includePhotos, includeIdentity, includeOpenRequests, validDays, allowFiles } = req.body;
 
         const recent = await db.$count(
@@ -405,7 +405,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
     scoped.get('/dossiers/:id/pdf', { schema: { params: idParams } }, async (req, reply) => {
       const { user } = currentAuth(req);
       const found = await visibleDossier(req.params.id);
-      const { item } = await requireItemRole(db, user.id, found?.row, 'owner', 'Dossiê não encontrado.');
+      const { item } = await requireItemPermission(db, user.id, found?.row, 'dossiers.manage', 'Dossiê não encontrado.');
       const property = await db.query.properties.findFirst({ where: eq(properties.id, item.propertyId) });
       const slug = (property?.name ?? 'imovel')
         .normalize('NFD')
@@ -429,7 +429,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
     scoped.get('/dossiers/:id/manifest', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
       const found = await visibleDossier(req.params.id);
-      const { item } = await requireItemRole(db, user.id, found?.row, 'owner', 'Dossiê não encontrado.');
+      const { item } = await requireItemPermission(db, user.id, found?.row, 'dossiers.manage', 'Dossiê não encontrado.');
       if (!item.manifest || !item.manifestHash) {
         throw errors.notFound('Este dossiê foi emitido antes da fotografia do conteúdo existir.');
       }
@@ -443,7 +443,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
     scoped.patch('/dossiers/:id', { schema: { params: idParams, body: updateDossierInput } }, async (req) => {
       const { user } = currentAuth(req);
       const found = await visibleDossier(req.params.id);
-      const { item } = await requireItemRole(db, user.id, found?.row, 'owner', 'Dossiê não encontrado.');
+      const { item } = await requireItemPermission(db, user.id, found?.row, 'dossiers.manage', 'Dossiê não encontrado.');
       if (found!.inherited) throw errors.forbidden(INHERITED);
       if (item.revokedAt) throw new AppError('CONFLICT', 'Este dossiê foi revogado. Gere um novo.');
       const { validDays, allowFiles } = req.body;
@@ -471,7 +471,7 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
     scoped.post('/dossiers/:id/revoke', { schema: { params: idParams } }, async (req) => {
       const { user } = currentAuth(req);
       const found = await visibleDossier(req.params.id);
-      const { item } = await requireItemRole(db, user.id, found?.row, 'owner', 'Dossiê não encontrado.');
+      const { item } = await requireItemPermission(db, user.id, found?.row, 'dossiers.manage', 'Dossiê não encontrado.');
       if (found!.inherited) throw errors.forbidden(INHERITED);
       const [updated] = await db
         .update(dossiers)

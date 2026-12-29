@@ -24,6 +24,7 @@ import {
   type IssueStatus,
   type QuoteStatus,
   type RecordKind,
+  type Permission,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
@@ -38,7 +39,7 @@ import {
   users,
   type IssueRow,
 } from '../../db/schema';
-import { periodName, requireItemRole, requirePropertyRole, activeMemberAs } from '../../lib/access';
+import { periodName, requireItemPermission, requirePermission, activeMemberAs } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
@@ -264,9 +265,9 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
 
-  async function requireIssue(userId: string, id: string, minRole: 'viewer' | 'editor') {
+  async function requireIssue(userId: string, id: string, permission: Permission) {
     const row = await db.query.issues.findFirst({ where: eq(issues.id, id) });
-    return (await requireItemRole(db, userId, row, minRole, 'Solicitação não encontrada.')).item;
+    return (await requireItemPermission(db, userId, row, permission, 'Solicitação não encontrada.')).item;
   }
 
   async function one(id: string) {
@@ -338,20 +339,20 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/properties/:id/issues', { schema: { params: idParams, querystring: listQuery } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+    await requirePermission(db, user.id, req.params.id, 'issues.view');
     return { issues: await loadIssues(db, and(eq(issues.propertyId, req.params.id), statusFilter(req.query.status))) };
   });
 
   app.get('/issues/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'viewer');
+    const item = await requireIssue(user.id, req.params.id, 'issues.view');
     return { issue: await detail(item.id) };
   });
 
   app.post('/properties/:id/issues', { schema: { params: idParams, body: issueInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const propertyId = req.params.id;
-    await requirePropertyRole(db, user.id, propertyId, 'editor');
+    await requirePermission(db, user.id, propertyId, 'issues.edit');
     if ((await db.$count(issues, eq(issues.propertyId, propertyId))) >= MAX_ISSUES_PER_PROPERTY) {
       throw errors.forbidden(`Limite de ${MAX_ISSUES_PER_PROPERTY} solicitações por imóvel atingido.`);
     }
@@ -384,7 +385,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.patch('/issues/:id', { schema: { params: idParams, body: updateIssueInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     assertActive(item);
     const b = req.body;
     const patch: Partial<typeof issues.$inferInsert> = {};
@@ -420,7 +421,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Observação na linha do tempo. Vale também depois de encerrada (ex.: "voltou a pingar"). */
   app.post('/issues/:id/notes', { schema: { params: idParams, body: issueNoteInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     if ((await db.$count(issueEvents, eq(issueEvents.issueId, item.id))) >= MAX_EVENTS_PER_ISSUE) {
       throw errors.forbidden('Esta solicitação já tem observações demais.');
     }
@@ -430,7 +431,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post('/issues/:id/quotes', { schema: { params: idParams, body: issueQuoteInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     assertActive(item);
     const b = req.body;
     const { providerId, providerName } = await resolveProvider(db, item.propertyId, b.providerId);
@@ -464,7 +465,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.post('/issues/:id/quotes/:quoteId/approve', { schema: { params: quoteParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -501,7 +502,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Rejeitar (também desfaz uma aprovação, se a pessoa mudou de ideia). */
   app.post('/issues/:id/quotes/:quoteId/reject', { schema: { params: quoteParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -527,7 +528,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.delete('/issues/:id/quotes/:quoteId', { schema: { params: quoteParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -551,7 +552,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Concluir sem registrar no histórico (dá para registrar depois). */
   app.post('/issues/:id/complete', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -569,7 +570,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.post('/issues/:id/resolve', { schema: { params: idParams, body: resolveIssueInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     const b = req.body;
     if (b.performedOn > todayIn(user.timezone)) {
       throw new AppError('VALIDATION_ERROR', 'A data não pode estar no futuro.', {
@@ -620,7 +621,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post('/issues/:id/cancel', { schema: { params: idParams, body: cancelIssueInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -634,7 +635,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Uma cancelada pode voltar; a situação é a que os orçamentos indicam. */
   app.post('/issues/:id/reopen', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       if (current.status !== 'canceled') throw new AppError('CONFLICT', 'Só uma solicitação cancelada pode ser reaberta.');
@@ -652,7 +653,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.delete('/issues/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'editor');
+    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
     assertActive(item);
     assertDeletable(item);
     await deleteWithFiles(db, storage, 'issue_deleted', async (tx) => {

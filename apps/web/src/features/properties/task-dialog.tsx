@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Paperclip, ArrowLeft, ChevronRight, History, Lock, Pause, Pencil, Play, Trash2, Undo2, User, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
+  can,
   addInterval,
   CATEGORIES,
   completeTaskInput,
@@ -135,8 +136,8 @@ function InlineRecord({ recordId, onBack }: { recordId: string; onBack: () => vo
       ) : (
         <RecordDetails
           record={query.data.record}
-          canEdit={query.data.role !== 'viewer'}
-          canVoid={query.data.role === 'owner' && !query.data.record.fromPreviousOwner}
+          canEdit={can(query.data.role, 'records.edit')}
+          canVoid={can(query.data.role, 'records.void') && !query.data.record.fromPreviousOwner}
           onEdit={() => setSub('edit')}
           onVoid={() => setSub('void')}
           onClassify={() => setSub('classify')}
@@ -161,7 +162,7 @@ function TaskDetails({
   onClose: () => void;
 }) {
   const { task, history, role } = data;
-  const canEdit = role !== 'viewer';
+  const canEdit = can(role, 'plan.edit');
   const today = todayIn();
   const toast = useToast();
   const update = useUpdateTask(task.id);

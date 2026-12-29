@@ -1,10 +1,8 @@
 import { and, eq, gte, isNotNull, max, sql, type SQL } from 'drizzle-orm';
-import type { MemberRole } from '@zelo/shared';
+import { can, ownerOnly, type MemberRole, type Permission } from '@zelo/shared';
 import type { Db } from '../db/client';
 import { maintenanceTasks, properties, propertyInvites, propertyMembers, type MaintenanceTaskRow } from '../db/schema';
 import { errors } from './errors';
-
-const RANK: Record<MemberRole, number> = { viewer: 1, editor: 2, owner: 3 };
 
 type Ref = SQL | SQL.Aliased | { getSQL(): SQL };
 
@@ -108,14 +106,14 @@ export interface AccessOptions {
 }
 
 /**
- * Garante que o usuário tem pelo menos `minRole` no imóvel.
+ * Garante que o papel do usuário no imóvel dá a `permission`.
  * Quem não é membro recebe 404 (e não 403), para não revelar que o imóvel existe.
  */
-export async function requirePropertyRole(
+export async function requirePermission(
   db: Db,
   userId: string,
   propertyId: string,
-  minRole: MemberRole,
+  permission: Permission,
   opts: AccessOptions = {},
 ) {
   const [found] = await db
@@ -126,9 +124,9 @@ export async function requirePropertyRole(
   // Na lixeira, o imóvel some para todos, como se não existisse.
   if (!found || (found.deletedAt && !opts.trashed)) throw errors.notFound('Imóvel não encontrado.');
   const member = found.member;
-  if (RANK[member.role] < RANK[minRole]) {
+  if (!can(member.role, permission)) {
     throw errors.forbidden(
-      minRole === 'owner'
+      ownerOnly(permission)
         ? 'Só o proprietário pode fazer isso.'
         : 'Você tem acesso só de leitura a este imóvel.',
     );
@@ -141,16 +139,16 @@ export async function requirePropertyRole(
 }
 
 /** Busca a tarefa e confere o acesso ao imóvel dela numa única etapa. */
-export async function requireTaskRole(
+export async function requireTaskPermission(
   db: Db,
   userId: string,
   taskId: string,
-  minRole: MemberRole,
+  permission: Permission,
 ): Promise<{ task: MaintenanceTaskRow; role: MemberRole }> {
   const task = await db.query.maintenanceTasks.findFirst({ where: eq(maintenanceTasks.id, taskId) });
   if (!task) throw errors.notFound('Tarefa não encontrada.');
   try {
-    const member = await requirePropertyRole(db, userId, task.propertyId, minRole);
+    const member = await requirePermission(db, userId, task.propertyId, permission);
     return { task, role: member.role };
   } catch (err) {
     // Mesmo comportamento para tarefa inexistente e tarefa de imóvel alheio.
@@ -163,17 +161,17 @@ export async function requireTaskRole(
  * Confere o acesso a qualquer item que pertença a um imóvel (registro, anexo, equipamento...).
  * Item inexistente e item de imóvel alheio dão a mesma resposta 404.
  */
-export async function requireItemRole<T extends { propertyId: string }>(
+export async function requireItemPermission<T extends { propertyId: string }>(
   db: Db,
   userId: string,
   item: T | undefined,
-  minRole: MemberRole,
+  permission: Permission,
   notFoundMessage: string,
   opts: AccessOptions = {},
 ): Promise<{ item: T; role: MemberRole; historyUntil: Date | null }> {
   if (!item) throw errors.notFound(notFoundMessage);
   try {
-    const member = await requirePropertyRole(db, userId, item.propertyId, minRole, opts);
+    const member = await requirePermission(db, userId, item.propertyId, permission, opts);
     return { item, role: member.role, historyUntil: member.historyUntil };
   } catch (err) {
     if ((err as { code?: string }).code === 'NOT_FOUND') throw errors.notFound(notFoundMessage);

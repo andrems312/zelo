@@ -15,10 +15,11 @@ import {
   type EquipmentEvent,
   type EquipmentEventAction,
   type RetireReason,
+  type Permission,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, equipment, equipmentEvents, providers, serviceRecords, users, type EquipmentRow } from '../../db/schema';
-import { periodName, requireItemRole, requirePropertyRole } from '../../lib/access';
+import { periodName, requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { loadRecords, resolveProvider, toAttachment } from '../records/service';
@@ -170,9 +171,9 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
 
-  async function requireEquipment(userId: string, id: string, minRole: 'viewer' | 'editor') {
+  async function requireEquipment(userId: string, id: string, permission: Permission) {
     const row = await db.query.equipment.findFirst({ where: eq(equipment.id, id) });
-    return requireItemRole(db, userId, row, minRole, 'Equipamento não encontrado.');
+    return requireItemPermission(db, userId, row, permission, 'Equipamento não encontrado.');
   }
 
   async function one(id: string, timezone: string) {
@@ -196,14 +197,14 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/properties/:id/equipment', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+    await requirePermission(db, user.id, req.params.id, 'equipment.view');
     return { equipment: await listEquipment(db, eq(equipment.propertyId, req.params.id), todayIn(user.timezone)) };
   });
 
   /** A ficha completa: dados, serviços feitos nele e o registro de alterações. */
   app.get('/equipment/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const { item, role } = await requireEquipment(user.id, req.params.id, 'viewer');
+    const { item, role } = await requireEquipment(user.id, req.params.id, 'equipment.view');
     const [detail, records, events] = await Promise.all([
       one(item.id, user.timezone),
       loadRecords(db, eq(serviceRecords.equipmentId, item.id), 1000, user.id),
@@ -214,7 +215,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post('/properties/:id/equipment', { schema: { params: idParams, body: equipmentInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'editor');
+    await requirePermission(db, user.id, req.params.id, 'equipment.edit');
     if ((await db.$count(equipment, eq(equipment.propertyId, req.params.id))) >= MAX_EQUIPMENT_PER_PROPERTY) {
       throw errors.forbidden(`Limite de ${MAX_EQUIPMENT_PER_PROPERTY} equipamentos por imóvel atingido.`);
     }
@@ -247,7 +248,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.patch('/equipment/:id', { schema: { params: idParams, body: updateEquipmentInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const { item } = await requireEquipment(user.id, req.params.id, 'editor');
+    const { item } = await requireEquipment(user.id, req.params.id, 'equipment.edit');
     const { providerId, ...b } = req.body;
     // Só a data enviada é checada: um registro antigo não bloqueia edições de outros campos.
     checkInstalledNotFuture(todayIn(user.timezone), b.installedOn);
@@ -280,7 +281,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Tira de uso: sai da lista ativa e dos avisos, mas a história fica. */
   app.post('/equipment/:id/retire', { schema: { params: idParams, body: retireEquipmentInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const { item } = await requireEquipment(user.id, req.params.id, 'editor');
+    const { item } = await requireEquipment(user.id, req.params.id, 'equipment.edit');
     if (item.retiredOn) throw new AppError('CONFLICT', 'Este equipamento já está fora de uso.');
     const { retiredOn, reason, note } = req.body;
     if (retiredOn > todayIn(user.timezone)) {
@@ -311,7 +312,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Volta a usar (tirado de uso por engano). */
   app.post('/equipment/:id/reactivate', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const { item } = await requireEquipment(user.id, req.params.id, 'editor');
+    const { item } = await requireEquipment(user.id, req.params.id, 'equipment.edit');
     if (!item.retiredOn) throw new AppError('CONFLICT', 'Este equipamento já está em uso.');
     await db.transaction(async (tx) => {
       const updated = await tx
@@ -328,7 +329,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Só para o que foi cadastrado por engano, nas primeiras 48h. Depois, tirar de uso. */
   app.delete('/equipment/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const { item } = await requireEquipment(user.id, req.params.id, 'editor');
+    const { item } = await requireEquipment(user.id, req.params.id, 'equipment.edit');
     if (!withinUndoWindow(item.createdAt)) {
       throw new AppError(
         'CONFLICT',

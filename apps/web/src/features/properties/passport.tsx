@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { ChevronRight, CircleCheck, CircleDashed, CircleDot } from 'lucide-react';
-import type { PassportItem, PropertySummary } from '@zelo/shared';
+import { can, type PassportItem, type PropertySummary } from '@zelo/shared';
 import { Dialog } from '@/components/ui/dialog';
 import { cn } from '@/lib/cn';
 import { PassportRing, UpToDateChip } from './ui';
@@ -29,7 +29,7 @@ export function PassportDialog({
   onLeave: () => void;
 }) {
   const { passport } = property;
-  const canEdit = property.role !== 'viewer';
+  const canEdit = can(property.role, 'property.edit');
   const pending = passport.items.filter((i) => i.missing);
   return (
     <Dialog

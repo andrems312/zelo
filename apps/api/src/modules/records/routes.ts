@@ -8,10 +8,11 @@ import {
   todayIn,
   updateRecordInput,
   voidRecordInput,
+  type Permission,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { attachments, maintenanceTasks, serviceRecords } from '../../db/schema';
-import { ownershipSince, requireItemRole, requirePropertyRole } from '../../lib/access';
+import { ownershipSince, requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { unlinkIssueRecord } from '../issues/routes';
@@ -50,9 +51,9 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
 
-  async function requireRecord(userId: string, id: string, minRole: 'viewer' | 'editor' | 'owner', history = false) {
+  async function requireRecord(userId: string, id: string, permission: Permission, history = false) {
     const row = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, id) });
-    const access = await requireItemRole(db, userId, row, minRole, 'Registro não encontrado.', { history });
+    const access = await requireItemPermission(db, userId, row, permission, 'Registro não encontrado.', { history });
     // Ex-proprietário: só os serviços registrados até a venda.
     if (access.historyUntil && access.item.createdAt >= access.historyUntil) throw errors.notFound('Registro não encontrado.');
     return Object.assign(access.item, { role: access.role, historyUntil: access.historyUntil });
@@ -68,7 +69,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/properties/:id/records', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const me = await requirePropertyRole(db, user.id, req.params.id, 'viewer', { history: true });
+    const me = await requirePermission(db, user.id, req.params.id, 'records.view', { history: true });
     const records = await loadRecords(
       db,
       and(
@@ -84,7 +85,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Serviço avulso, fora do plano (ex.: troca de um chuveiro). */
   app.post('/properties/:id/records', { schema: { params: idParams, body: createRecordInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    await requirePropertyRole(db, user.id, req.params.id, 'editor');
+    await requirePermission(db, user.id, req.params.id, 'records.edit');
     assertNotFuture(req.body.performedOn, user.timezone);
     assertWarrantyAfter(req.body.performedOn, req.body.warrantyUntil);
     const count = await db.$count(serviceRecords, eq(serviceRecords.propertyId, req.params.id));
@@ -121,7 +122,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.post('/records/:id/count-as-task', { schema: { params: idParams, body: countAsTaskInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const record = await requireRecord(user.id, req.params.id, 'editor');
+    const record = await requireRecord(user.id, req.params.id, 'records.edit');
     await db.transaction((tx) => countRecordAsTask(tx, record.id, req.body.taskId, user.id));
     return { record: await loadRecord(db, record.id, user.id) };
   });
@@ -132,21 +133,21 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { params: idParams }, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
     async (req) => {
       const { user } = currentAuth(req);
-      await requirePropertyRole(db, user.id, req.params.id, 'viewer');
+      await requirePermission(db, user.id, req.params.id, 'records.view');
       return { report: await verifyProperty(db, storage, req.params.id) };
     },
   );
 
   app.get('/records/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const record = await requireRecord(user.id, req.params.id, 'viewer', true);
+    const record = await requireRecord(user.id, req.params.id, 'records.view', true);
     const loaded = await loadRecord(db, record.id, user.id);
     return { record: record.historyUntil ? onlyUntil(loaded, record.historyUntil) : loaded, role: record.role };
   });
 
   app.patch('/records/:id', { schema: { params: idParams, body: updateRecordInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const record = await requireRecord(user.id, req.params.id, 'editor');
+    const record = await requireRecord(user.id, req.params.id, 'records.edit');
     const equipmentId = await resolveEquipment(db, record.propertyId, req.body.equipmentId);
     const keys = Object.keys(req.body).filter((k) => req.body[k as keyof typeof req.body] !== undefined);
     // Tipo e equipamento ficam fora do selo: podem ser ajustados a qualquer momento.
@@ -185,7 +186,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.delete('/records/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const record = await requireRecord(user.id, req.params.id, 'editor');
+    const record = await requireRecord(user.id, req.params.id, 'records.edit');
     assertNotSealed(record);
     await deleteWithFiles(db, storage, 'record_deleted', async (tx) => {
       await lockUnsealed(tx, record.id);
@@ -208,7 +209,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Sela agora, sem esperar o prazo automático. */
   app.post('/records/:id/seal', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const record = await requireRecord(user.id, req.params.id, 'editor');
+    const record = await requireRecord(user.id, req.params.id, 'records.edit');
     await db.transaction((tx) => sealRecord(tx, record.id));
     return { record: await loadRecord(db, record.id, user.id) };
   });
@@ -221,7 +222,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     // Anular muda como o serviço aparece nos gastos e nos dossiês: só o proprietário, e só no
     // período dele. O que um proprietário anterior registrou continua como ele deixou.
-    const record = await requireRecord(user.id, req.params.id, 'owner');
+    const record = await requireRecord(user.id, req.params.id, 'records.void');
     if (!record.sealedAt) {
       throw new AppError('CONFLICT', 'Este registro ainda não foi selado: você pode corrigir ou excluir diretamente.');
     }

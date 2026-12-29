@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Ban, CalendarDays, ListChecks, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
+  can,
   CATEGORIES,
   DOCUMENT_UNDO_HOURS,
   RECORD_KINDS,
@@ -86,8 +87,8 @@ export function RecordDialog({ recordId, onClose }: { recordId: string | null; o
       ) : (
         <RecordDetails
           record={query.data.record}
-          canEdit={query.data.role !== 'viewer'}
-          canVoid={query.data.role === 'owner' && !query.data.record.fromPreviousOwner}
+          canEdit={can(query.data.role, 'records.edit')}
+          canVoid={can(query.data.role, 'records.void') && !query.data.record.fromPreviousOwner}
           onEdit={() => setMode('edit')}
           onVoid={() => setMode('void')}
           onClassify={() => setMode('classify')}
