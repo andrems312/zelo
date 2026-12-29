@@ -1,8 +1,16 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, Home, KeyRound } from 'lucide-react';
+import { AlertTriangle, BadgeCheck, Home, KeyRound } from 'lucide-react';
 import {
   CATEGORIES,
+  CONDO_APPROVALS,
   DOCUMENT_TYPES,
+  inspectionTitle,
+  POLICY_KINDS,
+  RENOVATION_STATUSES,
+  responsibilityLabel,
+  RISK_LEVELS,
+  roomKindNote,
+  TECHNICAL_RENOVATION_CATEGORIES,
   FEATURES,
   formatInterval,
   ISSUE_STATUSES,
@@ -112,6 +120,13 @@ export function contentChanges(c: PublicDossierContent): string[] {
   if (c.identityChanged.length) out.push(`identificação alterada (${c.identityChanged.join(', ').toLowerCase()})`);
   push(c.added.documents, 'documento novo', 'documentos novos');
   push(c.added.equipment, 'equipamento novo', 'equipamentos novos');
+  const renovations = c.renovations ?? [];
+  push(renovations.filter((r) => r.now === 'done' && r.status !== 'done').length, 'reforma concluída depois', 'reformas concluídas depois');
+  push(renovations.filter((r) => r.now === null || r.now === 'canceled').length, 'reforma removida ou cancelada', 'reformas removidas ou canceladas');
+  push(count(c.insurance ?? [], 'changed'), 'apólice alterada', 'apólices alteradas');
+  push(count(c.insurance ?? [], 'removed'), 'apólice removida', 'apólices removidas');
+  push(count(c.inspections ?? [], 'removed'), 'vistoria removida', 'vistorias removidas');
+  push(count(c.inspections ?? [], 'changed'), 'vistoria reaberta e alterada', 'vistorias reabertas e alteradas');
   return out;
 }
 
@@ -161,6 +176,35 @@ export function DossierContent({ content: c }: { content: PublicDossierContent }
                 </div>
               ))}
           </dl>
+        </Section>
+      )}
+
+      {c.dataConfirmedAt !== null || c.rooms ? (
+        <p className="mt-4 flex items-start gap-2 text-sm text-stone-600">
+          <BadgeCheck className="mt-0.5 size-4 shrink-0 text-brand-700" aria-hidden />
+          {c.dataConfirmedAt
+            ? `O proprietário conferiu os dados do imóvel em ${formatDate(c.dataConfirmedAt)}, antes desta emissão.`
+            : 'O proprietário não tinha conferido os dados do imóvel antes desta emissão.'}
+        </p>
+      ) : null}
+
+      {c.rooms && (
+        <Section
+          title="Ambientes"
+          description={c.rooms.length ? plural(c.rooms.length, 'ambiente cadastrado na emissão.', 'ambientes cadastrados na emissão.') : 'Nenhum ambiente estava cadastrado na emissão.'}
+        >
+          {c.rooms.length > 0 && (
+            <ul className="flex flex-wrap gap-2 px-5 py-4 sm:px-6" aria-label="Ambientes">
+              {c.rooms.map((r, i) => (
+                <li key={i} className="rounded-full bg-stone-100 px-3 py-1 text-sm text-stone-800">
+                  {r.name}
+                  {[roomKindNote(r.name, r.kind), r.floor].some(Boolean) && (
+                    <span className="text-stone-500"> · {[roomKindNote(r.name, r.kind), r.floor].filter(Boolean).join(' · ')}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </Section>
       )}
 
@@ -277,11 +321,152 @@ export function DossierContent({ content: c }: { content: PublicDossierContent }
         )}
       </Section>
 
+      {c.renovations && <RenovationsSection renovations={c.renovations} />}
+      {c.insurance && <InsuranceSection policies={c.insurance} />}
+      {c.inspections && <InspectionsSection inspections={c.inspections} />}
+
     </>
   );
 }
 
 type PublicRequest = NonNullable<PublicDossierContent['requests']>[number];
+
+function RenovationsSection({ renovations }: { renovations: NonNullable<PublicDossierContent['renovations']> }) {
+  return (
+    <Section
+      title="Reformas"
+      description={
+        renovations.length
+          ? 'Em obra ou concluídas na emissão, sem valores. Reformas técnicas pedem ART (engenheiro) ou RRT (arquiteto).'
+          : 'Nenhuma reforma em obra ou concluída na emissão.'
+      }
+    >
+      {renovations.length > 0 && (
+        <ul className="divide-y divide-stone-100" aria-label="Reformas">
+          {renovations.map((r, i) => {
+            const technical = TECHNICAL_RENOVATION_CATEGORIES.includes(r.category);
+            const later = r.now !== r.status;
+            return (
+              <li key={i} className="px-5 py-3 sm:px-6">
+                <span className="block font-medium text-stone-900">{r.title}</span>
+                <span className="block text-sm text-stone-500">
+                  {[
+                    CATEGORIES[r.category],
+                    RENOVATION_STATUSES[r.status],
+                    r.status === 'done' ? r.finishedOn && `concluída em ${day(r.finishedOn)}` : r.startedOn && `desde ${day(r.startedOn)}`,
+                    r.rooms.length ? r.rooms.join(', ') : null,
+                    r.condoApproval !== 'not_needed' && `condomínio: ${CONDO_APPROVALS[r.condoApproval].toLowerCase()}`,
+                    r.recordSeq && `selo #${r.recordSeq}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                {(r.technical || technical) && (
+                  <span className="mt-0.5 block text-sm text-stone-600">
+                    {r.technical
+                      ? [r.technical.name, r.technical.registry, r.technical.artNumber && responsibilityLabel(r.technical.artNumber)]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : 'Responsável técnico não informado'}
+                  </span>
+                )}
+                {later && (
+                  <span className="mt-1 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900 ring-1 ring-amber-200 ring-inset">
+                    {r.now === null ? 'removida depois' : `hoje: ${RENOVATION_STATUSES[r.now].toLowerCase()}`}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function InsuranceSection({ policies }: { policies: NonNullable<PublicDossierContent['insurance']> }) {
+  const today = todayIn('America/Sao_Paulo');
+  return (
+    <Section
+      title="Seguro"
+      description={
+        policies.length
+          ? 'Apólices que valiam na emissão, sem prêmio, franquia nem limites.'
+          : 'Nenhuma apólice vigente estava guardada na emissão.'
+      }
+    >
+      {policies.length > 0 && (
+        <ul className="divide-y divide-stone-100" aria-label="Apólices">
+          {policies.map((p, i) => (
+            <li key={i} className="flex items-start gap-3 px-5 py-3 sm:px-6">
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-stone-900">{p.insurer}</span>
+                <span className="block text-sm text-stone-500">
+                  {[POLICY_KINDS[p.kind], `${day(p.startsOn)} a ${day(p.endsOn)}`, p.coverages.join(', ') || null]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                <ChangeBadge change={p.change} fields={p.changedFields} filesChanged={0} />
+              </span>
+              <span
+                className={cn(
+                  'shrink-0 rounded-full px-2 py-0.5 text-xs font-medium',
+                  p.endsOn < today ? 'bg-stone-100 text-stone-600' : 'bg-brand-50 text-brand-800',
+                )}
+              >
+                {p.endsOn < today ? 'Vencida hoje' : 'Vigente hoje'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function InspectionsSection({ inspections }: { inspections: NonNullable<PublicDossierContent['inspections']> }) {
+  return (
+    <Section
+      title="Vistorias"
+      description={
+        inspections.length
+          ? 'Finalizadas e travadas. A impressão digital confere o PDF da vistoria entregue pelo proprietário.'
+          : 'Nenhuma vistoria finalizada até a emissão.'
+      }
+    >
+      {inspections.length > 0 && (
+        <ul className="divide-y divide-stone-100" aria-label="Vistorias">
+          {[...inspections].reverse().map((v, i) => {
+            const risks = (Object.keys(RISK_LEVELS) as (keyof typeof RISK_LEVELS)[])
+              .filter((k) => v.risks[k] > 0)
+              .map((k) => `${v.risks[k]} de risco ${RISK_LEVELS[k].toLowerCase()}`);
+            return (
+              <li key={i} className="px-5 py-3 sm:px-6">
+                <span className="block font-medium text-stone-900">
+                  {inspectionTitle(v.kind)} · {day(v.performedOn)}
+                </span>
+                <span className="block text-sm text-stone-500">
+                  {[
+                    plural(v.items, 'item', 'itens'),
+                    v.problems ? plural(v.problems, 'com problema', 'com problema') : 'nenhum problema',
+                    ...risks,
+                    v.kind === 'technical' && [v.inspectorName, v.technicalRegistry, v.artNumber && responsibilityLabel(v.artNumber, 'ART')].filter(Boolean).join(' · '),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+                {v.fingerprint && (
+                  <span className="mt-0.5 block font-mono text-xs break-all text-stone-500">sha256 {v.fingerprint}</span>
+                )}
+                <ChangeBadge change={v.change} fields={[]} filesChanged={0} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
 
 function RequestRow({ r }: { r: PublicRequest }) {
   const changed = r.now !== r.status;

@@ -20,9 +20,11 @@ test('nova conta: cadastra o imóvel pelo assistente e segue os primeiros passos
 
   // Imóvel novo: passaporte vazio e sem "em dia" (ainda não há histórico).
   await expect(page.getByText('Sem histórico ainda')).toBeVisible();
-  await page.getByRole('button', { name: 'Passaporte 0% completo' }).click();
+  await page.getByRole('button', { name: 'Passaporte 0% completo', exact: true }).click();
   const passport = page.getByRole('dialog', { name: 'Passaporte do imóvel' });
-  await expect(passport.getByRole('list', { name: 'Itens do passaporte' }).getByRole('listitem')).toHaveCount(7);
+  // Identificação (4), documentos (3), história (2) e cuidados (seguro e vistoria).
+  await expect(passport.getByRole('listitem')).toHaveCount(11);
+  await expect(passport.getByRole('button', { name: 'Conferi os dados' })).toBeVisible();
   await passport.getByRole('link', { name: 'Completar: Habite-se' }).click();
   await expect(passport).toBeHidden();
   await expect(page.getByRole('link', { name: 'Documentos' })).toHaveAttribute('aria-current', 'page');

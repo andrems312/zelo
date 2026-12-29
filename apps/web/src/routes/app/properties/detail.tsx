@@ -40,7 +40,7 @@ import {
   useUpdateProperty,
 } from '@/features/properties/queries';
 import { TaskDialog, TaskFormFields, useTaskForm } from '@/features/properties/task-dialog';
-import { PassportDialog } from '@/features/properties/passport';
+import { healthSentence, PassportDialog } from '@/features/properties/passport';
 import { CategoryIcon, DueBadge, EmptyState, PassportRing, UpToDateChip } from '@/features/properties/ui';
 import { DocumentsTab } from '@/features/documents/documents-tab';
 import { IssuesTab } from '@/features/issues/issues-tab';
@@ -158,11 +158,18 @@ export function PropertyDetailPage() {
                 <span className="truncate">{[formatAddress(p.identity), [p.city, p.state].filter(Boolean).join('/')].filter(Boolean).join(' · ')}</span>
               </span>
             )}
-            <span className="inline-flex items-center gap-1">
-              <ListChecks className="size-3.5" aria-hidden />
-              {p.stats.total} {p.stats.total === 1 ? 'manutenção' : 'manutenções'} no plano
-            </span>
-            <UpToDateChip stats={p.stats} />
+          </p>
+          {/* Os dois números juntos, cada um com nome: o que está guardado e como anda o plano. */}
+          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-stone-600">
+            <button
+              type="button"
+              onClick={() => setDialog('passport')}
+              className="text-left underline-offset-2 hover:text-stone-900 hover:underline"
+            >
+              <ListChecks className="mr-1 inline size-3.5 -translate-y-px" aria-hidden />
+              {healthSentence(p)}
+            </button>
+            {p.stats.overdue > 0 && <UpToDateChip stats={p.stats} />}
           </p>
         </div>
         <div className="flex w-full gap-2 sm:w-auto">

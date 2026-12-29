@@ -119,6 +119,15 @@ export function useUpdateProperty(id: string) {
   });
 }
 
+/** O proprietário confirma que os dados do imóvel estão certos (vale um ano no passaporte). */
+export function useConfirmPropertyData(id: string) {
+  const invalidate = useInvalidatePlan();
+  return useMutation({
+    mutationFn: () => api<{ property: PropertySummary }>('POST', `/properties/${id}/confirm-data`).then((r) => r.property),
+    onSuccess: invalidate,
+  });
+}
+
 /** Imóveis na lixeira de que a pessoa é proprietária. */
 export const trashQuery = queryOptions({
   queryKey: ['properties-trash'],

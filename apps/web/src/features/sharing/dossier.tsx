@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Copy, Download, Eye, FileCheck2, FileText, Fingerprint, Lock, Settings2 } from 'lucide-react';
+import { ChevronDown, Copy, Download, Eye, FileCheck2, FileText, Fingerprint, Lock, Settings2 } from 'lucide-react';
 import {
   DEFAULT_DOSSIER_VALIDITY,
   DOSSIER_VALIDITY_DAYS,
@@ -338,7 +338,7 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
       }}
       size="lg"
       title="Dossiê do imóvel"
-      description="Um PDF com os proprietários, os documentos, as reformas, o plano de manutenção, o histórico selado, os equipamentos e as fotos, com um código para qualquer pessoa conferir que nada foi alterado. Útil para vender, alugar ou mostrar ao seguro."
+      description="Um PDF com a história do imóvel e o passaporte, com um código para qualquer pessoa conferir que nada foi alterado. Útil para vender, alugar ou mostrar ao seguro."
     >
       {created ? (
         <div className="rounded-xl bg-brand-50 p-5 text-center ring-1 ring-brand-200">
@@ -370,60 +370,88 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
               </span>
             </p>
           )}
-          <div className="space-y-3 rounded-lg bg-stone-50 p-4">
-            <Checkbox
-              label="Incluir fotos dos serviços (até 12)"
-              checked={includePhotos}
-              onChange={(e) => setIncludePhotos(e.target.checked)}
-            />
-            <Checkbox
-              label={
-                <>
-                  <span className="block">Incluir valores</span>
-                  <span className="block text-[13px] text-stone-500">
-                    Gastos dos serviços e orçamentos aprovados, só no PDF. A página de verificação nunca mostra valores.
-                  </span>
-                </>
-              }
-              checked={includeCosts}
-              onChange={(e) => setIncludeCosts(e.target.checked)}
-            />
-            <Checkbox
-              label={
-                <>
-                  <span className="block">Incluir solicitações em andamento</span>
-                  <span className="block text-[13px] text-stone-500">
-                    Aparecem separadas dos serviços feitos. As concluídas entram sempre; as canceladas, nunca.
-                  </span>
-                </>
-              }
-              checked={includeOpenRequests}
-              onChange={(e) => setIncludeOpenRequests(e.target.checked)}
-            />
-            <Checkbox
-              label={
-                <>
-                  <span className="block">Incluir endereço, matrícula e áreas</span>
-                  <span className="block text-[13px] text-stone-500">
-                    Só para quem precisa desses dados, como um comprador ou o cartório.
-                  </span>
-                </>
-              }
-              checked={includeIdentity}
-              onChange={(e) => setIncludeIdentity(e.target.checked)}
-            />
+          {/* Padrões fortes: quem só quer o PDF não precisa decidir nada. O resto fica em "Mais opções". */}
+          <div className="rounded-lg bg-stone-50 p-4 text-sm text-stone-600">
+            <p className="font-medium text-stone-900">O que entra</p>
+            <p className="mt-1">
+              Histórico selado, plano de manutenção, documentos, equipamentos, ambientes, reformas, seguro vigente, vistorias e o
+              passaporte do imóvel.
+            </p>
+            <p className="mt-2 font-medium text-stone-900">O que fica de fora</p>
+            <p className="mt-1">
+              {[
+                !includeCosts && 'valores',
+                !includeIdentity && 'endereço e matrícula',
+                !allowFiles && 'os arquivos na página de verificação',
+                !includePhotos && 'fotos',
+                !includeOpenRequests && 'solicitações em andamento',
+              ]
+                .filter(Boolean)
+                .join(', ')
+                .replace(/^./, (c) => c.toUpperCase()) || 'Nada: tudo foi incluído'}
+              . O código vale por{' '}
+              {validDays === null ? '5 anos' : DOSSIER_VALIDITY_LABEL[validDays]}.
+            </p>
           </div>
-          <div className="space-y-3 rounded-lg bg-stone-50 p-4">
-            <SelectField
-              label="Prazo do código e do link"
-              hint="Depois do prazo, a página de verificação só confirma a emissão e informa que o link venceu. Dá para prorrogar até 5 anos desde a emissão."
-              value={validDays === null ? 'none' : String(validDays)}
-              onChange={(e) => setValidDays(toValidity(e.target.value))}
-            >
-              <ValidityOptions />
-            </SelectField>
-            <FilesCheckbox checked={allowFiles} onChange={setAllowFiles} />
-          </div>
+          <details className="group rounded-lg ring-1 ring-stone-200 open:bg-stone-50">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-4 py-3 text-sm font-semibold text-stone-800 hover:bg-stone-50">
+              Mais opções
+              <ChevronDown className="size-4 text-stone-500 transition-transform group-open:rotate-180" aria-hidden />
+            </summary>
+            <div className="space-y-3 px-4 pt-1 pb-4">
+              <Checkbox
+                label="Incluir fotos dos serviços (até 12)"
+                checked={includePhotos}
+                onChange={(e) => setIncludePhotos(e.target.checked)}
+              />
+              <Checkbox
+                label={
+                  <>
+                    <span className="block">Incluir valores</span>
+                    <span className="block text-[13px] text-stone-500">
+                      Gastos dos serviços, orçamentos aprovados e o orçamento e o pago das reformas, só no PDF. A página de
+                      verificação nunca mostra valores.
+                    </span>
+                  </>
+                }
+                checked={includeCosts}
+                onChange={(e) => setIncludeCosts(e.target.checked)}
+              />
+              <Checkbox
+                label={
+                  <>
+                    <span className="block">Incluir solicitações em andamento</span>
+                    <span className="block text-[13px] text-stone-500">
+                      Aparecem separadas dos serviços feitos. As concluídas entram sempre; as canceladas, nunca.
+                    </span>
+                  </>
+                }
+                checked={includeOpenRequests}
+                onChange={(e) => setIncludeOpenRequests(e.target.checked)}
+              />
+              <Checkbox
+                label={
+                  <>
+                    <span className="block">Incluir endereço, matrícula e áreas</span>
+                    <span className="block text-[13px] text-stone-500">
+                      Só para quem precisa desses dados, como um comprador ou o cartório.
+                    </span>
+                  </>
+                }
+                checked={includeIdentity}
+                onChange={(e) => setIncludeIdentity(e.target.checked)}
+              />
+              <SelectField
+                label="Prazo do código e do link"
+                hint="Depois do prazo, a página de verificação só confirma a emissão e informa que o link venceu. Dá para prorrogar até 5 anos desde a emissão."
+                value={validDays === null ? 'none' : String(validDays)}
+                onChange={(e) => setValidDays(toValidity(e.target.value))}
+              >
+                <ValidityOptions />
+              </SelectField>
+              <FilesCheckbox checked={allowFiles} onChange={setAllowFiles} />
+            </div>
+          </details>
           <div className="flex justify-end">
             <Button onClick={generate} loading={create.isPending}>
               <FileText className="size-4" aria-hidden /> Gerar dossiê

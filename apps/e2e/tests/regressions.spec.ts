@@ -23,7 +23,7 @@ test('gastos e primeiros passos atualizam na hora, mesmo já tendo sido abertos'
   // Com o primeiro serviço registrado, o cabeçalho passa a mostrar o "em dia". O passaporte
   // não sobe: o serviço foi registrado sem comprovante.
   await expect(page.getByText(/\d+% em dia/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Passaporte 0% completo' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Passaporte 0% completo', exact: true })).toBeVisible();
 
   await page.getByRole('link', { name: 'Início', exact: true }).first().click();
   await expect(page.getByText(/2 de 7 concluídos/)).toBeVisible();

@@ -17,6 +17,9 @@ test('dossiê: gera o PDF e qualquer pessoa confere a autenticidade pelo código
   await page.goto(`/app/imoveis/${propertyId}`);
   await page.getByRole('button', { name: 'Dossiê PDF' }).click();
   await expect(page.getByText('2 serviços selados entram no dossiê.')).toBeVisible();
+  // Padrões fortes: sem valores, endereço nem arquivos; o resto fica em "Mais opções".
+  await expect(page.getByText(/Valores, endereço e matrícula, os arquivos na página de verificação/)).toBeVisible();
+  await page.getByText('Mais opções').click();
   await expect(page.getByLabel(/Incluir endereço, matrícula e áreas/)).not.toBeChecked();
   await page.getByLabel(/Incluir endereço, matrícula e áreas/).check();
   await expect(page.getByLabel('Prazo do código e do link')).toHaveValue('90');
