@@ -210,3 +210,13 @@ function issueUpdateDetail(d: Record<string, unknown>) {
       return '';
   }
 }
+
+/** Link privado da agenda (Google Agenda, Apple, Outlook). A URL só volta ao ser criada. */
+export interface CalendarFeed {
+  enabled: boolean;
+  createdAt: string | null;
+  url?: string;
+}
+
+/** Quantos meses à frente a agenda assinada mostra. */
+export const CALENDAR_FEED_MONTHS = 12;

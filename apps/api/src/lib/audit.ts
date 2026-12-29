@@ -31,6 +31,8 @@ export type AuditAction =
   | 'property_invite_declined'
   | 'dossier_created'
   | 'dossier_revoked'
+  | 'calendar_feed_created'
+  | 'calendar_feed_revoked'
   | 'dossier_updated'
   | 'ai_consent_given'
   | 'ai_consent_revoked'

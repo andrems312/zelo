@@ -23,6 +23,7 @@ import { meQuery, useCurrentUser } from '@/features/auth/queries';
 import { aiStatusQuery, useSetAiConsent } from '@/features/imports/queries';
 import { myProfessionalProfileQuery } from '@/features/professionals/queries';
 import { ProfileDialog } from '@/features/professionals/ui';
+import { CalendarCard } from '@/features/auth/calendar-card';
 import { propertiesQuery, trashQuery } from '@/features/properties/queries';
 import { api, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -37,6 +38,7 @@ export function SettingsPage() {
         <ProfileCard />
         <ProfessionalCard />
         <NotificationsCard />
+        <CalendarCard />
         <AiCard />
         <PasswordCard />
         <SessionsCard />

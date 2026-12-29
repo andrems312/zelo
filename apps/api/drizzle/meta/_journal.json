@@ -267,6 +267,13 @@
       "when": 1798570072767,
       "tag": "0037_expense_attachments",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798579022335,
+      "tag": "0038_calendar_feed",
+      "breakpoints": true
     }
   ]
 }

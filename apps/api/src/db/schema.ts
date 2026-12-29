@@ -48,9 +48,18 @@ export const users = pgTable(
      * Revogar volta a null.
      */
     aiConsentAt: timestamp({ withTimezone: true }),
+    /**
+     * Link privado da agenda para Google Agenda, Apple e Outlook. Guardamos só o SHA-256: o
+     * link aparece uma vez, ao ser criado. Gerar outro invalida o anterior.
+     */
+    calendarTokenHash: text(),
+    calendarTokenCreatedAt: timestamp({ withTimezone: true }),
     ...timestamps,
   },
-  (t) => [uniqueIndex('users_email_unique').on(t.email)],
+  (t) => [
+    uniqueIndex('users_email_unique').on(t.email),
+    uniqueIndex('users_calendar_token_unique').on(t.calendarTokenHash).where(sql`${t.calendarTokenHash} is not null`),
+  ],
 );
 
 /**

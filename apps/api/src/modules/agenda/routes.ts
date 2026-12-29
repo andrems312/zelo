@@ -37,7 +37,7 @@ import { activeMember, issueVisibleSql, roleCanSql, taskVisibleSql } from '../..
 /** Máximo de ocorrências futuras por tarefa (evita que tarefas semanais lotem a agenda). */
 const MAX_OCCURRENCES_PER_TASK = 12;
 
-async function activeTasksForUser(db: Db, userId: string, propertyId?: string) {
+export async function activeTasksForUser(db: Db, userId: string, propertyId?: string) {
   return db
     .select({
       id: maintenanceTasks.id,
@@ -234,7 +234,7 @@ async function expiringDocuments(db: Db, userId: string, today: IsoDate): Promis
 }
 
 /** Solicitações em andamento, as com data marcada mais próxima primeiro. */
-async function openIssuesForUser(
+export async function openIssuesForUser(
   db: Db,
   userId: string,
   opts: { propertyId?: string; where?: ReturnType<typeof and>; limit?: number } = {},
