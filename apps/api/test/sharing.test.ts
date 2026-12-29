@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import {
   addDays,
+  addMonths,
   formatMoney,
   canonicalJson,
   dossierValidityLimit,
@@ -199,6 +200,8 @@ describe('transferência', () => {
     await familia.post('/api/invites/accept', { token: ed.token });
     const pendingMember = await invite(owner, propertyId, 'tio@exemplo.com', 'viewer');
 
+    expect((await owner.post(`/api/properties/${propertyId}/confirm-data`)).statusCode).toBe(200);
+
     // Não dá para transferir para si mesmo.
     const toSelf = await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'dona@exemplo.com' });
     expect(toSelf.statusCode).toBe(400);
@@ -228,6 +231,9 @@ describe('transferência', () => {
     // A família do vendedor perdeu o acesso; convites antigos foram cancelados.
     expect((await familia.get(`/api/properties/${propertyId}`)).statusCode).toBe(404);
     expect((await (await t.client()).get(`/api/invites/preview?token=${pendingMember.token}`)).statusCode).toBe(400);
+
+    // A conferência dos dados era da vendedora: o comprador confere de novo.
+    expect((await buyer.get(`/api/properties/${propertyId}`)).json().property.dataConfirmedAt).toBeNull();
 
     // O histórico selado veio junto, com a cadeia íntegra.
     const history = (await buyer.get(`/api/properties/${propertyId}/records`)).json().records as ServiceRecord[];
@@ -785,7 +791,7 @@ describe('dossiê', () => {
     // Qualquer pessoa com o manifesto recalcula a mesma impressão digital.
     expect(sha256(canonicalJson(manifest))).toBe(hash);
     expect(manifest).toMatchObject({
-      version: 3,
+      version: 4,
       issuedAt: dossier.createdAt,
       records: { count: 1, headHash: dossier.headHash },
       ownership: [{ kind: 'registered' }],
@@ -905,6 +911,124 @@ describe('dossiê', () => {
     const fullManifest = (await owner.get(`/api/dossiers/${full.id}/manifest`)).json();
     expect(fullManifest.intact).toBe(true);
     expect(fullManifest.manifest.identity).toMatchObject({ registryNumber: '78.910', postalCode: '12460-000' });
+  });
+
+  it('versão 4: ambientes, reformas, seguro vigente e vistorias entram sem valores; a versão 3 continua conferindo', async () => {
+    const { owner, propertyId } = await setup();
+    const p = `/api/properties/${propertyId}`;
+    const room = async (name: string, kind: string) => (await owner.post(`${p}/rooms`, { name, kind })).json().room.id as string;
+    const kitchen = await room('Cozinha', 'kitchen');
+    await room('Banheiro social', 'bathroom');
+    const renovation = async (body: Record<string, unknown>) => {
+      const res = await owner.post(`${p}/renovations`, { budgetCents: 4_200_000, ...body });
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json().renovation as { id: string };
+    };
+    const wiring = await renovation({
+      title: 'Elétrica nova',
+      category: 'electrical',
+      status: 'in_progress',
+      roomIds: [kitchen],
+      technicalName: 'Eng. Marta Silva',
+      technicalRegistry: 'CREA-SP 123456',
+      artNumber: '2802723',
+      condoApproval: 'approved',
+    });
+    await owner.post(`/api/renovations/${wiring.id}/payments`, { title: 'Entrada', amountCents: 150_000, dueOn: today, paidOn: today });
+    const pipes = await renovation({ title: 'Troca dos canos', category: 'hydraulic', status: 'in_progress' });
+    await renovation({ title: 'Pintura futura', category: 'finishes' });
+    const policy = (
+      await owner.post(`${p}/policies`, {
+        insurer: 'Porto Seguro',
+        policyNumber: '999.888',
+        startsOn: addMonths(today, -2),
+        endsOn: addMonths(today, 10),
+        premiumCents: 98_700,
+        coverages: [{ name: 'Danos por água', limitCents: 2_000_000 }],
+      })
+    ).json().policy;
+    await owner.post(`${p}/policies`, { insurer: 'Seguro velho', startsOn: addMonths(today, -24), endsOn: addMonths(today, -12) });
+    let v = (await owner.post(`${p}/inspections`, { kind: 'routine', performedOn: today, inspectorName: 'Dona Ana' })).json().inspection;
+    for (const [i, item] of (v.items as { id: string }[]).entries()) {
+      await owner.patch(`/api/inspection-items/${item.id}`, { condition: i === 0 ? 'damaged' : 'good' });
+    }
+    v = (await owner.post(`/api/inspections/${v.id}/finalize`)).json().inspection;
+    expect(v.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    await owner.post(`${p}/confirm-data`);
+
+    const dossier = (await owner.post(`${p}/dossiers`, { includePhotos: false })).json().dossier as Dossier;
+    const { manifest, intact } = (await owner.get(`/api/dossiers/${dossier.id}/manifest`)).json() as {
+      manifest: DossierManifest;
+      intact: boolean;
+    };
+    expect(intact).toBe(true);
+    expect(manifest.rooms!.map((r) => r.name)).toEqual(['Cozinha', 'Banheiro social']);
+    // A planejada fica de fora; nenhuma traz orçamento ou pagamento.
+    expect(manifest.renovations!.map((r) => [r.title, r.status, r.rooms, r.technical?.artNumber ?? null])).toEqual([
+      ['Elétrica nova', 'in_progress', ['Cozinha'], '2802723'],
+      ['Troca dos canos', 'in_progress', [], null],
+    ]);
+    // Só a apólice vigente, sem número, prêmio nem limites.
+    expect(manifest.insurance).toEqual([
+      { id: policy.id, kind: 'home', insurer: 'Porto Seguro', startsOn: addMonths(today, -2), endsOn: addMonths(today, 10), coverages: ['Danos por água'] },
+    ]);
+    expect(manifest.inspections).toEqual([
+      expect.objectContaining({ kind: 'routine', fingerprint: v.fingerprint, inspectorName: null, problems: 1 }),
+    ]);
+    expect(manifest.dataConfirmedAt).toEqual(expect.any(String));
+    const raw = JSON.stringify(manifest);
+    for (const secret of ['999.888', '98700', '4200000', '150000', 'Dona Ana']) expect(raw).not.toContain(secret);
+
+    // O PDF mostra as seções novas; sem valores liberados, nada de dinheiro da reforma.
+    const text = pdfPlainText((await owner.get(`/api/dossiers/${dossier.id}/pdf`)).rawPayload);
+    for (const expected of [
+      'Passaporte do imóvel',
+      'Ambientes',
+      'Banheiro social',
+      'Elétrica nova',
+      'ART/RRT 2802723',
+      'Seguro e vistorias',
+      'Porto Seguro',
+      'Danos por água',
+      `sha ${v.fingerprint.slice(0, 16)}`,
+      'O proprietário conferiu estes dados em',
+      'Reformas técnicas com ART ou RRT',
+    ]) {
+      expect(text, expected).toContain(expected);
+    }
+    expect(text).not.toContain('Pintura futura');
+    expect(text).not.toContain('orçamento R$');
+    const withCosts = (await owner.post(`${p}/dossiers`, { includePhotos: false, includeCosts: true })).json().dossier as Dossier;
+    const costText = pdfPlainText((await owner.get(`/api/dossiers/${withCosts.id}/pdf`)).rawPayload);
+    // A célula quebra a linha no meio do valor: compara sem as quebras.
+    const flat = (x: string) => x.replace(/\s+/g, ' ');
+    expect(flat(costText)).toContain(flat(`orçamento ${formatMoney(4_200_000)} · pago ${formatMoney(150_000)}`));
+
+    // A página pública acompanha: a reforma concluída e a apólice mudada aparecem.
+    await owner.post(`/api/renovations/${pipes.id}/complete`, { finishedOn: today });
+    await owner.patch(`/api/policies/${policy.id}`, { endsOn: addMonths(today, 11) });
+    const anon = await t.client();
+    const content = async (code: string) =>
+      ((await anon.get(`/api/public/dossiers/${code}`)).json().dossier.details as PublicDossierDetails).content!;
+    const c = await content(dossier.code);
+    expect(c.rooms!.map((r) => r.name)).toEqual(['Cozinha', 'Banheiro social']);
+    expect(c.renovations!.map((r) => [r.title, r.status, r.now])).toEqual([
+      ['Elétrica nova', 'in_progress', 'in_progress'],
+      ['Troca dos canos', 'in_progress', 'done'],
+    ]);
+    expect(c.insurance!.map((x) => [x.insurer, x.change, x.changedFields])).toEqual([['Porto Seguro', 'changed', ['Fim da vigência']]]);
+    expect(c.inspections!.map((x) => x.change)).toEqual(['unchanged']);
+    expect(c.dataConfirmedAt).toEqual(manifest.dataConfirmedAt);
+
+    // Um dossiê da versão 3 (sem as partes novas) confere igual e a página mostra só o que ele tinha.
+    const { rooms: _r, renovations: _rv, insurance: _i, inspections: _in, dataConfirmedAt: _d, ...rest } = manifest;
+    const v3 = { ...rest, version: 3 };
+    const v3Hash = sha256(canonicalJson(v3));
+    await t.db.update(dossiers).set({ manifest: v3, manifestHash: v3Hash }).where(eq(dossiers.id, withCosts.id));
+    await t.db.update(dossierReceipts).set({ manifestHash: v3Hash }).where(eq(dossierReceipts.code, withCosts.code));
+    expect((await owner.get(`/api/dossiers/${withCosts.id}/manifest`)).json().intact).toBe(true);
+    const old = await content(withCosts.code);
+    expect(old).toMatchObject({ intact: true, rooms: null, renovations: null, insurance: null, inspections: null, dataConfirmedAt: null });
   });
 
   it('solicitações e plano: concluída ligada ao selo, em andamento à parte, cancelada fora e sem valores na página', async () => {

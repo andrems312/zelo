@@ -76,6 +76,69 @@ describe('passportScore', () => {
   });
 });
 
+describe('passportScore: itens da Fase 8', () => {
+  const full = {
+    ...empty,
+    today: '2026-12-29' as const,
+    rooms: 0,
+    insurance: { activeUntil: null, any: false },
+    renovations: { technical: 0, withArt: 0 },
+    inspections: { lastOn: null },
+    dataConfirmedOn: null,
+  };
+  const byKey = (input: PassportInput) => Object.fromEntries(passportScore(input).items.map((i) => [i.key, i]));
+
+  it('ambientes, seguro, vistoria e dados conferidos entram; reforma técnica só se houver', () => {
+    const p = passportScore(full);
+    expect(p.items.map((i) => i.key)).toEqual([
+      'address',
+      'registry_data',
+      'data_confirmed',
+      'rooms',
+      'doc_registry',
+      'doc_owner_manual',
+      'doc_condominium',
+      'equipment',
+      'records',
+      'insurance',
+      'inspection',
+    ]);
+    expect(p.items.find((i) => i.key === 'insurance')!.group).toBe('care');
+    expect(byKey({ ...full, renovations: { technical: 2, withArt: 1 } }).renovations_art).toMatchObject({
+      score: 0.5,
+      missing: '1 reforma sem o número da ART ou RRT.',
+      target: 'reformas',
+    });
+  });
+
+  it('seguro vencido e vistoria antiga valem meio ponto', () => {
+    const k = byKey({
+      ...full,
+      insurance: { activeUntil: null, any: true },
+      inspections: { lastOn: '2024-06-01' },
+      dataConfirmedOn: '2025-10-01',
+      rooms: 3,
+    });
+    expect(k.insurance!.score).toBe(0.5);
+    expect(k.inspection!.score).toBe(0.5);
+    expect(k.inspection!.missing).toBe('A última vistoria tem mais de 2 anos.');
+    expect(k.data_confirmed!.score).toBe(0.5);
+    expect(k.rooms!.score).toBe(1);
+    const fresh = byKey({
+      ...full,
+      insurance: { activeUntil: '2027-03-01', any: true },
+      inspections: { lastOn: '2025-01-10' },
+      dataConfirmedOn: '2026-02-01',
+    });
+    expect([fresh.insurance!.score, fresh.inspection!.score, fresh.data_confirmed!.score]).toEqual([1, 1, 1]);
+  });
+
+  it('sem a informação (papel que não vê seguros), o item fica de fora da conta', () => {
+    const { insurance: _i, ...rest } = full;
+    expect(byKey(rest).insurance).toBeUndefined();
+  });
+});
+
 describe('upToDatePercent', () => {
   it('sem histórico não diz que está em dia', () => {
     expect(upToDatePercent({ total: 10, overdue: 0, records: 0 })).toBeNull();

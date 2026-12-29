@@ -599,6 +599,13 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         await closeFinanceForTransfer(tx, invite.propertyId);
         // Rascunhos e lotes de importação do vendedor não passam: os itens criados ficam, sem o lote.
         await tx.delete(importBatches).where(eq(importBatches.propertyId, invite.propertyId));
+        // A conferência dos dados era do dono anterior: o novo dono confere de novo.
+        // Sem mexer em updatedAt: a página do dossiê antigo usa essa data para saber se a
+        // identificação mudou depois da venda.
+        await tx
+          .update(properties)
+          .set({ dataConfirmedAt: null, dataConfirmedById: null, updatedAt: sql`${properties.updatedAt}` })
+          .where(and(eq(properties.id, invite.propertyId), isNotNull(properties.dataConfirmedAt)));
         // O que foi entregue, gravado antes de mexer nos acessos e nunca mais alterado.
         const [counts, sealed, sellerName, dossier] = await Promise.all([
           handoverCounts(tx as unknown as Db, invite.propertyId),

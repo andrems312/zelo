@@ -101,3 +101,9 @@ export function suggestedRooms(kind: PropertyKind, features: readonly FeatureKey
 export function sortRooms<T extends Pick<Room, 'position' | 'name'>>(rooms: T[]): T[] {
   return [...rooms].sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, 'pt-BR'));
 }
+
+/** O tipo do ambiente só quando acrescenta algo ao nome ("Banheiro da suíte · Banheiro"; "Sala", não "Sala · Sala"). */
+export function roomKindNote(name: string, kind: string): string | null {
+  const label = (ROOM_KINDS as Record<string, string>)[kind] ?? 'Outro';
+  return name.trim().toLowerCase() === label.toLowerCase() ? null : label;
+}

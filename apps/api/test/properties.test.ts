@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { addInterval, defaultFeatures, templatesFor, todayIn } from '@zelo/shared';
 import { maintenanceTasks, notifications, users } from '../src/db/schema';
 import { runReminderScan } from '../src/modules/notifications/reminders';
-import { setupTestApp, validUser } from './helpers';
+import { setupTestApp, tokenFromEmail, validUser } from './helpers';
 
 const t = setupTestApp();
 const today = todayIn('America/Sao_Paulo');
@@ -337,8 +337,10 @@ describe('identificação do imóvel', () => {
     expect(item(s, 'doc_floor_plan').score).toBe(0);
     expect(item(s, 'equipment')).toMatchObject({ score: 0.5, missing: '1 equipamento sem arquivo.' });
     expect(item(s, 'records')).toMatchObject({ score: 1, missing: null });
-    // (1 + 0 + 1 + 0.5 + 0 + 0.5 + 1) / 7
-    expect(s.passport.percent).toBe(57);
+    // Endereço, matrícula, dados conferidos, ambientes, 3 documentos, equipamentos, serviços,
+    // seguro e vistoria: (1 + 0 + 0 + 0 + 1 + 0.5 + 0 + 0.5 + 1 + 0 + 0) / 11
+    expect(s.passport.items).toHaveLength(11);
+    expect(s.passport.percent).toBe(36);
 
     // Serviço selado sem comprovante: ainda dá para completar, com um anexo complementar.
     const late = (
@@ -355,5 +357,42 @@ describe('identificação do imóvel', () => {
     // A lista de imóveis traz o mesmo resumo.
     const listed = (await c.get('/api/properties')).json().properties[0] as Summary;
     expect(listed.passport).toEqual(s.passport);
+  });
+
+  it('passaporte: ambientes, seguro, reforma técnica, vistoria e dados conferidos só pelo dono', async () => {
+    const c = await owner();
+    const property = await createHouse(c);
+    const p = `/api/properties/${property.id}`;
+    type Summary = { dataConfirmedAt: string | null; passport: { items: { key: string; score: number; missing: string | null }[] } };
+    const item = (s: Summary, key: string) => s.passport.items.find((i) => i.key === key);
+    const get = async (client = c) => (await client.get(p)).json().property as Summary;
+
+    let s = await get();
+    expect(item(s, 'data_confirmed')).toMatchObject({ score: 0, missing: 'Confira os dados do imóvel e confirme.' });
+    expect(item(s, 'renovations_art')).toBeUndefined();
+
+    await c.post(`${p}/rooms`, { name: 'Sala', kind: 'living' });
+    await c.post(`${p}/policies`, { insurer: 'Porto Seguro', startsOn: addInterval(today, -1, 'month'), endsOn: addInterval(today, 1, 'year') });
+    await c.post(`${p}/renovations`, { title: 'Quadro de luz', category: 'electrical', status: 'in_progress' });
+    await c.post(`${p}/renovations`, { title: 'Pintura', category: 'finishes', status: 'in_progress' });
+    const confirmed = await c.post(`${p}/confirm-data`);
+    expect(confirmed.statusCode).toBe(200);
+    s = confirmed.json().property;
+    expect(s.dataConfirmedAt).toEqual(expect.any(String));
+    expect(item(s, 'data_confirmed')!.score).toBe(1);
+    expect(item(s, 'rooms')!.score).toBe(1);
+    expect(item(s, 'insurance')!.score).toBe(1);
+    // Só a reforma elétrica conta, e ela está sem ART.
+    expect(item(s, 'renovations_art')).toMatchObject({ score: 0, missing: '1 reforma sem o número da ART ou RRT.' });
+    expect(item(s, 'inspection')!.score).toBe(0);
+
+    // Quem não é dono não confere.
+    const other = await owner('outra@exemplo.com');
+    t.mailer.outbox.length = 0;
+    expect((await c.post(`${p}/invites`, { email: 'outra@exemplo.com', role: 'editor' })).statusCode).toBe(201);
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    expect((await other.post('/api/invites/accept', { token })).statusCode).toBe(200);
+    expect((await other.post(`${p}/confirm-data`)).statusCode).toBe(403);
+    expect(item(await get(other), 'insurance')!.score).toBe(1);
   });
 });

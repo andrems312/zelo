@@ -1,4 +1,5 @@
-import type { PropertyKind } from './catalog';
+import type { Category, PropertyKind } from './catalog';
+import { addMonths, type IsoDate } from './dates';
 import type { DocumentType } from './documents';
 import type { PropertyIdentity } from './properties';
 
@@ -10,7 +11,35 @@ import type { PropertyIdentity } from './properties';
  */
 
 /** Onde a pessoa resolve cada item (abas da tela do imóvel). */
-export type PassportTarget = 'sobre' | 'documentos' | 'equipamentos' | 'historico';
+export type PassportTarget =
+  | 'sobre'
+  | 'documentos'
+  | 'equipamentos'
+  | 'historico'
+  | 'ambientes'
+  | 'seguros'
+  | 'reformas'
+  | 'vistorias';
+
+/** Blocos em que o passaporte se divide na tela e no dossiê. */
+export type PassportGroup = 'identity' | 'documents' | 'history' | 'care';
+export const PASSPORT_GROUPS: Record<PassportGroup, string> = {
+  identity: 'Identificação',
+  documents: 'Documentos',
+  history: 'História do imóvel',
+  care: 'Cuidados em dia',
+};
+
+/**
+ * Reformas que mexem em estrutura, elétrica, hidráulica ou gás pedem responsável técnico com
+ * ART ou RRT (NBR 16280). Pintura, piso e marcenaria, não: essas não contam no passaporte.
+ */
+export const TECHNICAL_RENOVATION_CATEGORIES: readonly Category[] = ['structure', 'electrical', 'hydraulic', 'gas'];
+
+/** Vistoria mais antiga que isso deixa de contar como recente. */
+export const PASSPORT_INSPECTION_MONTHS = 24;
+/** Dados conferidos pelo proprietário valem por um ano. */
+export const PASSPORT_CONFIRMATION_MONTHS = 12;
 
 export interface PassportItem {
   key: string;
@@ -20,6 +49,7 @@ export interface PassportItem {
   /** O que falta, em uma frase curta; null quando o item está completo. */
   missing: string | null;
   target: PassportTarget;
+  group: PassportGroup;
 }
 
 export interface PassportSummary {
@@ -57,6 +87,20 @@ export interface PassportInput {
   equipment: { active: number; withFiles: number };
   /** Serviços registrados (não anulados) e quantos têm comprovante. */
   records: { total: number; withFiles: number };
+  /**
+   * Os itens abaixo são opcionais: ausentes (o papel não vê aquela parte do imóvel, ou um
+   * cálculo antigo), o item simplesmente não entra na conta.
+   */
+  today?: IsoDate;
+  rooms?: number;
+  /** Fim da apólice que vale hoje (null se nenhuma vale) e se existe alguma guardada. */
+  insurance?: { activeUntil: IsoDate | null; any: boolean };
+  /** Reformas técnicas em obra ou concluídas, e quantas têm o número da ART ou RRT. */
+  renovations?: { technical: number; withArt: number };
+  /** Dia da vistoria ou inspeção finalizada mais recente. */
+  inspections?: { lastOn: IsoDate | null };
+  /** Quando o proprietário confirmou que os dados do imóvel estão certos (ISO 8601). */
+  dataConfirmedOn?: IsoDate | null;
 }
 
 const filled = (v: unknown) => v !== null && v !== undefined && v !== '';
@@ -81,6 +125,7 @@ export function passportScore(input: PassportInput): PassportSummary {
     score: fraction(addressHave, addressFields.length),
     missing: addressHave === addressFields.length ? null : 'Complete endereço, CEP e área privativa.',
     target: 'sobre',
+    group: 'identity',
   });
 
   const registryHave = [id.registryNumber, id.registryOffice].filter(filled).length;
@@ -90,7 +135,32 @@ export function passportScore(input: PassportInput): PassportSummary {
     score: fraction(registryHave, 2),
     missing: registryHave === 2 ? null : 'Informe o número da matrícula e o cartório.',
     target: 'sobre',
+    group: 'identity',
   });
+
+  if (input.dataConfirmedOn !== undefined && input.today) {
+    const on = input.dataConfirmedOn;
+    const fresh = on !== null && on >= addMonths(input.today, -PASSPORT_CONFIRMATION_MONTHS);
+    items.push({
+      key: 'data_confirmed',
+      label: 'Dados conferidos pelo proprietário',
+      score: fresh ? 1 : on ? 0.5 : 0,
+      missing: fresh ? null : on ? 'Conferidos há mais de um ano: confira de novo.' : 'Confira os dados do imóvel e confirme.',
+      target: 'sobre',
+      group: 'identity',
+    });
+  }
+
+  if (input.rooms !== undefined) {
+    items.push({
+      key: 'rooms',
+      label: 'Ambientes cadastrados',
+      score: input.rooms > 0 ? 1 : 0,
+      missing: input.rooms > 0 ? null : 'Cadastre os ambientes: sala, cozinha, banheiros…',
+      target: 'ambientes',
+      group: 'identity',
+    });
+  }
 
   for (const doc of ESSENTIAL_DOCUMENTS[input.kind]) {
     const matches = input.documents.filter((d) => (doc.types as string[]).includes(d.type));
@@ -101,6 +171,7 @@ export function passportScore(input: PassportInput): PassportSummary {
       score: withFile ? 1 : matches.length ? 0.5 : 0,
       missing: withFile ? null : matches.length ? 'Falta anexar o arquivo.' : 'Ainda não guardado.',
       target: 'documentos',
+      group: 'documents',
     });
   }
 
@@ -116,6 +187,7 @@ export function passportScore(input: PassportInput): PassportSummary {
           ? null
           : `${plural(eq.active - eq.withFiles, 'equipamento', 'equipamentos')} sem arquivo.`,
     target: 'equipamentos',
+    group: 'history',
   });
 
   const rec = input.records;
@@ -130,7 +202,47 @@ export function passportScore(input: PassportInput): PassportSummary {
           ? null
           : `${plural(rec.total - rec.withFiles, 'serviço', 'serviços')} sem comprovante.`,
     target: 'historico',
+    group: 'history',
   });
+
+  // Sem reforma técnica, não há o que cobrar: o item não aparece.
+  const ren = input.renovations;
+  if (ren && ren.technical > 0) {
+    const without = ren.technical - ren.withArt;
+    items.push({
+      key: 'renovations_art',
+      label: 'Reformas técnicas com ART ou RRT',
+      score: fraction(ren.withArt, ren.technical),
+      missing: without <= 0 ? null : `${plural(without, 'reforma sem o número', 'reformas sem o número')} da ART ou RRT.`,
+      target: 'reformas',
+      group: 'history',
+    });
+  }
+
+  if (input.insurance) {
+    const ins = input.insurance;
+    items.push({
+      key: 'insurance',
+      label: 'Seguro vigente',
+      score: ins.activeUntil ? 1 : ins.any ? 0.5 : 0,
+      missing: ins.activeUntil ? null : ins.any ? 'O seguro venceu: guarde a apólice renovada.' : 'Guarde a apólice do seguro do imóvel.',
+      target: 'seguros',
+      group: 'care',
+    });
+  }
+
+  if (input.inspections && input.today) {
+    const last = input.inspections.lastOn;
+    const recent = last !== null && last >= addMonths(input.today, -PASSPORT_INSPECTION_MONTHS);
+    items.push({
+      key: 'inspection',
+      label: 'Vistoria nos últimos 2 anos',
+      score: recent ? 1 : last ? 0.5 : 0,
+      missing: recent ? null : last ? 'A última vistoria tem mais de 2 anos.' : 'Faça uma vistoria e finalize no Zelo.',
+      target: 'vistorias',
+      group: 'care',
+    });
+  }
 
   const sum = items.reduce((s, i) => s + i.score, 0);
   return { percent: Math.round((sum / items.length) * 100), items };

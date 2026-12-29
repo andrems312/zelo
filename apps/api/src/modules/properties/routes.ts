@@ -102,6 +102,22 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
     return { property: await getPropertySummary(db, user.id, req.params.id, today) };
   });
 
+  /**
+   * O proprietário confirma que identificação, características e ambientes estão certos. Entra
+   * no passaporte (vale um ano) e no dossiê, com a data. Só o dono: é a palavra dele.
+   */
+  app.post('/:id/confirm-data', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    await requirePermission(db, user.id, req.params.id, 'dossiers.manage');
+    await db
+      .update(properties)
+      // Conferir não é alterar: updatedAt fica como estava (ele marca mudanças na identificação).
+      .set({ dataConfirmedAt: new Date(), dataConfirmedById: user.id, updatedAt: sql`${properties.updatedAt}` })
+      .where(eq(properties.id, req.params.id));
+    await audit(db, req, 'property_data_confirmed', { userId: user.id, subject: req.params.id });
+    return { property: await getPropertySummary(db, user.id, req.params.id, todayIn(user.timezone)) };
+  });
+
   // -------------------------------------------------------------------------
   // Lixeira: o imóvel some para todos e pode ser restaurado por PROPERTY_TRASH_DAYS dias.
   // A exclusão definitiva (conteúdo e arquivos) fica para uma tarefa agendada.

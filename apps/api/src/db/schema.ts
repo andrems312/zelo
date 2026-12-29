@@ -172,6 +172,12 @@ export const properties = pgTable('properties', {
   developmentName: text(),
   createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
   /**
+   * O proprietário conferiu que a identificação, as características e os ambientes estão certos.
+   * Vale um ano no passaporte e volta a vazio quando o imóvel muda de dono.
+   */
+  dataConfirmedAt: timestamp({ withTimezone: true }),
+  dataConfirmedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  /**
    * Lixeira: o imóvel some para todos, mas pode ser restaurado pelo proprietário até `purgeAfter`.
    * Depois disso, a exclusão definitiva apaga o conteúdo e deixa só o registro mínimo dos dossiês.
    */

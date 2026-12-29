@@ -26,6 +26,7 @@ import {
   dossierReceipts,
   dossiers,
   equipment,
+  expenses,
   issueQuotes,
   issues,
   maintenanceTasks,
@@ -33,6 +34,7 @@ import {
   propertyInvites,
   propertyMembers,
   providers,
+  renovations,
   serviceRecords,
   users,
   type AttachmentRow,
@@ -45,7 +47,7 @@ import { audit } from '../../lib/audit';
 import { AppError, errors } from '../../lib/errors';
 import type { Storage } from '../../lib/storage';
 import { currentAuth, requireAuth } from '../../plugins/auth';
-import { propertyIdentity } from '../properties/service';
+import { getPropertySummary, propertyIdentity } from '../properties/service';
 import { verifyProperty } from '../records/seal';
 import { buildManifest, compareManifest, manifestHash } from './manifest';
 import { renderDossierPdf } from './pdf';
@@ -327,6 +329,23 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
               .where(and(eq(issues.propertyId, propertyId), inArray(issues.recordId, ids)))
           : [];
         const requestTitle = new Map(requestOf.map((r) => [r.recordId!, r.title]));
+        // O passaporte de quem emite (o dono vê o imóvel inteiro) e, com valores liberados, o
+        // orçamento e o pago de cada reforma (os pagamentos são despesas com a reforma ligada).
+        // A subconsulta cita a tabela de fora pelo nome: sem join, o Drizzle escreveria só "id".
+        const passport = (await getPropertySummary(db, user.id, propertyId, today))?.passport ?? null;
+        const renovationIds = (manifest.renovations ?? []).map((r) => r.id);
+        const renovationCosts = new Map<string, { budgetCents: number | null; paidCents: number }>();
+        if (includeCosts && renovationIds.length) {
+          const rows = await db
+            .select({
+              id: renovations.id,
+              budgetCents: renovations.budgetCents,
+              paidCents: sql<number>`coalesce((select sum(e.amount_cents) from ${expenses} e where e.renovation_id = renovations.id and e.paid_on is not null), 0)`.mapWith(Number),
+            })
+            .from(renovations)
+            .where(inArray(renovations.id, renovationIds));
+          for (const r of rows) renovationCosts.set(r.id, { budgetCents: r.budgetCents, paidCents: r.paidCents });
+        }
         const fingerprint = manifestHash(manifest);
         const equipmentNames = new Map(equipmentRows.map((e) => [e.id, e.name]));
         const pdf = await renderDossierPdf({
@@ -346,6 +365,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           })),
           approvedQuotes: new Map(approvedQuotes.map((q) => [q.issueId, q])),
           allowFiles,
+          passport,
+          renovationCosts,
           unsealedCount,
           equipment: equipmentRows,
           photos,

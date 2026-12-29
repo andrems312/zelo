@@ -28,6 +28,11 @@ export const CONDO_APPROVALS = {
 } as const;
 export type CondoApproval = keyof typeof CONDO_APPROVALS;
 
+/** "ART/RRT 123" ou o número como foi digitado, se ele já diz o tipo ("RRT 123", "ART-99"). */
+export function responsibilityLabel(number: string, prefix = 'ART/RRT'): string {
+  return /^(ART|RRT)\b/i.test(number.trim()) ? number.trim() : `${prefix} ${number.trim()}`;
+}
+
 export const PHOTO_STAGES = { before: 'Antes', during: 'Durante', after: 'Depois' } as const;
 export type PhotoStage = keyof typeof PHOTO_STAGES;
 

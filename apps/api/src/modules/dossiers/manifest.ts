@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne } from 'drizzle-orm';
 import {
   canonicalJson,
   documentValidity,
@@ -16,7 +16,15 @@ import {
   type ManifestChange,
   type ManifestRequest,
   type IntervalUnit,
+  type ManifestInspection,
+  type ManifestPolicy,
+  type ManifestRenovation,
+  type PolicyKind,
   type PropertyIdentity,
+  type RenovationStatus,
+  type RiskLevel,
+  type CondoApproval,
+  PROBLEM_CONDITIONS,
   type PublicDossierContent,
   todayIn,
 } from '@zelo/shared';
@@ -24,10 +32,16 @@ import type { Db } from '../../db/client';
 import {
   attachments,
   equipment,
+  inspectionItems,
+  inspections,
+  insurancePolicies,
   issues,
   maintenanceTasks,
   properties,
   propertyDocuments,
+  renovationRooms,
+  renovations,
+  rooms,
   serviceRecords,
   type AttachmentRow,
 } from '../../db/schema';
@@ -112,6 +126,8 @@ export async function buildManifest(
         recordSeq !== null && recordSeq <= input.records.count && recordVoided === null ? recordSeq : null,
     }));
 
+  const v4 = await buildV4Parts(db, propertyId, input.issuedAt, input.records.count);
+
   const docIds = documents.map((d) => d.id);
   const equipmentIds = equipmentRows.map((e) => e.id);
   const order = [asc(attachments.createdAt), asc(attachments.id)];
@@ -174,6 +190,125 @@ export async function buildManifest(
       lastDoneOn: t.lastDoneOn,
       nextDueDate: t.nextDueDate,
     })),
+    ...v4,
+    dataConfirmedAt: property!.dataConfirmedAt?.toISOString() ?? null,
+  };
+}
+
+/** Selo do serviço, se ele está dentro do dossiê (selado até aqui e não anulado). */
+function sealInside(seq: number | null, voided: Date | null, count: number) {
+  return seq !== null && seq <= count && voided === null ? seq : null;
+}
+
+/**
+ * Versão 4: ambientes, reformas em obra ou concluídas, apólices vigentes na emissão e vistorias
+ * finalizadas que não são da locação. Nada de valores: orçamento, prêmio e limites ficam no PDF,
+ * e só quando o dono libera.
+ */
+async function buildV4Parts(db: Db, propertyId: string, issuedAt: Date, recordsCount: number) {
+  const today = todayIn('America/Sao_Paulo', issuedAt);
+  const [roomRows, renovationRows, renovationRoomRows, policyRows, inspectionRows] = await Promise.all([
+    db
+      .select()
+      .from(rooms)
+      .where(eq(rooms.propertyId, propertyId))
+      .orderBy(asc(rooms.position), asc(rooms.name), asc(rooms.id)),
+    db
+      .select({ r: renovations, seq: serviceRecords.sealSeq, voided: serviceRecords.voidedAt })
+      .from(renovations)
+      .leftJoin(serviceRecords, eq(serviceRecords.id, renovations.recordId))
+      .where(and(eq(renovations.propertyId, propertyId), inArray(renovations.status, ['in_progress', 'done'])))
+      .orderBy(asc(renovations.startedOn), asc(renovations.title), asc(renovations.id)),
+    db
+      .select({ renovationId: renovationRooms.renovationId, name: rooms.name })
+      .from(renovationRooms)
+      .innerJoin(rooms, eq(rooms.id, renovationRooms.roomId))
+      .innerJoin(renovations, eq(renovations.id, renovationRooms.renovationId))
+      .where(eq(renovations.propertyId, propertyId))
+      .orderBy(asc(rooms.position), asc(rooms.name), asc(rooms.id)),
+    db
+      .select()
+      .from(insurancePolicies)
+      .where(
+        and(
+          eq(insurancePolicies.propertyId, propertyId),
+          lte(insurancePolicies.startsOn, today),
+          gte(insurancePolicies.endsOn, today),
+        ),
+      )
+      .orderBy(asc(insurancePolicies.endsOn), asc(insurancePolicies.insurer), asc(insurancePolicies.id)),
+    db
+      .select()
+      .from(inspections)
+      .where(
+        and(
+          eq(inspections.propertyId, propertyId),
+          isNotNull(inspections.finalizedAt),
+          inArray(inspections.kind, ['routine', 'technical']),
+        ),
+      )
+      .orderBy(asc(inspections.performedOn), asc(inspections.id)),
+  ]);
+  const inspectionIds = inspectionRows.map((i) => i.id);
+  const items = inspectionIds.length
+    ? await db
+        .select({ inspectionId: inspectionItems.inspectionId, condition: inspectionItems.condition, risk: inspectionItems.risk })
+        .from(inspectionItems)
+        .where(inArray(inspectionItems.inspectionId, inspectionIds))
+    : [];
+  const roomsOf = new Map<string, string[]>();
+  for (const r of renovationRoomRows) roomsOf.set(r.renovationId, [...(roomsOf.get(r.renovationId) ?? []), r.name]);
+
+  const renovationList: ManifestRenovation[] = renovationRows.map(({ r, seq, voided }) => {
+    const technical =
+      r.technicalName || r.technicalRegistry || r.artNumber
+        ? { name: r.technicalName, registry: r.technicalRegistry, artNumber: r.artNumber }
+        : null;
+    return {
+      id: r.id,
+      title: r.title,
+      category: r.category as Category,
+      status: r.status as ManifestRenovation['status'],
+      startedOn: r.startedOn,
+      finishedOn: r.finishedOn,
+      rooms: roomsOf.get(r.id) ?? [],
+      technical,
+      artFile: r.artDocumentId !== null,
+      condoApproval: r.condoApproval as CondoApproval,
+      recordSeq: sealInside(seq, voided, recordsCount),
+    };
+  });
+  const policyList: ManifestPolicy[] = policyRows.map((p) => ({
+    id: p.id,
+    kind: p.kind as PolicyKind,
+    insurer: p.insurer,
+    startsOn: p.startsOn,
+    endsOn: p.endsOn,
+    coverages: p.coverages.map((c) => c.name),
+  }));
+  const inspectionList: ManifestInspection[] = inspectionRows.map((i) => {
+    const mine = items.filter((x) => x.inspectionId === i.id);
+    const technical = i.kind === 'technical';
+    const risks: Record<RiskLevel, number> = { critical: 0, medium: 0, minimal: 0 };
+    if (technical) for (const x of mine) if (x.risk && x.risk in risks) risks[x.risk as RiskLevel]++;
+    return {
+      id: i.id,
+      kind: i.kind as ManifestInspection['kind'],
+      performedOn: i.performedOn,
+      fingerprint: i.fingerprint,
+      inspectorName: technical ? i.inspectorName : null,
+      technicalRegistry: technical ? i.technicalRegistry : null,
+      artNumber: technical ? i.artNumber : null,
+      items: mine.length,
+      problems: mine.filter((x) => x.condition !== null && (PROBLEM_CONDITIONS as string[]).includes(x.condition)).length,
+      risks,
+    };
+  });
+  return {
+    rooms: roomRows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, floor: r.floor })),
+    renovations: renovationList,
+    insurance: policyList,
+    inspections: inspectionList,
   };
 }
 
@@ -237,6 +372,7 @@ export async function compareManifest(
       : Promise.resolve([]),
   ]);
   const requestStatus = new Map(requestsNow.map((r) => [r.id, r]));
+  const later = await compareV4(db, propertyId, manifest, visible);
   const docById = new Map(docs.map((d) => [d.id, d]));
   const equipmentById = new Map(equipmentRows.map((e) => [e.id, e]));
   const shaById = new Map(files.map((f) => [f.id, f.sha256]));
@@ -332,6 +468,76 @@ export async function compareManifest(
       }) ?? null,
     openRequestsIncluded: manifest.openRequestsIncluded ?? false,
     plan: manifest.plan?.map(({ id: _id, ...t }) => t) ?? null,
+    ...later,
+    dataConfirmedAt: manifest.dataConfirmedAt ?? null,
     comparedUntil: input.frozenAt?.toISOString() ?? null,
+  };
+}
+
+const POLICY_FIELD_LABELS = { kind: 'Tipo', insurer: 'Seguradora', startsOn: 'Início', endsOn: 'Fim da vigência' } as const;
+
+/**
+ * Como estão hoje as reformas, apólices e vistorias da versão 4. Como no resto, um item mexido
+ * depois de uma transferência aparece como estava na fotografia.
+ */
+async function compareV4(
+  db: Db,
+  propertyId: string,
+  manifest: DossierManifest,
+  visible: (changedAt: Date) => boolean,
+): Promise<Pick<PublicDossierContent, 'rooms' | 'renovations' | 'insurance' | 'inspections'>> {
+  if (!manifest.rooms) return { rooms: null, renovations: null, insurance: null, inspections: null };
+  const renovationIds = manifest.renovations?.map((r) => r.id) ?? [];
+  const policyIds = manifest.insurance?.map((p) => p.id) ?? [];
+  const inspectionIds = manifest.inspections?.map((i) => i.id) ?? [];
+  const [renovationsNow, policiesNow, inspectionsNow] = await Promise.all([
+    renovationIds.length
+      ? db
+          .select({ id: renovations.id, status: renovations.status, updatedAt: renovations.updatedAt })
+          .from(renovations)
+          .where(and(eq(renovations.propertyId, propertyId), inArray(renovations.id, renovationIds)))
+      : Promise.resolve([]),
+    policyIds.length
+      ? db
+          .select()
+          .from(insurancePolicies)
+          .where(and(eq(insurancePolicies.propertyId, propertyId), inArray(insurancePolicies.id, policyIds)))
+      : Promise.resolve([]),
+    inspectionIds.length
+      ? db
+          .select({ id: inspections.id, fingerprint: inspections.fingerprint })
+          .from(inspections)
+          .where(and(eq(inspections.propertyId, propertyId), inArray(inspections.id, inspectionIds)))
+      : Promise.resolve([]),
+  ]);
+  const renovationById = new Map(renovationsNow.map((r) => [r.id, r]));
+  const policyById = new Map(policiesNow.map((p) => [p.id, p]));
+  const inspectionById = new Map(inspectionsNow.map((i) => [i.id, i]));
+
+  return {
+    rooms: manifest.rooms.map(({ id: _id, ...r }) => r),
+    renovations:
+      manifest.renovations?.map(({ id, ...r }) => {
+        const now = renovationById.get(id);
+        if (now && !visible(now.updatedAt)) return { ...r, now: r.status };
+        return { ...r, now: (now?.status as RenovationStatus | undefined) ?? null };
+      }) ?? [],
+    insurance:
+      manifest.insurance?.map(({ id, ...p }) => {
+        const current = policyById.get(id);
+        const hidden = current !== undefined && !visible(current.updatedAt);
+        const now = hidden ? undefined : current;
+        const changedFields = now ? changedLabels(p, now, POLICY_FIELD_LABELS, ['kind', 'insurer', 'startsOn', 'endsOn']) : [];
+        if (now && now.coverages.map((c) => c.name).join('|') !== p.coverages.join('|')) changedFields.push('Coberturas');
+        const change: ManifestChange = hidden ? 'unchanged' : !now ? 'removed' : changedFields.length ? 'changed' : 'unchanged';
+        return { ...p, change, changedFields };
+      }) ?? [],
+    // Finalizada, a vistoria fica travada: ou continua igual, ou saiu do Zelo.
+    inspections:
+      manifest.inspections?.map(({ id, ...i }) => {
+        const now = inspectionById.get(id);
+        const change: ManifestChange = !now ? 'removed' : now.fingerprint !== i.fingerprint ? 'changed' : 'unchanged';
+        return { ...i, change };
+      }) ?? [],
   };
 }

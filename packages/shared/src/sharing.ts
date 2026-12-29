@@ -2,7 +2,10 @@ import { z } from 'zod';
 import { emailSchema } from './auth';
 import type { Category, PropertyKind } from './catalog';
 import type { IntervalUnit, IsoDate } from './dates';
+import type { InspectionKind, RiskLevel } from './inspections';
+import type { PolicyKind } from './insurance';
 import type { IssueStatus } from './issues';
+import type { CondoApproval, RenovationStatus } from './renovations';
 import type { DocumentType, DocumentValidity } from './documents';
 import type { ProfessionalCard } from './professionals';
 import type { MemberRole, PropertyIdentity } from './properties';
@@ -314,8 +317,10 @@ export interface OwnershipEvent {
  * um manifesto da versão 1 continua com a mesma impressão digital.
  * 3: o perfil guarda também o nome, a cidade e o estado da emissão (a página pública mostra
  * esses, não os de hoje, que podem ser de outro proprietário).
+ * 4: ambientes, reformas em obra ou concluídas, seguros vigentes, vistorias finalizadas (fora as
+ * de entrada e saída do inquilino) e a data em que o dono conferiu os dados. Sem valores.
  */
-export const DOSSIER_MANIFEST_VERSION = 3;
+export const DOSSIER_MANIFEST_VERSION = 4;
 
 /** Um arquivo como estava na emissão: a impressão digital (SHA-256) prova se mudou depois. */
 export interface ManifestFile {
@@ -380,6 +385,65 @@ export interface ManifestRequest {
   recordSeq: number | null;
 }
 
+/** Versão 4: um ambiente do imóvel. */
+export interface ManifestRoom {
+  id: string;
+  name: string;
+  kind: string;
+  floor: string | null;
+}
+
+/** Versão 4: uma reforma em obra ou concluída, sem orçamento nem pagamentos. */
+export interface ManifestRenovation {
+  id: string;
+  title: string;
+  category: Category;
+  status: Extract<RenovationStatus, 'in_progress' | 'done'>;
+  startedOn: IsoDate | null;
+  finishedOn: IsoDate | null;
+  /** Nomes dos ambientes atingidos, como estavam na emissão. */
+  rooms: string[];
+  /** Responsável técnico e ART ou RRT; null quando nada foi informado. */
+  technical: { name: string | null; registry: string | null; artNumber: string | null } | null;
+  /** O arquivo da ART ou RRT está guardado nos documentos do imóvel. */
+  artFile: boolean;
+  condoApproval: CondoApproval;
+  /** Selo do serviço gerado na conclusão, quando já está dentro deste dossiê. */
+  recordSeq: number | null;
+}
+
+/** Versão 4: uma apólice que valia na emissão. Sem prêmio, franquia, limites nem número. */
+export interface ManifestPolicy {
+  id: string;
+  kind: PolicyKind;
+  insurer: string;
+  startsOn: IsoDate;
+  endsOn: IsoDate;
+  /** Nomes das coberturas, sem os valores. */
+  coverages: string[];
+}
+
+/**
+ * Versão 4: uma vistoria ou inspeção técnica finalizada (travada, com impressão digital). As
+ * vistorias de entrada e saída do inquilino ficam de fora: são da locação, não do imóvel.
+ */
+export interface ManifestInspection {
+  id: string;
+  kind: Extract<InspectionKind, 'routine' | 'technical'>;
+  performedOn: IsoDate;
+  /** SHA-256 gravado ao finalizar: confere o PDF da vistoria. */
+  fingerprint: string | null;
+  /** Só na inspeção técnica: quem assina o laudo, o registro e a ART. */
+  inspectorName: string | null;
+  technicalRegistry: string | null;
+  artNumber: string | null;
+  items: number;
+  /** Itens em estado regular, danificado ou ausente. */
+  problems: number;
+  /** Inspeção técnica: problemas por risco. */
+  risks: Record<RiskLevel, number>;
+}
+
 /** Uma manutenção do plano: a última execução registrada e a próxima data prevista. */
 export interface ManifestPlanTask {
   id: string;
@@ -412,6 +476,13 @@ export interface DossierManifest {
   /** Se as solicitações em andamento entraram (as concluídas entram sempre). */
   openRequestsIncluded?: boolean;
   plan?: ManifestPlanTask[];
+  /** Versão 4 em diante. */
+  rooms?: ManifestRoom[];
+  renovations?: ManifestRenovation[];
+  insurance?: ManifestPolicy[];
+  inspections?: ManifestInspection[];
+  /** Quando o proprietário conferiu os dados (ISO 8601); null se não conferiu. */
+  dataConfirmedAt?: string | null;
 }
 
 /** Resumo da fotografia para a lista de dossiês; null nos dossiês emitidos antes dela existir. */
@@ -561,6 +632,14 @@ export interface PublicDossierContent {
   requests: (Omit<ManifestRequest, 'id'> & { now: IssueStatus | null })[] | null;
   openRequestsIncluded: boolean;
   plan: Omit<ManifestPlanTask, 'id'>[] | null;
+  /** Versão 4 em diante (null nas anteriores). */
+  rooms: Omit<ManifestRoom, 'id'>[] | null;
+  /** `now`: a situação de hoje (null = removida do Zelo). */
+  renovations: (Omit<ManifestRenovation, 'id'> & { now: RenovationStatus | null })[] | null;
+  insurance: (Omit<ManifestPolicy, 'id'> & { change: ManifestChange; changedFields: string[] })[] | null;
+  /** `change`: 'removed' se a vistoria saiu do Zelo; finalizada, ela não muda. */
+  inspections: (Omit<ManifestInspection, 'id'> & { change: ManifestChange })[] | null;
+  dataConfirmedAt: string | null;
   /**
    * O imóvel mudou de proprietário depois da emissão: a comparação com o estado atual para
    * nessa data. O que o novo proprietário fez depois não aparece para quem tem o link antigo.

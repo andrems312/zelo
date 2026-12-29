@@ -16,7 +16,17 @@ import {
   RECORD_KINDS,
   RETIRE_REASONS,
   countsAsWarranty,
+  CONDO_APPROVALS,
+  inspectionTitle,
+  PASSPORT_GROUPS,
+  POLICY_KINDS,
+  RENOVATION_STATUSES,
+  responsibilityLabel,
+  RISK_LEVELS,
+  roomKindNote,
   taskStatus,
+  type PassportSummary,
+  TECHNICAL_RENOVATION_CATEGORIES,
   type Category,
   type DossierManifest,
   type IsoDate,
@@ -57,6 +67,10 @@ export interface DossierData {
   approvedQuotes: Map<string, { amountCents: number; providerName: string | null }>;
   /** Quem tem o link pode abrir os arquivos na página de verificação. */
   allowFiles: boolean;
+  /** O passaporte do imóvel na emissão (o que já está guardado e o que falta). */
+  passport: PassportSummary | null;
+  /** Orçamento e total pago de cada reforma; vazio quando os valores não foram liberados. */
+  renovationCosts: Map<string, { budgetCents: number | null; paidCents: number }>;
 }
 
 /** Os tipos de serviço que mudam o imóvel: o que um comprador mais quer saber. */
@@ -330,6 +344,11 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   ].sort((a, b) => a.until.localeCompare(b.until));
   const activeWarranties = warranties.filter((w) => w.until >= d.today);
   const registeredAt = m.profile?.registeredAt ?? m.ownership[0]?.at ?? null;
+  const policies = m.insurance ?? [];
+  const inspectionList = m.inspections ?? [];
+  const lastInspection = inspectionList.at(-1) ?? null;
+  const renovationList = m.renovations ?? [];
+  const technicalRenovations = renovationList.filter((r) => TECHNICAL_RENOVATION_CATEGORIES.includes(r.category));
 
   // -------------------------------------------------------------------------
   // Capa
@@ -449,9 +468,44 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
         `${plural(activeWarranties.length, 'vigente', 'vigentes')} · ${plural(warranties.length - activeWarranties.length, 'expirada', 'expiradas')}`,
       ],
       ['Plano de manutenção', plan.length ? (overdue ? plural(overdue, 'manutenção atrasada', 'manutenções atrasadas') : 'Nenhuma atrasada') : 'Sem plano ativo'],
+      ['Seguro', policies.length ? policies.map((p) => `${p.insurer}, até ${brDate(p.endsOn)}`).join('; ') : 'Nenhuma apólice vigente guardada'],
+      [
+        'Última vistoria',
+        lastInspection
+          ? `${inspectionTitle(lastInspection.kind)} em ${brDate(lastInspection.performedOn)}`
+          : 'Nenhuma vistoria finalizada',
+      ],
+      ...(technicalRenovations.length
+        ? [
+            [
+              'Reformas técnicas com ART ou RRT',
+              `${technicalRenovations.filter((r) => r.technical?.artNumber).length} de ${technicalRenovations.length}`,
+            ],
+          ]
+        : []),
       ['Identificação (endereço e registro)', m.identity ? 'Incluída nesta emissão' : 'Não incluída nesta emissão'],
+      ['Dados conferidos pelo proprietário', m.dataConfirmedAt ? `Em ${brDay(new Date(m.dataConfirmedAt))}` : 'Ainda não conferidos'],
     ],
   );
+
+  if (d.passport) {
+    sub(
+      `Passaporte do imóvel: ${d.passport.percent}% completo`,
+      'Quanto da documentação e da história do imóvel estava guardado no Zelo na emissão.',
+    );
+    const groups = [...new Set(d.passport.items.map((i) => i.group))];
+    table(
+      [
+        { title: 'Item', width: 0.46 },
+        { title: 'Situação', width: 0.54 },
+      ],
+      groups.flatMap((g) =>
+        d.passport!.items
+          .filter((i) => i.group === g)
+          .map((i) => [`${i.label}\n${PASSPORT_GROUPS[g]}`, i.missing ? `${i.score > 0 ? 'Em parte' : 'Falta'}: ${i.missing}` : 'Completo']),
+      ),
+    );
+  }
 
   const period = valid.length
     ? `O histórico registrado vai de ${brDate(valid.reduce((a, r) => (r.performedOn < a ? r.performedOn : a), valid[0]!.performedOn))} a ${brDate(valid.reduce((a, r) => (r.performedOn > a ? r.performedOn : a), valid[0]!.performedOn))}.`
@@ -515,6 +569,26 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
         : 'O endereço e os dados de registro não foram incluídos nesta emissão. Peça ao proprietário se precisar deles.',
     );
   }
+  if (m.rooms) {
+    sub('Ambientes', m.rooms.length ? `${plural(m.rooms.length, 'ambiente cadastrado', 'ambientes cadastrados')}.` : undefined);
+    if (m.rooms.length) {
+      table(
+        [
+          { title: 'Ambiente', width: 0.5 },
+          { title: 'Tipo', width: 0.3 },
+          { title: 'Andar', width: 0.2 },
+        ],
+        m.rooms.map((r) => [r.name, roomKindNote(r.name, r.kind) ?? '—', r.floor ?? '—']),
+      );
+    } else {
+      empty('Nenhum ambiente cadastrado.');
+    }
+  }
+  note(
+    m.dataConfirmedAt
+      ? `O proprietário conferiu estes dados em ${brDay(new Date(m.dataConfirmedAt))}.`
+      : 'O proprietário ainda não conferiu estes dados no Zelo.',
+  );
   sub('O imóvel e seus proprietários');
   const owners = m.ownership;
   table(
@@ -674,7 +748,62 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   // -------------------------------------------------------------------------
   // 5. Equipamentos e garantias
   // -------------------------------------------------------------------------
-  section(5, 'Equipamentos e garantias', 'Equipamentos cadastrados, inclusive os que saíram de uso, e as garantias do imóvel.');
+  // -------------------------------------------------------------------------
+  // 5. Reformas
+  // -------------------------------------------------------------------------
+  section(
+    5,
+    'Reformas',
+    'Obras em andamento ou concluídas, com os ambientes atingidos e o responsável técnico. Reformas planejadas ou canceladas não aparecem.',
+  );
+  if (!m.renovations) {
+    empty('Este dossiê foi emitido antes de o Zelo guardar as reformas.');
+  } else if (renovationList.length) {
+    table(
+      [
+        { title: 'Reforma', width: 0.34 },
+        { title: 'Período', width: 0.2 },
+        { title: 'Responsável técnico', width: 0.3 },
+        { title: 'Selo', width: 0.16, align: 'right' },
+      ],
+      renovationList.map((r) => {
+        const cost = d.renovationCosts.get(r.id);
+        const money = cost
+          ? `\n${[cost.budgetCents !== null ? `orçamento ${formatMoney(cost.budgetCents)}` : null, `pago ${formatMoney(cost.paidCents)}`]
+              .filter(Boolean)
+              .join(' · ')}`
+          : '';
+        const rooms = r.rooms.length ? `\n${r.rooms.join(', ')}` : '';
+        const condo = r.condoApproval !== 'not_needed' ? `\nCondomínio: ${CONDO_APPROVALS[r.condoApproval].toLowerCase()}` : '';
+        const tech = r.technical
+          ? [
+              r.technical.name,
+              r.technical.registry,
+              r.technical.artNumber ? `${responsibilityLabel(r.technical.artNumber)}${r.artFile ? ' (arquivo guardado)' : ''}` : null,
+            ]
+              .filter(Boolean)
+              .join('\n')
+          : TECHNICAL_RENOVATION_CATEGORIES.includes(r.category)
+            ? 'Não informado'
+            : '—';
+        return [
+          `${r.title}\n${category(r.category)} · ${RENOVATION_STATUSES[r.status]}${rooms}${condo}${money}`,
+          r.status === 'done'
+            ? `${brDate(r.startedOn)} a ${brDate(r.finishedOn)}`
+            : `desde ${brDate(r.startedOn)}`,
+          tech,
+          r.recordSeq ? `#${r.recordSeq}` : '—',
+        ];
+      }),
+    );
+    note(
+      'Reformas que mexem em estrutura, elétrica, hidráulica ou gás pedem um responsável técnico com ART (engenheiro) ou RRT (arquiteto), conforme a NBR 16280. A reforma concluída vira um serviço selado no histórico.',
+    );
+  } else {
+    empty('Nenhuma reforma em andamento ou concluída registrada no Zelo.');
+  }
+
+  section(6, 'Equipamentos e garantias', 'Equipamentos cadastrados, inclusive os que saíram de uso, e as garantias do imóvel.');
   sub('Equipamentos');
   if (d.equipment.length) {
     table(
@@ -726,10 +855,10 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   }
 
   // -------------------------------------------------------------------------
-  // 6. Documentação
+  // 7. Documentação
   // -------------------------------------------------------------------------
   section(
-    6,
+    7,
     'Documentação',
     'Documentos guardados no Zelo na data da emissão. A impressão digital de cada arquivo permite conferir se uma cópia é a mesma que estava aqui.',
   );
@@ -760,10 +889,78 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   }
 
   // -------------------------------------------------------------------------
-  // 7. Manutenção
+  // 8. Seguro e vistorias
   // -------------------------------------------------------------------------
   section(
-    7,
+    8,
+    'Seguro e vistorias',
+    'Apólices que valiam na emissão e as vistorias finalizadas no Zelo. Vistorias de entrada e saída de inquilino não entram: são da locação.',
+  );
+  sub('Seguros vigentes');
+  if (!m.insurance) {
+    empty('Este dossiê foi emitido antes de o Zelo guardar os seguros.');
+  } else if (policies.length) {
+    table(
+      [
+        { title: 'Seguradora', width: 0.34 },
+        { title: 'Vigência', width: 0.26 },
+        { title: 'Coberturas', width: 0.4 },
+      ],
+      policies.map((p) => [
+        `${p.insurer}\n${POLICY_KINDS[p.kind] ?? p.kind}`,
+        `${brDate(p.startsOn)} a ${brDate(p.endsOn)}`,
+        p.coverages.length ? p.coverages.join(', ') : '—',
+      ]),
+    );
+    note('Prêmio, franquia e limites de cada cobertura não entram no dossiê. Confira a apólice com o proprietário.');
+  } else {
+    empty('Nenhuma apólice vigente guardada no Zelo na emissão.');
+  }
+  sub('Vistorias e inspeções técnicas');
+  if (!m.inspections) {
+    empty('Este dossiê foi emitido antes de o Zelo guardar as vistorias.');
+  } else if (inspectionList.length) {
+    table(
+      [
+        { title: 'Vistoria', width: 0.3 },
+        { title: 'Data', width: 0.13 },
+        { title: 'Resultado', width: 0.3 },
+        { title: 'Impressão digital', width: 0.27 },
+      ],
+      [...inspectionList].reverse().map((i) => {
+        const risk =
+          i.kind === 'technical'
+            ? (Object.keys(RISK_LEVELS) as (keyof typeof RISK_LEVELS)[])
+                .filter((k) => i.risks[k] > 0)
+                .map((k) => `${i.risks[k]} de risco ${RISK_LEVELS[k].toLowerCase()}`)
+                .join(', ')
+            : '';
+        const who =
+          i.kind === 'technical'
+            ? [i.inspectorName, i.technicalRegistry, i.artNumber ? responsibilityLabel(i.artNumber, 'ART') : null].filter(Boolean).join(' · ')
+            : '';
+        return [
+          `${inspectionTitle(i.kind)}${who ? `\n${who}` : ''}`,
+          brDate(i.performedOn),
+          `${plural(i.items, 'item vistoriado', 'itens vistoriados')}\n${
+            i.problems ? plural(i.problems, 'com problema', 'com problema') : 'nenhum problema'
+          }${risk ? `\n${risk}` : ''}`,
+          i.fingerprint ? `sha ${i.fingerprint.slice(0, 16)}` : '—',
+        ];
+      }),
+    );
+    note(
+      'A impressão digital (SHA-256) foi gravada ao finalizar a vistoria, que fica travada. Ela confere o PDF da vistoria entregue pelo proprietário.',
+    );
+  } else {
+    empty('Nenhuma vistoria finalizada no Zelo até a emissão.');
+  }
+
+  // -------------------------------------------------------------------------
+  // 9. Manutenção
+  // -------------------------------------------------------------------------
+  section(
+    9,
     'Manutenção',
     'O plano mostra previsões: a próxima data é quando a manutenção deve ser feita, não um serviço realizado. O que foi efetivamente executado aparece em "Manutenções realizadas".',
   );
@@ -807,9 +1004,9 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   }
 
   // -------------------------------------------------------------------------
-  // 8. Fotos
+  // 10. Fotos
   // -------------------------------------------------------------------------
-  let next = 8;
+  let next = 10;
   if (d.photos.length) {
     section(next++, 'Fotos dos serviços', 'Algumas das fotos anexadas aos serviços selados, das mais recentes às mais antigas.');
     const cols = 2;
@@ -914,7 +1111,7 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
   doc.moveDown(0.4);
   const scope = [
     `Código de verificação ${formatDossierCode(d.code)}, emitido em ${brDateTime(d.createdAt)}.`,
-    d.includeCosts ? 'Inclui os valores dos serviços e dos orçamentos aprovados.' : 'Não inclui valores.',
+    d.includeCosts ? 'Inclui os valores dos serviços, dos orçamentos aprovados e das reformas.' : 'Não inclui valores.',
     m.identity ? 'Inclui endereço e dados de registro.' : 'Não inclui endereço nem dados de registro.',
     openIncluded ? 'Inclui as solicitações em andamento, sem valores.' : 'Não inclui as solicitações em andamento.',
     d.photos.length ? `Inclui ${plural(d.photos.length, 'foto', 'fotos')} dos serviços.` : 'Sem fotos dos serviços.',

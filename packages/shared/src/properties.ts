@@ -260,6 +260,8 @@ export interface PropertySummary {
   /** `records`: serviços registrados (não anulados). Sem eles, "em dia" não é mostrado. */
   stats: { total: number; overdue: number; dueSoon: number; nextDueDate: IsoDate | null; records: number };
   passport: PassportSummary;
+  /** Quando o proprietário conferiu os dados do imóvel; null se nunca (ou desde a última venda). */
+  dataConfirmedAt: string | null;
 }
 
 export interface MaintenanceTask {
