@@ -367,6 +367,9 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
     const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
     const { item } = await requireItemPermission(db, user.id, row, 'renovations.edit', 'Arquivo não encontrado.');
     if (!item.renovationId) throw new AppError('CONFLICT', 'Só as fotos de uma reforma em andamento têm etapa.');
+    const work = await db.query.renovations.findFirst({ where: eq(renovations.id, item.renovationId), columns: { status: true } });
+    // Concluída: antes e depois já foram para o serviço; mudar a etapa agora não teria efeito.
+    if (work?.status === 'done') throw new AppError('CONFLICT', 'A reforma já foi concluída.');
     const [updated] = await db.update(attachments).set({ stage: req.body.stage }).where(eq(attachments.id, item.id)).returning();
     return { attachment: toAttachment(updated!) };
   });

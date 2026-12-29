@@ -45,6 +45,15 @@ export function useSaveRenovation(propertyId: string, id?: string) {
   });
 }
 
+/** Muda a etapa de uma foto da reforma (antes, durante, depois). */
+export function useSetPhotoStage() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: ({ id, stage }: { id: string; stage: 'before' | 'during' | 'after' }) => api('PATCH', `/attachments/${id}/stage`, { stage }),
+    onSuccess: invalidate,
+  });
+}
+
 export function useRenovationAction(id: string) {
   const invalidate = useInvalidate();
   return useMutation({

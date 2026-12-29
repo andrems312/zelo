@@ -241,12 +241,15 @@ export function AttachmentGallery({
   attachments,
   canDelete,
   showDate = false,
+  onStageChange,
 }: {
   attachments: Attachment[];
   /** Pode ser por arquivo: o arquivo de um documento só sai no prazo de correção. */
   canDelete: boolean | ((a: Attachment) => boolean);
   /** Mostra o dia em que cada arquivo chegou (comprovantes juntados depois do selo). */
   showDate?: boolean;
+  /** Fotos de reforma: deixa mudar a etapa (enviada como "durante" por engano, por exemplo). */
+  onStageChange?: (a: Attachment, stage: keyof typeof STAGE_LABEL) => void;
 }) {
   const deletable = (a: Attachment) => (typeof canDelete === 'function' ? canDelete(a) : canDelete);
   const [viewing, setViewing] = useState<number | null>(null);
@@ -281,7 +284,21 @@ export function AttachmentGallery({
               >
                 <img src={attachmentUrl(a)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
               </button>
-              {(showDate || a.stage) && (
+              {onStageChange && (
+                <select
+                  aria-label={`Etapa da foto ${a.filename}`}
+                  value={a.stage ?? 'during'}
+                  onChange={(e) => onStageChange(a, e.target.value as keyof typeof STAGE_LABEL)}
+                  className="absolute bottom-1 left-1 h-7 max-w-[calc(100%-0.5rem)] rounded bg-stone-900/75 px-1 text-xs font-medium text-white focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:outline-none"
+                >
+                  {(Object.keys(STAGE_LABEL) as (keyof typeof STAGE_LABEL)[]).map((s) => (
+                    <option key={s} value={s} className="text-stone-900">
+                      {STAGE_LABEL[s]}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {!onStageChange && (showDate || a.stage) && (
                 <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-stone-900/70 px-1.5 py-0.5 text-[11px] font-medium text-white">
                   {showDate ? addedOn(a) : STAGE_LABEL[a.stage!]}
                 </span>

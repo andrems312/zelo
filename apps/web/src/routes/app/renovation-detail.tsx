@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, CheckCircle2, FileText, Hammer, History, Pencil, Plus, ShieldCheck } from 'lucide-react';
-import { CATEGORIES, CONDO_APPROVALS, PHOTO_STAGES, can, formatMoney, type PhotoStage, type RenovationDetail } from '@zelo/shared';
+import { CATEGORIES, CONDO_APPROVALS, PHOTO_STAGES, can, formatMoney, type Attachment, type PhotoStage, type RenovationDetail } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
@@ -12,7 +12,7 @@ import { formatIsoDate } from '@/features/properties/ui';
 import { AttachmentGallery, InstantUpload } from '@/features/records/attachments';
 import { RecordDialog } from '@/features/records/record-dialog';
 import { CompleteDialog, PaymentDialog, RenovationDialog } from '@/features/renovations/forms';
-import { renovationQuery, useRenovationAction, useSaveRenovation } from '@/features/renovations/queries';
+import { renovationQuery, useRenovationAction, useSaveRenovation, useSetPhotoStage } from '@/features/renovations/queries';
 import { BudgetBar, RenovationStatusBadge } from '@/features/renovations/ui';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -296,6 +296,16 @@ const STAGE_HINT: Record<PhotoStage, string> = {
 
 function Photos({ renovation: r, canEdit }: { renovation: RenovationDetail; canEdit: boolean }) {
   const upload = canEdit && r.status !== 'done';
+  const setStage = useSetPhotoStage();
+  const toast = useToast();
+  const move = async (a: Attachment, stage: PhotoStage) => {
+    try {
+      await setStage.mutateAsync({ id: a.id, stage });
+      toast.success(`Foto movida para “${PHOTO_STAGES[stage]}”.`);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
   return (
     <Card>
       <CardHeader
@@ -312,7 +322,7 @@ function Photos({ renovation: r, canEdit }: { renovation: RenovationDetail; canE
               </h3>
               {files.length === 0 && !upload && <p className="text-sm text-stone-500">Nenhuma foto.</p>}
               {/* Antes e depois de uma reforma concluída estão no serviço: só saem antes do selo, por lá. */}
-              <AttachmentGallery attachments={files} canDelete={upload} />
+              <AttachmentGallery attachments={files} canDelete={upload} onStageChange={upload ? move : undefined} />
               {upload && (
                 <InstantUpload
                   propertyId={r.propertyId}

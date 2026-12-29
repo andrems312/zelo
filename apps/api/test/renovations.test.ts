@@ -97,6 +97,11 @@ describe('reformas', () => {
       expect((await photo(c, propertyId, r.id, stage, name)).statusCode).toBe(201);
     }
     expect((await get(c, r.id)).photoCounts).toEqual({ before: 1, during: 1, after: 1 });
+    // Enviada na etapa errada: muda e volta.
+    const obra = (await get(c, r.id)).attachments.find((a) => a.filename === 'obra.jpg')!;
+    expect((await c.patch(`/api/attachments/${obra.id}/stage`, { stage: 'after' })).statusCode).toBe(200);
+    expect((await get(c, r.id)).photoCounts).toEqual({ before: 1, during: 0, after: 2 });
+    await c.patch(`/api/attachments/${obra.id}/stage`, { stage: 'during' });
 
     const { recordId } = (await c.post(`/api/renovations/${r.id}/complete`, { finishedOn: today })).json();
     let record = (await c.get(`/api/records/${recordId}`)).json().record;
@@ -110,6 +115,8 @@ describe('reformas', () => {
     expect((await get(c, r.id)).attachments).toHaveLength(3);
     // Concluída, não recebe mais arquivos.
     expect((await photo(c, propertyId, r.id, 'after', 'mais.jpg')).statusCode).toBe(409);
+    // Nem muda a etapa: antes e depois já foram para o serviço.
+    expect((await c.patch(`/api/attachments/${obra.id}/stage`, { stage: 'before' })).statusCode).toBe(409);
 
     // Excluir o serviço (ainda sem selo): as fotos voltam, nada é apagado.
     expect((await c.delete(`/api/records/${recordId}`)).statusCode).toBe(204);
