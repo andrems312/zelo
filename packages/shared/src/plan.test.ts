@@ -50,8 +50,8 @@ describe('catálogo', () => {
   });
 
   it('casa tem mais tarefas padrão que apartamento', () => {
-    const house = templatesFor(defaultFeatures('house'));
-    const apt = templatesFor(defaultFeatures('apartment'));
+    const house = templatesFor('house', defaultFeatures('house'));
+    const apt = templatesFor('apartment', defaultFeatures('apartment'));
     expect(house.length).toBeGreaterThan(apt.length);
     expect(house.some((t) => t.key === 'water_tank_cleaning')).toBe(true);
     expect(apt.some((t) => t.key === 'water_tank_cleaning')).toBe(false);
@@ -60,7 +60,7 @@ describe('catálogo', () => {
 
 describe('plano inicial', () => {
   const today = '2026-12-15';
-  const templates = templatesFor(defaultFeatures('house'));
+  const templates = templatesFor('house', defaultFeatures('house'));
 
   it('não começa com nada vencido nem tudo no mesmo dia', () => {
     const plan = buildInitialPlan(templates, today);

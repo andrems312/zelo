@@ -1,4 +1,5 @@
 export * from './auth';
+export * from './buildings';
 export * from './catalog';
 export * from './climate';
 export * from './dates';

@@ -60,6 +60,10 @@ export const PERMISSIONS = [
   'members.manage',
   'ownership.view',
   'transfer.manage',
+  /** O painel do edifício ao qual a unidade está ligada (docs/EDIFICIOS.md). */
+  'building.view',
+  /** Ligar e desligar a unidade de um edifício. */
+  'building.link',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -80,6 +84,7 @@ const VIEW: Permission[] = [
   'inspections.view',
   'members.view',
   'ownership.view',
+  'building.view',
 ];
 
 const EDIT: Permission[] = [
@@ -100,7 +105,16 @@ const EDIT: Permission[] = [
 ];
 
 /** O inquilino: o manual do imóvel, as solicitações dele e a locação dele. */
-const TENANT: Permission[] = ['property.view', 'rooms.view', 'equipment.view', 'files.view', 'files.edit', 'issues.report', 'tenancy.view'];
+const TENANT: Permission[] = [
+  'property.view',
+  'rooms.view',
+  'equipment.view',
+  'files.view',
+  'files.edit',
+  'issues.report',
+  'tenancy.view',
+  'building.view',
+];
 
 /**
  * O profissional (engenheiro, arquiteto, técnico) que cuida do imóvel a pedido do dono: plano,
@@ -130,7 +144,15 @@ const PROFESSIONAL: Permission[] = [
   'inspections.edit',
 ];
 
-const OWN: Permission[] = ['property.delete', 'property.export', 'records.void', 'dossiers.manage', 'members.manage', 'transfer.manage'];
+const OWN: Permission[] = [
+  'property.delete',
+  'property.export',
+  'records.void',
+  'dossiers.manage',
+  'members.manage',
+  'transfer.manage',
+  'building.link',
+];
 
 export const ROLE_PERMISSIONS: Record<MemberRole, ReadonlySet<Permission>> = {
   viewer: new Set(VIEW),

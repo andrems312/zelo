@@ -26,6 +26,7 @@ import { assertNotSealed, toAttachment } from '../records/service';
 import { logEquipmentEvent } from '../equipment/routes';
 import { logIssueEvent } from '../issues/routes';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
+import { sendAttachment } from '../../lib/send-file';
 
 const idParams = z.object({ id: z.uuid() });
 const COMPLEMENT_HINT = 'Ele fica junto do registro, fora do selo.';
@@ -292,26 +293,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
         }
       }
 
-      const etag = `"${item.sha256}"`;
-      reply
-        .header('etag', etag)
-        // O conteúdo de um anexo nunca muda (o id é novo a cada envio).
-        .header('cache-control', 'private, max-age=31536000, immutable')
-        .header('x-content-type-options', 'nosniff');
-      if (req.headers['if-none-match'] === etag) return reply.status(304).send();
-
-      const ascii = item.filename.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/"/g, '') || 'arquivo';
-      const disposition = req.query.download ? 'attachment' : 'inline';
-      reply
-        .type(item.mimeType)
-        .header('content-length', item.sizeBytes)
-        .header('content-disposition', `${disposition}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(item.filename)}`)
-        // Arquivo aberto direto no navegador não roda nada: só a imagem ou o leitor de PDF.
-        .header(
-          'content-security-policy',
-          item.mimeType === 'application/pdf' ? "default-src 'none'; object-src 'self'" : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
-        );
-      return reply.send(storage.get(item.storageKey));
+      return sendAttachment(req, reply, storage, item, Boolean(req.query.download));
     },
   );
 

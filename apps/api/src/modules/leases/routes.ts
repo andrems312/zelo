@@ -21,6 +21,7 @@ import { incomes, inspections, leases, maintenanceTasks, propertyDocuments, prop
 import { requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
+import { isBuildingProperty } from '../buildings/service';
 import { loadInspections } from '../inspections/service';
 import { dismissNotices } from '../notifications/dismiss';
 import { toTask } from '../properties/service';
@@ -84,6 +85,9 @@ export const leaseRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const propertyId = req.params.id;
     await requirePermission(db, user.id, propertyId, 'leases.edit');
+    if (await isBuildingProperty(db, propertyId)) {
+      throw new AppError('VALIDATION_ERROR', 'O edifício não é alugado: a locação é de cada unidade.');
+    }
     if ((await db.$count(leases, eq(leases.propertyId, propertyId))) >= MAX_LEASES_PER_PROPERTY) {
       throw errors.forbidden(`Limite de ${MAX_LEASES_PER_PROPERTY} contratos por imóvel atingido.`);
     }

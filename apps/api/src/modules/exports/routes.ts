@@ -40,6 +40,9 @@ const SECTIONS: [file: string, path: string, detail?: string][] = [
   ['titularidade', '/ownership'],
   ['pessoas', '/members'],
   ['dossies', '/dossiers'],
+  // Edifício: as unidades (só rótulos). Unidade: o painel do edifício ligado, como a pessoa o vê.
+  ['unidades', '/units'],
+  ['edificio', '/building'],
 ];
 
 /** Objetos de arquivo (Attachment) em qualquer ponto de uma resposta. */

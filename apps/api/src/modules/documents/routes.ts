@@ -19,6 +19,7 @@ import { attachments, documentEvents, propertyDocuments, users, type PropertyDoc
 import { periodName, requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
+import { isBuildingProperty } from '../buildings/service';
 import { toAttachment } from '../records/service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { dismissNotices } from '../notifications/dismiss';
@@ -44,7 +45,7 @@ export function assertWithinUndoWindow(
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** Campos cujo antes e depois entram no registro de alterações. */
-const AUDITED = ['type', 'title', 'issuedOn', 'expiresOn', 'notes'] as const;
+const AUDITED = ['type', 'title', 'issuedOn', 'expiresOn', 'notes', 'residentsVisible'] as const;
 
 /** Acrescenta uma linha ao registro de alterações do documento. */
 export async function logDocumentEvent(
@@ -135,6 +136,7 @@ function toDocument(
     expiresOn: d.expiresOn,
     validity: d.archivedAt ? 'none' : documentValidity(d.expiresOn, today),
     notes: d.notes,
+    residentsVisible: d.residentsVisible,
     createdAt: d.createdAt.toISOString(),
     createdByName,
     archivedAt: d.archivedAt?.toISOString() ?? null,
@@ -182,6 +184,8 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
           issuedOn: b.issuedOn ?? null,
           expiresOn: b.expiresOn ?? null,
           notes: b.notes ?? null,
+          // Liberar aos moradores só existe no edifício.
+          residentsVisible: Boolean(b.residentsVisible) && (await isBuildingProperty(db, req.params.id)),
           createdById: user.id,
         })
         .returning({ id: propertyDocuments.id });
@@ -194,7 +198,8 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
   app.patch('/documents/:id', { schema: { params: idParams, body: updateDocumentInput } }, async (req) => {
     const { user } = currentAuth(req);
     const item = await requireDocument(user.id, req.params.id, 'documents.edit');
-    const b = req.body;
+    const b = { ...req.body };
+    if (b.residentsVisible && !(await isBuildingProperty(db, item.propertyId))) delete b.residentsVisible;
     checkDates(
       todayIn(user.timezone),
       b.issuedOn !== undefined ? b.issuedOn : item.issuedOn,

@@ -20,6 +20,7 @@ export const DOCUMENT_TYPES = {
   insurance: 'Apólice de seguro',
   property_tax: 'IPTU',
   condominium: 'Convenção ou regimento do condomínio',
+  minutes: 'Ata de assembleia',
   contract: 'Contrato',
   other: 'Outro',
 } as const;
@@ -47,6 +48,8 @@ export const documentInput = z.object({
   issuedOn: isoDateSchema.nullable().optional(),
   expiresOn: isoDateSchema.nullable().optional(),
   notes: optionalText(2000, 'Observação longa demais.'),
+  /** Só no edifício: o documento aparece no painel dos moradores (docs/EDIFICIOS.md). */
+  residentsVisible: z.boolean().default(false),
 });
 export type DocumentInput = z.input<typeof documentInput>;
 export const updateDocumentInput = patchSchema(documentInput);
@@ -79,6 +82,7 @@ export interface PropertyDocument {
   expiresOn: IsoDate | null;
   validity: DocumentValidity;
   notes: string | null;
+  residentsVisible: boolean;
   createdAt: string;
   createdByName: string | null;
   /** Arquivado: fora da lista principal, mas guardado. */
@@ -117,4 +121,5 @@ export const DOCUMENT_FIELD_LABELS: Record<string, string> = {
   issuedOn: 'Emitido em',
   expiresOn: 'Vence em',
   notes: 'Observações',
+  residentsVisible: 'Visível aos moradores',
 };

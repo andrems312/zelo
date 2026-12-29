@@ -33,17 +33,17 @@ export type ConstructionSystem = keyof typeof CONSTRUCTION_SYSTEMS;
  * começar, não uma exigência normativa: quem vale é o termo de garantia do imóvel.
  */
 export const SYSTEM_SUGGESTED_TASKS: Record<ConstructionSystem, readonly string[]> = {
-  structure: ['cracks_inspection'],
+  structure: ['cracks_inspection', 'building_inspection'],
   waterproofing: ['grout_sealing', 'hidden_leak_test'],
   facade: ['facade_inspection', 'facade_paint'],
   roof: ['roof_inspection', 'gutters_cleaning'],
-  hydraulic: ['drains_cleaning', 'faucets_check', 'hidden_leak_test', 'water_tank_cleaning'],
-  electrical: ['dr_test', 'electrical_panel'],
-  gas: ['gas_hose'],
+  hydraulic: ['drains_cleaning', 'faucets_check', 'hidden_leak_test', 'water_tank_cleaning', 'reservoir_cleaning', 'booster_pumps_check'],
+  electrical: ['dr_test', 'electrical_panel', 'common_electrical_panels', 'spda_inspection'],
+  gas: ['gas_hose', 'gas_central_inspection'],
   frames: ['window_tracks', 'window_sealing'],
   floors: ['grout_sealing'],
   paint: ['interior_paint'],
-  equipment: [],
+  equipment: ['elevator_service', 'generator_test', 'pressure_pump_service'],
   other: [],
 };
 

@@ -11,13 +11,19 @@ import type { IntervalUnit } from './dates';
  * Mudar este arquivo não altera planos já criados.
  */
 
-export const PROPERTY_KINDS = ['apartment', 'house'] as const;
+export const PROPERTY_KINDS = ['apartment', 'house', 'building'] as const;
 export type PropertyKind = (typeof PROPERTY_KINDS)[number];
 
 export const PROPERTY_KIND_LABEL: Record<PropertyKind, string> = {
   apartment: 'Apartamento',
   house: 'Casa',
+  building: 'Edifício',
 };
+
+/** Os tipos de unidade: o imóvel de uma pessoa (o edifício é das áreas comuns, ver docs/EDIFICIOS.md). */
+export const UNIT_KINDS = ['apartment', 'house'] as const satisfies readonly PropertyKind[];
+
+export const isBuilding = (kind: PropertyKind | string) => kind === 'building';
 
 export const CATEGORIES = {
   hydraulic: 'Hidráulica',
@@ -39,15 +45,26 @@ export interface Feature {
   hint?: string;
   /** Marcado por padrão para estes tipos de imóvel. */
   defaultFor: PropertyKind[];
+  /** Onde a característica pode ser escolhida; sem isso, só nas unidades (apartamento e casa). */
+  kinds?: PropertyKind[];
+  /** Dica no edifício, quando a da unidade não serve. */
+  buildingHint?: string;
 }
 
 /** O que pode existir no imóvel. As tarefas dependem dessas respostas. */
 export const FEATURES = [
   { key: 'water_tank', label: 'Caixa d’água própria', hint: 'Reservatório do imóvel, não o do condomínio', defaultFor: ['house'] },
-  { key: 'roof', label: 'Telhado e calhas', defaultFor: ['house'] },
-  { key: 'facade', label: 'Fachada e muros externos', hint: 'De responsabilidade sua, não do condomínio', defaultFor: ['house'] },
-  { key: 'grease_trap', label: 'Caixa de gordura', defaultFor: ['house'] },
-  { key: 'sewer_box', label: 'Caixas de inspeção de esgoto', defaultFor: ['house'] },
+  { key: 'roof', label: 'Telhado e calhas', defaultFor: ['house', 'building'], kinds: ['apartment', 'house', 'building'], buildingHint: 'Cobertura, calhas e rufos do prédio' },
+  {
+    key: 'facade',
+    label: 'Fachada e muros externos',
+    hint: 'De responsabilidade sua, não do condomínio',
+    buildingHint: 'Revestimentos, juntas e muros do condomínio',
+    defaultFor: ['house', 'building'],
+    kinds: ['apartment', 'house', 'building'],
+  },
+  { key: 'grease_trap', label: 'Caixa de gordura', defaultFor: ['house'], kinds: ['apartment', 'house', 'building'], buildingHint: 'As caixas coletivas do prédio' },
+  { key: 'sewer_box', label: 'Caixas de inspeção de esgoto', defaultFor: ['house'], kinds: ['apartment', 'house', 'building'] },
   { key: 'air_conditioning', label: 'Ar-condicionado', defaultFor: [] },
   { key: 'gas_heater', label: 'Aquecedor a gás', defaultFor: [] },
   { key: 'gas', label: 'Gás encanado ou botijão', defaultFor: ['apartment', 'house'] },
@@ -55,15 +72,23 @@ export const FEATURES = [
   { key: 'electric_heater', label: 'Boiler ou aquecedor elétrico de acumulação', defaultFor: [] },
   { key: 'water_filter', label: 'Filtro ou purificador de água', defaultFor: [] },
   { key: 'pressure_pump', label: 'Pressurizador ou bomba d’água', defaultFor: [] },
-  { key: 'pool', label: 'Piscina', defaultFor: [] },
+  { key: 'pool', label: 'Piscina', defaultFor: [], kinds: ['apartment', 'house', 'building'] },
   { key: 'jacuzzi', label: 'Banheira de hidromassagem', defaultFor: [] },
-  { key: 'electric_gate', label: 'Portão eletrônico', defaultFor: [] },
+  { key: 'electric_gate', label: 'Portão eletrônico', defaultFor: [], kinds: ['apartment', 'house', 'building'] },
   { key: 'wood_floor', label: 'Piso de madeira (taco, assoalho)', defaultFor: [] },
   { key: 'wood_frames', label: 'Portas ou janelas de madeira externas', defaultFor: [] },
   { key: 'fireplace', label: 'Lareira ou churrasqueira com chaminé', defaultFor: [] },
-  { key: 'septic_tank', label: 'Fossa séptica', hint: 'Imóvel sem ligação à rede de esgoto', defaultFor: [] },
-  { key: 'well', label: 'Poço artesiano ou cisterna', defaultFor: [] },
-  { key: 'garden', label: 'Jardim com irrigação', defaultFor: [] },
+  { key: 'septic_tank', label: 'Fossa séptica', hint: 'Imóvel sem ligação à rede de esgoto', defaultFor: [], kinds: ['apartment', 'house', 'building'] },
+  { key: 'well', label: 'Poço artesiano ou cisterna', defaultFor: [], kinds: ['apartment', 'house', 'building'] },
+  { key: 'garden', label: 'Jardim com irrigação', defaultFor: [], kinds: ['apartment', 'house', 'building'] },
+  // --- Só no edifício (áreas comuns) ---
+  { key: 'elevator', label: 'Elevadores', defaultFor: ['building'], kinds: ['building'] },
+  { key: 'water_reservoirs', label: 'Reservatórios de água (superior e inferior)', defaultFor: ['building'], kinds: ['building'] },
+  { key: 'booster_pumps', label: 'Bombas de recalque', defaultFor: ['building'], kinds: ['building'] },
+  { key: 'spda', label: 'Para-raios (SPDA)', defaultFor: ['building'], kinds: ['building'] },
+  { key: 'fire_system', label: 'Extintores, hidrantes e alarme de incêndio', defaultFor: ['building'], kinds: ['building'] },
+  { key: 'generator', label: 'Gerador', defaultFor: [], kinds: ['building'] },
+  { key: 'gas_central', label: 'Central de gás', hint: 'Botijões ou tanque coletivos do prédio', defaultFor: [], kinds: ['building'] },
 ] as const satisfies readonly Feature[];
 
 export type FeatureKey = (typeof FEATURES)[number]['key'];
@@ -78,8 +103,15 @@ export interface TaskTemplate {
   category: Category;
   interval: { value: number; unit: IntervalUnit };
   responsible: Responsible;
-  /** Sem `feature`, vale para todo imóvel. */
+  /** Sem `feature`, vale para todo imóvel destes tipos (padrão: as unidades, apartamento e casa). */
   feature?: FeatureKey;
+  kinds?: PropertyKind[];
+  /**
+   * A periodicidade depende de lei municipal ou estadual, do Corpo de Bombeiros, da vigilância
+   * sanitária ou de norma com intervalo variável: o Zelo sugere um ponto de partida e pede para
+   * confirmar. Nunca é apresentada como prazo legal.
+   */
+  checkRules?: boolean;
 }
 
 export const TEMPLATES: readonly TaskTemplate[] = [
@@ -417,6 +449,148 @@ export const TEMPLATES: readonly TaskTemplate[] = [
     responsible: 'owner',
     feature: 'garden',
   },
+
+  // --- Edifício: áreas comuns (ver docs/EDIFICIOS.md, seção 3) ---
+  {
+    key: 'building_maintenance_program',
+    title: 'Revisar o programa de manutenção das áreas comuns',
+    description:
+      'Revise o plano, os contratos de manutenção e a previsão de gastos para a assembleia. A ABNT NBR 5674 trata da gestão da manutenção de edificações e dos registros que a comprovam.',
+    category: 'other',
+    interval: { value: 1, unit: 'year' },
+    responsible: 'professional',
+    kinds: ['building'],
+  },
+  {
+    key: 'building_inspection',
+    title: 'Inspeção predial',
+    description:
+      'Vistoria técnica do edifício por engenheiro ou arquiteto, conforme a ABNT NBR 16747. A obrigação e a periodicidade dependem da lei do município: confirme antes de seguir este intervalo.',
+    category: 'structure',
+    interval: { value: 5, unit: 'year' },
+    responsible: 'professional',
+    kinds: ['building'],
+    checkRules: true,
+  },
+  {
+    key: 'common_pest_control',
+    title: 'Controle de pragas das áreas comuns',
+    description: 'Dedetização e desratização das garagens, casas de lixo, poços e áreas técnicas, por empresa licenciada.',
+    category: 'pests',
+    interval: { value: 6, unit: 'month' },
+    responsible: 'professional',
+    kinds: ['building'],
+    checkRules: true,
+  },
+  {
+    key: 'common_electrical_panels',
+    title: 'Revisar quadros elétricos das áreas comuns',
+    description: 'Reaperto de conexões, conferência de disjuntores e DR, e busca de aquecimento nos quadros do prédio.',
+    category: 'electrical',
+    interval: { value: 1, unit: 'year' },
+    responsible: 'professional',
+    kinds: ['building'],
+  },
+  {
+    key: 'common_lighting',
+    title: 'Conferir a iluminação das áreas comuns',
+    description: 'Lâmpadas queimadas, sensores de presença e temporizadores do hall, das escadas e da garagem.',
+    category: 'electrical',
+    interval: { value: 1, unit: 'month' },
+    responsible: 'owner',
+    kinds: ['building'],
+  },
+  {
+    key: 'elevator_service',
+    title: 'Manutenção preventiva dos elevadores',
+    description:
+      'Visita da empresa conservadora, com o registro no livro ou no relatório. Muitas cidades exigem contrato de conservação e fixam a frequência: confirme a regra local e a do fabricante.',
+    category: 'security',
+    interval: { value: 1, unit: 'month' },
+    responsible: 'professional',
+    feature: 'elevator',
+    checkRules: true,
+  },
+  {
+    key: 'reservoir_cleaning',
+    title: 'Limpeza e desinfecção dos reservatórios',
+    description: 'Esvaziar, limpar e desinfetar as caixas d’água superior e inferior, por empresa especializada, com comprovante. Avise os moradores da falta d’água.',
+    category: 'hydraulic',
+    interval: { value: 6, unit: 'month' },
+    responsible: 'professional',
+    feature: 'water_reservoirs',
+    checkRules: true,
+  },
+  {
+    key: 'water_potability',
+    title: 'Análise de potabilidade da água',
+    description: 'Coleta e exame em laboratório da água dos reservatórios, de preferência depois da limpeza.',
+    category: 'hydraulic',
+    interval: { value: 6, unit: 'month' },
+    responsible: 'professional',
+    feature: 'water_reservoirs',
+    checkRules: true,
+  },
+  {
+    key: 'booster_pumps_check',
+    title: 'Revisar e alternar as bombas de recalque',
+    description: 'Alterne a bomba principal e a reserva, confira ruídos, vazamentos e a boia automática.',
+    category: 'hydraulic',
+    interval: { value: 1, unit: 'month' },
+    responsible: 'professional',
+    feature: 'booster_pumps',
+  },
+  {
+    key: 'spda_inspection',
+    title: 'Inspeção do para-raios (SPDA) com laudo',
+    description:
+      'Inspeção e medição do sistema de proteção contra descargas atmosféricas, com laudo e ART. A ABNT NBR 5419 define intervalos conforme o tipo de estrutura: confirme com o responsável técnico.',
+    category: 'electrical',
+    interval: { value: 1, unit: 'year' },
+    responsible: 'professional',
+    feature: 'spda',
+    checkRules: true,
+  },
+  {
+    key: 'fire_equipment_inspection',
+    title: 'Inspeção de extintores, hidrantes e mangueiras',
+    description:
+      'Validade e recarga dos extintores, teste das mangueiras e conferência dos hidrantes, por empresa certificada. As exigências são do Corpo de Bombeiros do estado e das normas aplicáveis.',
+    category: 'security',
+    interval: { value: 1, unit: 'year' },
+    responsible: 'professional',
+    feature: 'fire_system',
+    checkRules: true,
+  },
+  {
+    key: 'emergency_lights_test',
+    title: 'Testar iluminação de emergência e alarme de incêndio',
+    description: 'Acione o teste das luminárias de emergência e da central de alarme, e anote o que falhou.',
+    category: 'security',
+    interval: { value: 1, unit: 'month' },
+    responsible: 'owner',
+    feature: 'fire_system',
+    checkRules: true,
+  },
+  {
+    key: 'generator_test',
+    title: 'Testar o gerador em carga',
+    description: 'Partida e funcionamento com carga por alguns minutos, nível de combustível, óleo e bateria.',
+    category: 'electrical',
+    interval: { value: 1, unit: 'month' },
+    responsible: 'professional',
+    feature: 'generator',
+  },
+  {
+    key: 'gas_central_inspection',
+    title: 'Inspeção da central de gás e teste de estanqueidade',
+    description: 'Por empresa habilitada ou pela distribuidora: válvulas, reguladores, tubulação e ventilação do abrigo.',
+    category: 'gas',
+    interval: { value: 1, unit: 'year' },
+    responsible: 'professional',
+    feature: 'gas_central',
+    checkRules: true,
+  },
 ];
 
 const TEMPLATES_BY_KEY = new Map(TEMPLATES.map((t) => [t.key, t]));
@@ -429,8 +603,21 @@ export function defaultFeatures(kind: PropertyKind): FeatureKey[] {
   return FEATURES.filter((f) => (f.defaultFor as readonly PropertyKind[]).includes(kind)).map((f) => f.key);
 }
 
-/** Tarefas do catálogo que se aplicam a um imóvel com estas características. */
-export function templatesFor(features: readonly string[]): TaskTemplate[] {
-  const set = new Set(features);
-  return TEMPLATES.filter((t) => !t.feature || set.has(t.feature));
+/** As características que se escolhem neste tipo de imóvel. */
+export function featuresFor(kind: PropertyKind): readonly Feature[] {
+  return FEATURES.filter((f) => ((f as Feature).kinds ?? UNIT_KINDS).includes(kind as never));
+}
+
+export function featureHint(f: Feature, kind: PropertyKind): string | undefined {
+  return kind === 'building' ? (f.buildingHint ?? (f.kinds ? f.hint : undefined)) : f.hint;
+}
+
+/**
+ * Tarefas do catálogo que se aplicam a um imóvel deste tipo com estas características. Uma
+ * característica que não existe no tipo (ex.: "elevadores" numa casa) não conta.
+ */
+export function templatesFor(kind: PropertyKind, features: readonly string[]): TaskTemplate[] {
+  const allowed = new Set(featuresFor(kind).map((f) => f.key as string));
+  const set = new Set(features.filter((f) => allowed.has(f)));
+  return TEMPLATES.filter((t) => (t.feature ? set.has(t.feature) : (t.kinds ?? UNIT_KINDS).includes(kind as never)));
 }

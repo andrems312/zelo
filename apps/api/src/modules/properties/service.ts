@@ -63,7 +63,7 @@ export function toTask(row: MaintenanceTaskRow, today: IsoDate): MaintenanceTask
 /** Cria as tarefas do catálogo que ainda não existem no imóvel (útil ao criar e ao marcar novas características). */
 export async function addCatalogTasks(
   tx: Tx | Db,
-  property: Pick<Property, 'id' | 'features' | 'handoverDate' | 'state'>,
+  property: Pick<Property, 'id' | 'kind' | 'features' | 'handoverDate' | 'state'>,
   today: IsoDate,
 ) {
   const existing = await tx
@@ -71,7 +71,7 @@ export async function addCatalogTasks(
     .from(maintenanceTasks)
     .where(and(eq(maintenanceTasks.propertyId, property.id), isNotNull(maintenanceTasks.templateKey)));
   const have = new Set(existing.map((r) => r.key));
-  const missing = templatesFor(property.features).filter((t) => !have.has(t.key));
+  const missing = templatesFor(property.kind, property.features).filter((t) => !have.has(t.key));
   if (missing.length === 0) return 0;
 
   const plan = buildInitialPlan(missing, today, property.handoverDate, property.state);
@@ -102,8 +102,8 @@ export async function addCatalogTasks(
  * mudança: uma tarefa que a pessoa pausou à mão continua pausada.
  */
 export async function syncFeatureTasks(tx: Tx, property: Property, today: IsoDate, previousFeatures: readonly string[]) {
-  const applicable = new Set(templatesFor(property.features).map((t) => t.key));
-  const wasApplicable = new Set(templatesFor(previousFeatures).map((t) => t.key));
+  const applicable = new Set(templatesFor(property.kind, property.features).map((t) => t.key));
+  const wasApplicable = new Set(templatesFor(property.kind, previousFeatures).map((t) => t.key));
   const catalogTasks = await tx
     .select({ id: maintenanceTasks.id, key: maintenanceTasks.templateKey, active: maintenanceTasks.active })
     .from(maintenanceTasks)

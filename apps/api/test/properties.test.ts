@@ -31,7 +31,7 @@ describe('imóveis', () => {
   it('cria o imóvel já com o plano de manutenção do catálogo', async () => {
     const c = await owner();
     const property = await createHouse(c);
-    const expected = templatesFor(defaultFeatures('house')).length;
+    const expected = templatesFor('house', defaultFeatures('house')).length;
     expect(property.stats.total).toBe(expected);
     expect(property.stats.overdue).toBe(0);
 

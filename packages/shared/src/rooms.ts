@@ -19,6 +19,9 @@ export const ROOM_KINDS = {
   outdoor: 'Área externa e jardim',
   roof: 'Telhado e fachada',
   technical: 'Área técnica',
+  /** Áreas comuns do edifício. */
+  hall: 'Portaria, hall e circulação',
+  leisure: 'Lazer (salão, piscina, academia)',
   other: 'Outro',
 } as const;
 export type RoomKind = keyof typeof ROOM_KINDS;
@@ -79,6 +82,20 @@ export interface SuggestedRoom {
 /** Ponto de partida para quem cadastra o imóvel: a pessoa escolhe quais ficam. */
 export function suggestedRooms(kind: PropertyKind, features: readonly FeatureKey[] = []): SuggestedRoom[] {
   const has = (f: FeatureKey) => features.includes(f);
+  if (kind === 'building') {
+    const common: SuggestedRoom[] = [
+      { name: 'Portaria e hall', kind: 'hall' },
+      { name: 'Escadas e corredores', kind: 'hall' },
+      { name: 'Garagem', kind: 'garage' },
+      { name: 'Salão de festas', kind: 'leisure' },
+      { name: 'Casa de máquinas e bombas', kind: 'technical' },
+    ];
+    if (has('water_reservoirs')) common.push({ name: 'Barrilete e reservatórios', kind: 'technical' });
+    if (has('roof') || has('facade')) common.push({ name: 'Cobertura e fachada', kind: 'roof' });
+    if (has('pool')) common.push({ name: 'Piscina', kind: 'leisure' });
+    if (has('garden')) common.push({ name: 'Jardins', kind: 'outdoor' });
+    return common;
+  }
   const rooms: SuggestedRoom[] = [
     { name: 'Sala', kind: 'living' },
     { name: 'Cozinha', kind: 'kitchen' },

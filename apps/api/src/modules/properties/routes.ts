@@ -75,6 +75,15 @@ export const propertyRoutes: FastifyPluginAsyncZod = async (app) => {
     const today = todayIn(user.timezone);
     await requirePermission(db, user.id, req.params.id, 'property.edit');
     const input = req.body;
+    if (input.kind !== undefined) {
+      const [current] = await db.select({ kind: properties.kind }).from(properties).where(eq(properties.id, req.params.id));
+      // Edifício e unidade têm catálogos, papéis e regras diferentes: não se troca um pelo outro.
+      if (current && (current.kind === 'building') !== (input.kind === 'building')) {
+        throw new AppError('VALIDATION_ERROR', 'Um edifício não vira unidade, nem o contrário. Cadastre um imóvel novo.', {
+          kind: 'Não dá para mudar entre edifício e unidade.',
+        });
+      }
+    }
 
     await db.transaction(async (tx) => {
       const [before] = await tx

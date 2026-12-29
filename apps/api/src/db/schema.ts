@@ -148,7 +148,7 @@ export const auditEvents = pgTable(
 // Imóveis e plano de manutenção
 // ---------------------------------------------------------------------------
 
-export const propertyKind = pgEnum('property_kind', ['apartment', 'house']);
+export const propertyKind = pgEnum('property_kind', ['apartment', 'house', 'building']);
 export const memberRole = pgEnum('member_role', ['owner', 'editor', 'viewer', 'tenant', 'professional']);
 export const intervalUnit = pgEnum('interval_unit', ['week', 'month', 'year']);
 export const responsible = pgEnum('task_responsible', ['owner', 'professional']);
@@ -402,6 +402,8 @@ export const propertyDocuments = pgTable(
     issuedOn: date({ mode: 'string' }),
     expiresOn: date({ mode: 'string' }),
     notes: text(),
+    /** Só no edifício: aparece no painel dos moradores das unidades ligadas. */
+    residentsVisible: boolean().notNull().default(false),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     archivedAt: timestamp({ withTimezone: true }),
     ...timestamps,
@@ -590,6 +592,8 @@ export const issues = pgTable(
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'set null' }),
     resolvedAt: timestamp({ withTimezone: true }),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /** Aberta por um morador, pelo painel do edifício na unidade dele: a gestão vê a unidade. */
+    buildingUnitId: uuid().references((): AnyPgColumn => buildingUnits.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (t) => [
@@ -1411,4 +1415,37 @@ export const constructionWarrantyTasks = pgTable(
       .references(() => maintenanceTasks.id, { onDelete: 'cascade' }),
   },
   (t) => [primaryKey({ columns: [t.warrantyId, t.taskId] }), index('construction_warranty_tasks_task_idx').on(t.taskId)],
+);
+
+/**
+ * Unidades de um edifício (docs/EDIFICIOS.md). A gestão vê só rótulo, bloco, andar e se está
+ * ligada; nada do imóvel ligado. O vínculo é da unidade, não da pessoa: na venda, quem compra
+ * passa a ver o painel do edifício e quem vendeu deixa de ver.
+ */
+export const buildingUnits = pgTable(
+  'building_units',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    buildingId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    label: text().notNull(),
+    block: text(),
+    floor: text(),
+    /** O imóvel da unidade no Zelo, quando o dono ligou. Apagado de vez, o vínculo se desfaz. */
+    unitPropertyId: uuid().references(() => properties.id, { onDelete: 'set null' }),
+    linkedAt: timestamp({ withTimezone: true }),
+    linkedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /** SHA-256 do código de ligação de uso único; o código em si nunca é guardado. */
+    linkCodeHash: text(),
+    linkCodeCreatedAt: timestamp({ withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index('building_units_building_idx').on(t.buildingId),
+    uniqueIndex('building_units_name_uq').on(t.buildingId, sql`coalesce(lower(${t.block}), '')`, sql`lower(${t.label})`),
+    // Um imóvel fica ligado a um único edifício.
+    uniqueIndex('building_units_unit_property_uq').on(t.unitPropertyId).where(sql`${t.unitPropertyId} is not null`),
+    uniqueIndex('building_units_code_uq').on(t.linkCodeHash).where(sql`${t.linkCodeHash} is not null`),
+  ],
 );

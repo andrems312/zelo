@@ -38,7 +38,10 @@ export type AuditAction =
   | 'ai_consent_given'
   | 'ai_consent_revoked'
   | 'import_committed'
-  | 'import_undone';
+  | 'import_undone'
+  | 'building_unit_linked'
+  | 'building_unit_unlinked'
+  | 'building_manager_changed';
 
 export async function audit(
   db: Db,

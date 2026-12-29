@@ -108,6 +108,8 @@ export const DEFAULT_CHECKLIST: Record<RoomKind, string[]> = {
   outdoor: ['Piso', 'Muros e grades', 'Portão', 'Jardim', 'Iluminação'],
   roof: ['Telhado', 'Calhas e rufos', 'Fachada'],
   technical: ['Quadro de luz', 'Medidores', 'Aquecedor', 'Caixa d’água'],
+  hall: ['Piso', 'Paredes e pintura', 'Portas e fechaduras', 'Iluminação', 'Iluminação de emergência', 'Extintores e sinalização'],
+  leisure: [...BASE, 'Equipamentos', 'Mobiliário'],
   other: BASE,
 };
 /** Itens do imóvel como um todo, fora dos ambientes. */

@@ -45,6 +45,7 @@ import {
 } from '../../lib/email-templates';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
+import { isBuildingProperty } from '../buildings/service';
 import { ownershipHistory } from './ownership';
 import { toProfessionalCard } from '../professionals/service';
 import { handoverCounts, transferAttempts, transferPreparation, usableDossier } from './transfer';
@@ -341,6 +342,9 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         const { user } = currentAuth(req);
         const propertyId = req.params.id;
         await requirePermission(db, user.id, propertyId, 'transfer.manage');
+        if (await isBuildingProperty(db, propertyId)) {
+          throw new AppError('VALIDATION_ERROR', 'O edifício não é vendido no Zelo. Para trocar o síndico, use "Passar a gestão".');
+        }
         if (req.body.email === user.email) {
           throw new AppError('VALIDATION_ERROR', 'Você já é o proprietário.', {
             email: 'Informe o e-mail da conta de quem vai receber o imóvel.',

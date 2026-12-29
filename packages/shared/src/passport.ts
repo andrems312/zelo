@@ -76,6 +76,11 @@ export const ESSENTIAL_DOCUMENTS: Record<PropertyKind, EssentialDocument[]> = {
     { key: 'owner_manual', label: 'Manual do proprietário', types: ['owner_manual'] },
     { key: 'condominium', label: 'Convenção do condomínio', types: ['condominium'] },
   ],
+  building: [
+    { key: 'condominium', label: 'Convenção do condomínio', types: ['condominium'] },
+    { key: 'owner_manual', label: 'Manual de uso e manutenção do edifício', types: ['owner_manual'] },
+    { key: 'fire_certificate', label: 'AVCB ou CLCB', types: ['fire_certificate'] },
+  ],
 };
 
 export interface PassportInput {
@@ -143,7 +148,7 @@ export function passportScore(input: PassportInput): PassportSummary {
     const fresh = on !== null && on >= addMonths(input.today, -PASSPORT_CONFIRMATION_MONTHS);
     items.push({
       key: 'data_confirmed',
-      label: 'Dados conferidos pelo proprietário',
+      label: input.kind === 'building' ? 'Dados conferidos pelo síndico' : 'Dados conferidos pelo proprietário',
       score: fresh ? 1 : on ? 0.5 : 0,
       missing: fresh ? null : on ? 'Conferidos há mais de um ano: confira de novo.' : 'Confira os dados do imóvel e confirme.',
       target: 'sobre',
@@ -154,7 +159,7 @@ export function passportScore(input: PassportInput): PassportSummary {
   if (input.rooms !== undefined) {
     items.push({
       key: 'rooms',
-      label: 'Ambientes cadastrados',
+      label: input.kind === 'building' ? 'Áreas comuns cadastradas' : 'Ambientes cadastrados',
       score: input.rooms > 0 ? 1 : 0,
       missing: input.rooms > 0 ? null : 'Cadastre os ambientes: sala, cozinha, banheiros…',
       target: 'ambientes',

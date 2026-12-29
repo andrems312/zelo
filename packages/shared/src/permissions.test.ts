@@ -45,12 +45,23 @@ const MINIMUM: Record<Permission, MemberRole | null> = {
   'members.manage': 'owner',
   'ownership.view': 'viewer',
   'transfer.manage': 'owner',
+  'building.view': 'viewer',
+  'building.link': 'owner',
 };
 
 const RANK: Record<string, number> = { viewer: 1, editor: 2, owner: 3 };
 const ROLES: MemberRole[] = ['viewer', 'editor', 'owner'];
 
-const TENANT: Permission[] = ['property.view', 'rooms.view', 'equipment.view', 'files.view', 'files.edit', 'issues.report', 'tenancy.view'];
+const TENANT: Permission[] = [
+  'property.view',
+  'rooms.view',
+  'equipment.view',
+  'files.view',
+  'files.edit',
+  'issues.report',
+  'tenancy.view',
+  'building.view',
+];
 
 /** O que o profissional NÃO pode, entre o que o editor pode: o dinheiro, os seguros e a locação do dono. */
 const PROFESSIONAL_DENIED: Permission[] = [
@@ -64,6 +75,8 @@ const PROFESSIONAL_DENIED: Permission[] = [
   'leases.edit',
   'members.view',
   'ownership.view',
+  // O painel do edifício é para quem mora ou é dono da unidade.
+  'building.view',
 ];
 
 describe('permissões', () => {
