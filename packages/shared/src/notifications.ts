@@ -16,6 +16,8 @@ export const NOTIFICATION_KINDS = [
   'issue_awaiting_approval',
   'issue_scheduled',
   'issue_update',
+  'bill_due_soon',
+  'bill_overdue',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -24,6 +26,7 @@ export const NOTIFICATION_CATEGORIES = {
   requests: 'Solicitações',
   warranty: 'Garantias',
   documents: 'Documentos',
+  finance: 'Contas',
 } as const;
 export type NotificationCategory = keyof typeof NOTIFICATION_CATEGORIES;
 
@@ -36,6 +39,8 @@ export const NOTIFICATION_KIND_CATEGORY: Record<NotificationKind, NotificationCa
   issue_awaiting_approval: 'requests',
   issue_scheduled: 'requests',
   issue_update: 'requests',
+  bill_due_soon: 'finance',
+  bill_overdue: 'finance',
 };
 
 export function kindsOf(category: NotificationCategory): NotificationKind[] {
@@ -49,6 +54,8 @@ export const EMAIL_NOTIFICATION_KINDS = [
   'warranty_expiring',
   'document_expiring',
   'document_expired',
+  'bill_due_soon',
+  'bill_overdue',
 ] as const satisfies readonly NotificationKind[];
 
 /** Antecedência do aviso de visita ou serviço marcado numa solicitação. */
@@ -75,6 +82,7 @@ export interface AppNotification {
   recordId: string | null;
   documentId: string | null;
   issueId: string | null;
+  expenseId: string | null;
   propertyId: string;
   propertyName: string;
   /** Nome do assunto (a tarefa, o documento, a solicitação...). */
@@ -131,6 +139,18 @@ export function describeNotification(
         headline: `Serviço marcado: ${n.title}`,
         detail: n.dueDate === today ? 'É hoje.' : n.dueDate === addDays(today, 1) ? 'É amanhã.' : `Marcado para ${day(n.dueDate)}.`,
         urgent: n.dueDate <= addDays(today, 1) || highPriority,
+      };
+    case 'bill_due_soon':
+      return {
+        headline: `Conta a pagar: ${n.title}`,
+        detail: [money(d.amountCents), n.dueDate === today ? 'Vence hoje.' : `Vence em ${day(n.dueDate)}.`].filter(Boolean).join(' · '),
+        urgent: n.dueDate <= addDays(today, 1),
+      };
+    case 'bill_overdue':
+      return {
+        headline: `Conta atrasada: ${n.title}`,
+        detail: [money(d.amountCents), `Venceu em ${day(n.dueDate)}. Já pagou? Marque como paga.`].filter(Boolean).join(' · '),
+        urgent: true,
       };
     case 'issue_update':
       return { headline: issueUpdateHeadline(who, d, n.title), detail: issueUpdateDetail(d), urgent: highPriority && d.action === 'created' };

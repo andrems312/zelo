@@ -661,9 +661,11 @@ describe('gastos', () => {
     expect(csv.headers['content-type']).toContain('text/csv');
     expect(csv.headers['content-disposition']).toContain('zelo-gastos-casa-da-praia.csv');
     const lines = csv.body.replace(/^﻿/, '').trim().split('\r\n');
-    expect(lines[0]).toBe('Data;Serviço;Categoria;Prestador;Valor (R$);Tipo;Garantia até;Selo nº');
+    expect(lines[0]).toBe('Data;Descrição;Origem;Categoria;Área do serviço;Prestador;Valor (R$);Situação;Tipo;Garantia até;Selo nº');
     expect(lines).toHaveLength(5); // cabeçalho + 4 (o anulado fica de fora)
-    expect(csv.body).toContain('02/07/2025;Troca do disjuntor;Elétrica;Elétrica Silva;350,00;Corretiva / avulsa');
+    expect(csv.body).toContain(
+      '02/07/2025;Troca do disjuntor;Serviço (histórico);Manutenção e consertos;Elétrica;Elétrica Silva;350,00;Pago;Corretiva / avulsa',
+    );
     // Fórmulas viram texto.
     expect(csv.body).toContain(`"'=HYPERLINK(""x"")"`);
   });

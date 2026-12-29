@@ -11,6 +11,7 @@ import {
 } from '@zelo/shared';
 import {
   equipment,
+  expenses,
   issues,
   maintenanceTasks,
   notifications,
@@ -68,6 +69,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
         recordId: notifications.recordId,
         documentId: notifications.documentId,
         issueId: notifications.issueId,
+        expenseId: notifications.expenseId,
         propertyId: notifications.propertyId,
         propertyName: properties.name,
         title: subjectTitle,
@@ -83,6 +85,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       .leftJoin(serviceRecords, eq(serviceRecords.id, notifications.recordId))
       .leftJoin(propertyDocuments, eq(propertyDocuments.id, notifications.documentId))
       .leftJoin(issues, eq(issues.id, notifications.issueId))
+      .leftJoin(expenses, eq(expenses.id, notifications.expenseId))
       .where(
         and(
           visible(user.id),

@@ -185,6 +185,12 @@ export interface TrashedProperty {
   memberCount: number;
 }
 
+export const costCentsSchema = z
+  .number({ error: 'Informe um valor válido.' })
+  .int('Informe um valor válido.')
+  .min(0, 'O valor não pode ser negativo.')
+  .max(1_000_000_000, 'Valor alto demais.');
+
 const intervalUnits = ['week', 'month', 'year'] as const satisfies readonly IntervalUnit[];
 
 export const taskInput = z.object({
@@ -203,6 +209,8 @@ export const taskInput = z.object({
     .max(120, 'Use no máximo 120.'),
   intervalUnit: z.enum(intervalUnits),
   nextDueDate: isoDateSchema,
+  /** Quanto costuma custar cada vez: usado na previsão de gastos. */
+  estimatedCostCents: costCentsSchema.nullable().optional(),
 });
 export type TaskInput = z.input<typeof taskInput>;
 
@@ -210,11 +218,6 @@ export const updateTaskInput = patchSchema(taskInput).extend({ active: z.boolean
 export type UpdateTaskInput = z.input<typeof updateTaskInput>;
 
 /** Valor em centavos (inteiro), para nunca somar dinheiro com ponto flutuante. */
-export const costCentsSchema = z
-  .number({ error: 'Informe um valor válido.' })
-  .int('Informe um valor válido.')
-  .min(0, 'O valor não pode ser negativo.')
-  .max(1_000_000_000, 'Valor alto demais.');
 
 /** Detalhes do serviço que acompanham a conclusão de uma tarefa (todos opcionais). */
 export const serviceDetailsInput = z.object({
@@ -271,6 +274,7 @@ export interface MaintenanceTask {
   intervalUnit: IntervalUnit;
   nextDueDate: IsoDate;
   lastDoneOn: IsoDate | null;
+  estimatedCostCents: number | null;
   active: boolean;
   status: TaskStatus;
 }

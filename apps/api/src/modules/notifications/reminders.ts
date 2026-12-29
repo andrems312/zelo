@@ -4,6 +4,8 @@ import {
   DOCUMENT_EXPIRED_NOTICE_DAYS,
   EMAIL_NOTIFICATION_KINDS,
   DOCUMENT_REMIND_DAYS,
+  BILL_OVERDUE_NOTICE_DAYS,
+  BILL_REMIND_DAYS,
   todayIn,
   WARRANTY_REMIND_DAYS,
   type IsoDate,
@@ -12,8 +14,10 @@ import type { Config } from '../../config';
 import type { Db } from '../../db/client';
 import {
   equipment,
+  expenses,
   issues,
   maintenanceTasks,
+  recurringExpenses,
   notifications,
   properties,
   propertyDocuments,
@@ -25,6 +29,7 @@ import { remindersDigestMessage, type DigestItem } from '../../lib/email-templat
 import type { Mailer } from '../../lib/mailer';
 import { issueAlertCandidates } from './issue-alerts';
 import { activeMember } from '../../lib/access';
+import { currentPeriodExpense, materializeBills } from '../finance/service';
 
 /** Antecedência do primeiro aviso. */
 export const REMIND_DAYS_BEFORE = 7;
@@ -73,6 +78,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
 
   rows.push(...(await warrantyCandidates(db, now)));
   rows.push(...(await documentCandidates(db, now)));
+  rows.push(...(await billCandidates(db, now)));
   // Solicitações esperando decisão de orçamento e com serviço marcado para os próximos dias.
   rows.push(...(await issueAlertCandidates(db, now)));
 
@@ -93,7 +99,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
 type NewNotification = typeof notifications.$inferInsert;
 
 /** Nome do assunto do aviso; usado com os leftJoins de tarefa, equipamento, serviço, documento e solicitação. */
-export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title})`;
+export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title})`;
 
 /** Garantias (de equipamentos e de serviços não anulados) que acabam nos próximos 30 dias. */
 async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
@@ -193,6 +199,54 @@ async function documentCandidates(db: Db, now: Date): Promise<NewNotification[]>
   });
 }
 
+/**
+ * Contas não pagas: avisa quem pode pagá-las (proprietário e editores) alguns dias antes do
+ * vencimento (o prazo da recorrência, ou 3 dias) e de novo quando atrasam, por até 30 dias.
+ * Antes de avisar, gera as contas das recorrências que entraram no horizonte.
+ */
+async function billCandidates(db: Db, now: Date): Promise<NewNotification[]> {
+  const utcToday = todayIn('UTC', now);
+  await materializeBills(db, utcToday);
+  const bills = await db
+    .select({
+      userId: users.id,
+      timezone: users.timezone,
+      propertyId: expenses.propertyId,
+      expenseId: expenses.id,
+      dueOn: expenses.dueOn,
+      amountCents: expenses.amountCents,
+      remindDays: recurringExpenses.remindDays,
+    })
+    .from(expenses)
+    .leftJoin(recurringExpenses, eq(recurringExpenses.id, expenses.recurringId))
+    .innerJoin(
+      propertyMembers,
+      and(eq(propertyMembers.propertyId, expenses.propertyId), activeMember(), inArray(propertyMembers.role, ['owner', 'editor'])),
+    )
+    .innerJoin(users, eq(users.id, propertyMembers.userId))
+    .where(
+      and(
+        isNull(expenses.paidOn),
+        currentPeriodExpense,
+        gte(expenses.dueOn, addDays(utcToday, -BILL_OVERDUE_NOTICE_DAYS - 1)),
+        lte(expenses.dueOn, addDays(utcToday, 31)),
+      ),
+    );
+  return bills.flatMap((b): NewNotification[] => {
+    const today = todayIn(b.timezone, now);
+    const base = {
+      userId: b.userId,
+      propertyId: b.propertyId,
+      subjectId: b.expenseId,
+      expenseId: b.expenseId,
+      dueDate: b.dueOn,
+      data: { amountCents: b.amountCents },
+    };
+    if (b.dueOn < today) return b.dueOn >= addDays(today, -BILL_OVERDUE_NOTICE_DAYS) ? [{ ...base, kind: 'bill_overdue' }] : [];
+    return b.dueOn <= addDays(today, b.remindDays ?? BILL_REMIND_DAYS) ? [{ ...base, kind: 'bill_due_soon' }] : [];
+  });
+}
+
 /** Envia um e-mail por pessoa com os avisos ainda não enviados. */
 async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; config: Config }) {
   const pending = await db
@@ -213,6 +267,7 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
     .leftJoin(serviceRecords, eq(serviceRecords.id, notifications.recordId))
     .leftJoin(propertyDocuments, eq(propertyDocuments.id, notifications.documentId))
     .leftJoin(issues, eq(issues.id, notifications.issueId))
+    .leftJoin(expenses, eq(expenses.id, notifications.expenseId))
     .innerJoin(properties, eq(properties.id, notifications.propertyId))
     .where(
       and(
@@ -221,6 +276,8 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
         inArray(notifications.kind, [...EMAIL_NOTIFICATION_KINDS]),
         // Documento arquivado antes do e-mail sair: o aviso perdeu o sentido.
         isNull(propertyDocuments.archivedAt),
+        // Conta paga antes do e-mail sair: o aviso perdeu o sentido.
+        isNull(expenses.paidOn),
         isNull(notifications.readAt),
         eq(users.emailReminders, true),
         sql`${users.emailVerifiedAt} is not null`,

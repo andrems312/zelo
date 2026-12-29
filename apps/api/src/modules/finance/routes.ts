@@ -1,10 +1,11 @@
 import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { CATEGORIES, type Category, type FinanceSummary } from '@zelo/shared';
+import { CATEGORIES, FINANCE_CATEGORIES, todayIn, type Category, type FinanceSummary } from '@zelo/shared';
 import { properties, serviceRecords } from '../../db/schema';
 import { requirePermission } from '../../lib/access';
 import { currentAuth, requireAuth } from '../../plugins/auth';
+import { ledger } from './service';
 
 const params = z.object({ id: z.uuid() });
 const query = z.object({ year: z.coerce.number().int().min(1900).max(2200).optional() });
@@ -125,7 +126,14 @@ export const financeRoutes: FastifyPluginAsyncZod = async (app) => {
     };
   });
 
-  /** Planilha dos serviços (separador ";" e vírgula decimal, como o Excel em português espera). */
+  /** Todos os lançamentos do ano (ou de sempre), sem duplicar: serviços com valor e despesas. */
+  app.get('/properties/:id/finance/entries', { schema: { params, querystring: query } }, async (req) => {
+    const { user } = currentAuth(req);
+    await requirePermission(db, user.id, req.params.id, 'finance.view');
+    return { entries: await ledger(db, req.params.id, req.query.year ?? null, todayIn(user.timezone)) };
+  });
+
+  /** Planilha dos lançamentos (separador ";" e vírgula decimal, como o Excel em português espera). */
   app.get(
     '/properties/:id/finance/export.csv',
     { schema: { params, querystring: query }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
@@ -135,48 +143,32 @@ export const financeRoutes: FastifyPluginAsyncZod = async (app) => {
       await requirePermission(db, user.id, propertyId, 'finance.view');
       const year = req.query.year;
       const property = await db.query.properties.findFirst({ where: eq(properties.id, propertyId) });
+      const entries = (await ledger(db, propertyId, year ?? null, todayIn(user.timezone), { unpriced: true })).reverse();
 
-      const rows = await db
-        .select({
-          performedOn: serviceRecords.performedOn,
-          title: serviceRecords.title,
-          category: serviceRecords.category,
-          providerName: serviceRecords.providerName,
-          costCents: serviceRecords.costCents,
-          preventive: isPreventive,
-          warrantyUntil: serviceRecords.warrantyUntil,
-          sealSeq: serviceRecords.sealSeq,
-        })
-        .from(serviceRecords)
-        .where(
-          and(
-            eq(serviceRecords.propertyId, propertyId),
-            isNull(serviceRecords.voidedAt),
-            year ? sql`${yearOf} = ${year}` : undefined,
-          ),
-        )
-        .orderBy(asc(serviceRecords.performedOn), asc(serviceRecords.createdAt));
-
-      const header = ['Data', 'Serviço', 'Categoria', 'Prestador', 'Valor (R$)', 'Tipo', 'Garantia até', 'Selo nº'];
-      const lines = rows.map((r) =>
+      const STATUS = { paid: 'Pago', pending: 'A pagar', overdue: 'Atrasado' } as const;
+      const header = ['Data', 'Descrição', 'Origem', 'Categoria', 'Área do serviço', 'Prestador', 'Valor (R$)', 'Situação', 'Tipo', 'Garantia até', 'Selo nº'];
+      const lines = entries.map((e) =>
         [
-          brDate(r.performedOn),
-          r.title,
-          CATEGORIES[r.category as Category] ?? r.category,
-          r.providerName,
-          r.costCents === null ? '' : (r.costCents / 100).toFixed(2).replace('.', ','),
-          r.preventive ? 'Preventiva (plano)' : 'Corretiva / avulsa',
-          r.warrantyUntil ? brDate(r.warrantyUntil) : '',
-          r.sealSeq ?? '',
+          brDate(e.date),
+          e.title,
+          e.source === 'service' ? 'Serviço (histórico)' : e.recurring ? 'Conta recorrente' : 'Despesa',
+          FINANCE_CATEGORIES[e.category],
+          e.serviceCategory ? CATEGORIES[e.serviceCategory] : '',
+          e.providerName,
+          e.cents === null ? '' : (e.cents / 100).toFixed(2).replace('.', ','),
+          e.cents === null ? '' : STATUS[e.status],
+          e.source === 'service' ? (e.planned ? 'Preventiva (plano)' : 'Corretiva / avulsa') : '',
+          e.warrantyUntil ? brDate(e.warrantyUntil) : '',
+          e.sealSeq ?? '',
         ]
           .map(csvCell)
           .join(';'),
       );
       // BOM no início: o Excel reconhece o UTF-8 e mostra os acentos certos.
-      const csv = `﻿${[header.join(';'), ...lines].join('\r\n')}\r\n`;
+      const csv = `\uFEFF${[header.join(';'), ...lines].join('\r\n')}\r\n`;
       const slug = (property?.name ?? 'imovel')
         .normalize('NFD')
-        .replace(/[̀-ͯ]/g, '')
+        .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^A-Za-z0-9]+/g, '-')
         .replace(/^-|-$/g, '')
         .toLowerCase()

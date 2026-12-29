@@ -101,6 +101,18 @@ describe('matriz de autorização', async () => {
       .document.id;
     const issueId = (await owner.post(`/api/properties/${propertyId}/issues`, { title: 'Vazamento' })).json().issue.id;
     const roomId = (await owner.post(`/api/properties/${propertyId}/rooms`, { name: 'Cozinha', kind: 'kitchen' })).json().room.id;
+    const expenseId = (
+      await owner.post(`/api/properties/${propertyId}/expenses`, { title: 'IPTU', category: 'tax', amountCents: 100, dueOn: '2030-01-10' })
+    ).json().expense.id;
+    const recurringId = (
+      await owner.post(`/api/properties/${propertyId}/recurring-expenses`, {
+        title: 'Condomínio',
+        category: 'condo',
+        amountCents: 100,
+        intervalMonths: 1,
+        firstDueOn: '2030-01-10',
+      })
+    ).json().recurring.id;
     await sealPendingRecords(t.db, 0);
     const dossierId = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier.id;
     const inviteId = (await owner.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).json()
@@ -116,6 +128,8 @@ describe('matriz de autorização', async () => {
       documents: documentId,
       issues: issueId,
       rooms: roomId,
+      expenses: expenseId,
+      'recurring-expenses': recurringId,
       dossiers: dossierId,
       invites: inviteId,
     };

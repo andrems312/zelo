@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { BellRing, CheckCheck, ClipboardList, FileText, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
+import { BellRing, CheckCheck, ClipboardList, FileText, ReceiptText, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
 import {
   NOTIFICATION_CATEGORIES,
   addDays,
@@ -35,6 +35,7 @@ const CATEGORY_ICON: Record<NotificationCategory, LucideIcon> = {
   requests: ClipboardList,
   warranty: ShieldCheck,
   documents: FileText,
+  finance: ReceiptText,
 };
 
 const PAGE = 30;
@@ -93,7 +94,7 @@ export function NotificationsPage() {
       void navigate({
         to: '/app/imoveis/$propertyId',
         params: { propertyId: n.propertyId },
-        search: { aba: n.documentId ? 'documentos' : 'equipamentos' },
+        search: { aba: n.expenseId ? 'gastos' : n.documentId ? 'documentos' : 'equipamentos' },
       });
   }
 

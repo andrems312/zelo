@@ -4,11 +4,11 @@ import { notifications } from '../../db/schema';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
-type Subject = { taskId: string } | { equipmentId: string } | { recordId: string } | { documentId: string };
+type Subject = { taskId: string } | { equipmentId: string } | { recordId: string } | { documentId: string } | { expenseId: string };
 
 /**
  * Marca como lidos os avisos pendentes que perderam o sentido (tarefa pausada, equipamento fora
- * de uso, serviço anulado, documento arquivado). Nada é apagado: o aviso continua na central,
+ * de uso, serviço anulado, documento arquivado, conta paga). Nada é apagado: o aviso continua na central,
  * como lido, para todos os membros. Com `dueDate`, só os avisos daquele vencimento.
  */
 export async function dismissNotices(db: Executor, subject: Subject, opts: { dueDate?: string | null } = {}) {
@@ -18,7 +18,8 @@ export async function dismissNotices(db: Executor, subject: Subject, opts: { due
     equipmentId: notifications.equipmentId,
     recordId: notifications.recordId,
     documentId: notifications.documentId,
-  }[key as 'taskId' | 'equipmentId' | 'recordId' | 'documentId'];
+    expenseId: notifications.expenseId,
+  }[key];
   const filters: (SQL | undefined)[] = [eq(column, id), isNull(notifications.readAt)];
   if (opts.dueDate !== undefined) {
     if (opts.dueDate === null) return;

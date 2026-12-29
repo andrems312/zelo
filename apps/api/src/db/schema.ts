@@ -197,6 +197,8 @@ export const maintenanceTasks = pgTable(
     intervalUnit: intervalUnit().notNull(),
     nextDueDate: date({ mode: 'string' }).notNull(),
     lastDoneOn: date({ mode: 'string' }),
+    /** Quanto costuma custar cada vez (previsão de gastos). Sem valor, usa a média dos últimos serviços. */
+    estimatedCostCents: integer(),
     active: boolean().notNull().default(true),
     ...timestamps,
   },
@@ -584,7 +586,84 @@ export const notificationKind = pgEnum('notification_kind', [
   'issue_awaiting_approval',
   'issue_scheduled',
   'issue_update',
+  'bill_due_soon',
+  'bill_overdue',
 ]);
+
+// ---------------------------------------------------------------------------
+// Financeiro: contas e despesas, recorrências e orçamento
+// ---------------------------------------------------------------------------
+
+/**
+ * Contas recorrentes (condomínio, IPTU parcelado, seguro). Geram contas a pagar com até 45 dias
+ * de antecedência; `materializedUntil` marca até onde já geraram, para que uma conta excluída
+ * pela pessoa não volte. As datas seguintes só aparecem na previsão.
+ */
+export const recurringExpenses = pgTable(
+  'recurring_expenses',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    title: text().notNull(),
+    category: text().notNull(),
+    amountCents: integer().notNull(),
+    intervalMonths: integer().notNull(),
+    firstDueOn: date({ mode: 'string' }).notNull(),
+    endsOn: date({ mode: 'string' }),
+    remindDays: integer().notNull().default(3),
+    notes: text(),
+    materializedUntil: date({ mode: 'string' }),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [index('recurring_expenses_property_idx').on(t.propertyId)],
+);
+
+/**
+ * Despesas e contas que não são serviços (esses ficam no histórico, com o valor pago). Sem
+ * `paidOn`, é uma conta a pagar; com, é um gasto. Valores em centavos.
+ */
+export const expenses = pgTable(
+  'expenses',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    recurringId: uuid().references(() => recurringExpenses.id, { onDelete: 'set null' }),
+    title: text().notNull(),
+    category: text().notNull(),
+    amountCents: integer().notNull(),
+    dueOn: date({ mode: 'string' }).notNull(),
+    paidOn: date({ mode: 'string' }),
+    notes: text(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('expenses_property_due_idx').on(t.propertyId, t.dueOn),
+    index('expenses_unpaid_idx').on(t.dueOn).where(sql`${t.paidOn} is null`),
+    uniqueIndex('expenses_recurring_due_unique').on(t.recurringId, t.dueOn),
+  ],
+);
+
+/** Orçamento do ano por categoria. */
+export const budgets = pgTable(
+  'budgets',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    year: integer().notNull(),
+    category: text().notNull(),
+    amountCents: integer().notNull(),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('budgets_property_year_category_unique').on(t.propertyId, t.year, t.category)],
+);
 
 /**
  * Avisos gerados pelo job diário. A chave única (usuário, assunto, tipo, data)
@@ -612,6 +691,7 @@ export const notifications = pgTable(
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'cascade' }),
     documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'cascade' }),
     issueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: 'cascade' }),
+    expenseId: uuid().references((): AnyPgColumn => expenses.id, { onDelete: 'cascade' }),
     kind: notificationKind().notNull(),
     /** Data a que o aviso se refere (vencimento, visita marcada, dia do acontecimento). */
     dueDate: date({ mode: 'string' }).notNull(),
@@ -627,6 +707,7 @@ export const notifications = pgTable(
     index('notifications_unread_idx').on(t.userId).where(sql`${t.readAt} is null`),
     index('notifications_property_idx').on(t.propertyId),
     index('notifications_issue_idx').on(t.issueId),
+    index('notifications_expense_idx').on(t.expenseId),
   ],
 );
 
@@ -636,6 +717,8 @@ export type MaintenanceTaskRow = typeof maintenanceTasks.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type ProviderRow = typeof providers.$inferSelect;
 export type RoomRow = typeof rooms.$inferSelect;
+export type ExpenseRow = typeof expenses.$inferSelect;
+export type RecurringExpenseRow = typeof recurringExpenses.$inferSelect;
 export type EquipmentRow = typeof equipment.$inferSelect;
 export type ServiceRecordRow = typeof serviceRecords.$inferSelect;
 export type AttachmentRow = typeof attachments.$inferSelect;

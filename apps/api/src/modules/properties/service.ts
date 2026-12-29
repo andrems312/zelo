@@ -45,6 +45,7 @@ export function toTask(row: MaintenanceTaskRow, today: IsoDate): MaintenanceTask
     intervalUnit: row.intervalUnit,
     nextDueDate: row.nextDueDate,
     lastDoneOn: row.lastDoneOn,
+    estimatedCostCents: row.estimatedCostCents,
     active: row.active,
     status: taskStatus(row.nextDueDate, today),
   };

@@ -31,6 +31,8 @@ export const PERMISSIONS = [
   'files.view',
   'files.edit',
   'finance.view',
+  /** Lançar despesas, contas recorrentes e o orçamento. */
+  'finance.edit',
   'dossiers.manage',
   'members.view',
   /** Convidar, mudar o papel e remover outras pessoas. */
@@ -65,6 +67,7 @@ const EDIT: Permission[] = [
   'rooms.edit',
   'issues.edit',
   'files.edit',
+  'finance.edit',
 ];
 
 const OWN: Permission[] = ['property.delete', 'records.void', 'dossiers.manage', 'members.manage', 'transfer.manage'];

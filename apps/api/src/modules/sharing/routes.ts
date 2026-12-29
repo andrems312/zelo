@@ -41,6 +41,7 @@ import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { ownershipHistory } from './ownership';
 import { handoverCounts, transferAttempts, transferPreparation, usableDossier } from './transfer';
+import { closeFinanceForTransfer } from '../finance/service';
 import { sealRecord } from '../records/seal';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -513,6 +514,8 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           .where(and(eq(serviceRecords.propertyId, invite.propertyId), isNull(serviceRecords.sealedAt)))
           .orderBy(asc(serviceRecords.createdAt), asc(serviceRecords.id));
         for (const r of unsealed) await sealRecord(tx, r.id);
+        // As contas do vendedor (recorrências, contas não pagas, orçamentos) não passam para o comprador.
+        await closeFinanceForTransfer(tx, invite.propertyId);
         // O que foi entregue, gravado antes de mexer nos acessos e nunca mais alterado.
         const [counts, sealed, sellerName, dossier] = await Promise.all([
           handoverCounts(tx as unknown as Db, invite.propertyId),
