@@ -260,6 +260,23 @@ describe('locação', () => {
     // O calendário do comprador começa no mês da compra.
     expect(seen.months.at(-1)!.month).toBe(monthOf(today));
   });
+
+  it('o inquilino compra o imóvel: vira dono e a locação acaba na compra, com o motivo', async () => {
+    const { owner, tenant, propertyId, lease } = await rented();
+    t.mailer.outbox.length = 0;
+    expect((await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'lia@exemplo.com' })).statusCode).toBe(201);
+    const token = tokenFromEmail(t.mailer.outbox.at(-1)!.text);
+    const accepted = await tenant.post('/api/invites/accept', { token, confirmTransfer: true });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+
+    expect((await tenant.get(`/api/properties/${propertyId}`)).json().property.role).toBe('owner');
+    expect((await tenant.get(`/api/properties/${propertyId}/tenancy`)).statusCode).toBe(403);
+    const ended = await getLease(tenant, lease.id);
+    expect(ended).toMatchObject({ status: 'ended', endedOn: today, endReason: 'O inquilino comprou o imóvel.' });
+    // Pode alugar de novo para outra pessoa.
+    const next = await tenant.post(`/api/properties/${propertyId}/leases`, { tenantName: 'Outro', startsOn: today, firstDueOn: today, rentCents: 1000 });
+    expect(next.statusCode).toBe(201);
+  });
 });
 
 describe('vistoria', () => {

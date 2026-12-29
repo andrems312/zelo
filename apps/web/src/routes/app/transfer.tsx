@@ -191,7 +191,7 @@ function checklist(p: TransferPreparation, dossierAction: ReactNode): CheckItem[
             title: 'Imóvel alugado',
             detail: `A locação de ${p.lease.tenantName}${p.lease.endsOn ? ` (prazo até ${formatIsoDate(p.lease.endsOn)})` : ''} passa para o novo proprietário com as vistorias${
               p.lease.tenantHasAccess ? ', e o inquilino continua com acesso' : ''
-            }. Os aluguéis já recebidos não aparecem para o comprador: exporte o financeiro antes, se quiser guardar.`,
+            }. Se quem compra é o próprio inquilino, a locação se encerra na compra. Os aluguéis já recebidos não aparecem para o comprador: exporte o financeiro antes, se quiser guardar.`,
             tab: 'locacao' as const,
           },
         ]

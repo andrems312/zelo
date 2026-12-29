@@ -49,6 +49,7 @@ import { ownershipHistory } from './ownership';
 import { toProfessionalCard } from '../professionals/service';
 import { handoverCounts, transferAttempts, transferPreparation, usableDossier } from './transfer';
 import { closeFinanceForTransfer } from '../finance/service';
+import { dismissNotices } from '../notifications/dismiss';
 import { sealRecord } from '../records/seal';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -597,6 +598,23 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         for (const r of unsealed) await sealRecord(tx, r.id);
         // As contas do vendedor (recorrências, contas não pagas, orçamentos) não passam para o comprador.
         await closeFinanceForTransfer(tx, invite.propertyId);
+        // Quem compra é o inquilino do contrato em vigor: a locação acaba na compra (ninguém aluga
+        // o próprio imóvel). O contrato fica no histórico, encerrado, com o motivo.
+        const ownLease = await tx.query.leases.findFirst({
+          where: and(
+            eq(leases.propertyId, invite.propertyId),
+            eq(leases.status, 'active'),
+            or(eq(leases.tenantUserId, user.id), sql`lower(${leases.tenantEmail}) = ${user.email.toLowerCase()}`),
+          ),
+        });
+        if (ownLease) {
+          const today = todayIn(user.timezone);
+          await tx
+            .update(leases)
+            .set({ status: 'ended', endedOn: today < ownLease.startsOn ? ownLease.startsOn : today, endReason: 'O inquilino comprou o imóvel.' })
+            .where(eq(leases.id, ownLease.id));
+          await dismissNotices(tx, { leaseId: ownLease.id });
+        }
         // Rascunhos e lotes de importação do vendedor não passam: os itens criados ficam, sem o lote.
         await tx.delete(importBatches).where(eq(importBatches.propertyId, invite.propertyId));
         // A conferência dos dados era do dono anterior: o novo dono confere de novo.
