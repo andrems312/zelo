@@ -149,7 +149,7 @@ const propertyRoute = createRoute({
   validateSearch: z.object({
     // "pendencias" é o nome antigo da aba Solicitações: links antigos continuam funcionando.
     aba: z
-      .enum(['plano', 'solicitacoes', 'pendencias', 'historico', 'documentos', 'gastos', 'ambientes', 'equipamentos', 'prestadores', 'sobre'])
+      .enum(['plano', 'solicitacoes', 'pendencias', 'historico', 'documentos', 'gastos', 'seguros', 'ambientes', 'equipamentos', 'prestadores', 'sobre'])
       .transform((a) => (a === 'pendencias' ? 'solicitacoes' : a))
       .optional()
       .catch(undefined),

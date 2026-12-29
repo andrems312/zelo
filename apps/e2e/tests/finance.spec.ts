@@ -32,7 +32,7 @@ test('financeiro no celular: conta recorrente vira conta a pagar, é paga e entr
 
   // Já pago, entra nos lançamentos do ano em que foi pago (hoje).
   await expect(page.getByRole('heading', { name: 'Contas a pagar' })).toHaveCount(0);
-  await expect(page.getByText(/1 lançamento · R\$ 701,30 pagos/)).toBeVisible();
+  await expect(page.getByText(/1 lançamento · R\$\s701,30 pagos/)).toBeVisible();
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);

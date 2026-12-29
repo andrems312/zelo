@@ -94,7 +94,7 @@ export function NotificationsPage() {
       void navigate({
         to: '/app/imoveis/$propertyId',
         params: { propertyId: n.propertyId },
-        search: { aba: n.expenseId ? 'gastos' : n.documentId ? 'documentos' : 'equipamentos' },
+        search: { aba: n.expenseId ? 'gastos' : n.policyId ? 'seguros' : n.documentId ? 'documentos' : 'equipamentos' },
       });
   }
 

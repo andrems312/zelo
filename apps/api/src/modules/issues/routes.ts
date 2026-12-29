@@ -33,6 +33,7 @@ import {
   attachments,
   equipment,
   issueEvents,
+  insuranceClaims,
   issueQuotes,
   issues,
   properties,
@@ -48,6 +49,7 @@ import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
 import { resolveRoom, roomForNewItem } from '../rooms/service';
 import { notifyIssueEvent, refreshIssueAlerts } from '../notifications/issue-alerts';
+import { loadClaims } from '../insurance/service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
 const idParams = z.object({ id: z.uuid() });
@@ -302,7 +304,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
 
   async function detail(id: string): Promise<IssueDetail> {
     const base = await one(id);
-    const [quotes, events, files] = await Promise.all([
+    const [quotes, events, files, claims] = await Promise.all([
       db
         .select({ q: issueQuotes, providerName: providers.name })
         .from(issueQuotes)
@@ -320,9 +322,12 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(eq(issueEvents.issueId, id))
         .orderBy(desc(issueEvents.createdAt), desc(issueEvents.id)),
       db.select().from(attachments).where(eq(attachments.issueId, id)).orderBy(asc(attachments.createdAt)),
+      base.kind === 'incident' ? loadClaims(db, and(eq(insuranceClaims.issueId, id))) : Promise.resolve([]),
     ]);
+    const claim = claims[0];
     return {
       ...base,
+      claim: claim ? { id: claim.id, status: claim.status, insurer: claim.policy.insurer } : null,
       quoteList: quotes.map(({ q, providerName }) => {
         // O nome da época do orçamento; o atual só para orçamentos antigos sem a cópia.
         const name = q.providerName ?? providerName;

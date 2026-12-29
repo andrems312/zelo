@@ -174,7 +174,31 @@ try {
     'Prazos de garantia por sistema e rotinas de manutenção recomendadas.',
   ]));
   await doc({ type: 'condominium', title: 'Convenção do condomínio' });
-  await doc({ type: 'insurance', title: 'Seguro residencial', issuedOn: ago(325), expiresOn: ahead(40), notes: 'Renovar com a corretora.' });
+  const apolice = await doc({ type: 'insurance', title: 'Apólice do seguro residencial', issuedOn: ago(345), expiresOn: ahead(20) });
+  await upload(pid, `documentId=${apolice}`, 'apolice.pdf', await pdf('Apólice de seguro residencial', [
+    'Seguradora fictícia, apenas para demonstração.',
+  ]));
+  // O seguro vence em 20 dias: o aviso de renovação aparece no sino.
+  const { policy } = await call('POST', `/properties/${pid}/policies`, {
+    kind: 'home',
+    insurer: 'Seguradora Horizonte',
+    policyNumber: '01.18.2026.0042',
+    startsOn: addDays(ahead(20), -365),
+    endsOn: ahead(20),
+    premiumCents: 68000,
+    deductibleCents: 50000,
+    coverages: [
+      { name: 'Incêndio, raio e explosão', limitCents: 50000000 },
+      { name: 'Danos elétricos', limitCents: 1500000 },
+      { name: 'Danos por água', limitCents: 1000000 },
+      { name: 'Roubo e furto qualificado', limitCents: 2000000 },
+      { name: 'Responsabilidade civil familiar', limitCents: 3000000 },
+    ],
+    assistancePhone: '0800 000 1234',
+    broker: 'Corretora Bem Seguro',
+    documentId: apolice,
+    notes: 'Assistência inclui chaveiro, encanador e eletricista (3 usos por ano).',
+  });
   await doc({ type: 'property_tax', title: 'IPTU 2026', issuedOn: ago(330) });
 
   // Serviços já feitos (a maior parte vai ser selada logo abaixo)
@@ -293,6 +317,38 @@ try {
   });
   await call('PATCH', `/issues/${porta.id}`, { status: 'in_progress' });
   await call('POST', `/issues/${porta.id}/resolve`, { performedOn: today, kind: 'repair', costCents: 9000, notes: 'Dobradiças ajustadas.' });
+
+  // Uma ocorrência que virou sinistro, com a indenização já paga (entra em Gastos como recebimento).
+  const occurred = new Date(`${ago(48)}T21:40:00-03:00`).toISOString();
+  const { issue: raio } = await call('POST', `/properties/${pid}/issues`, {
+    title: 'Queda de raio queimou a TV e o roteador',
+    kind: 'incident',
+    category: 'electrical',
+    priority: 'high',
+    roomId: room('Sala'),
+    occurredAt: occurred,
+    requestedOn: ago(48),
+    incidentCause: 'electrical',
+    damages: 'TV de 55" não liga; roteador queimado; disjuntor da sala desarmou.',
+  });
+  const { claim } = await call('POST', `/properties/${pid}/claims`, {
+    policyId: policy.id,
+    issueId: raio.id,
+    claimNumber: 'SIN-2026-7781',
+    openedOn: ago(47),
+    claimedCents: 420000,
+  });
+  await call('POST', `/claims/${claim.id}/notes`, { text: 'Técnico da seguradora fez a vistoria e levou o laudo da TV.' });
+  await call('PATCH', `/claims/${claim.id}`, { status: 'in_review' });
+  await call('PATCH', `/claims/${claim.id}`, { status: 'approved', approvedCents: 370000 });
+  await call('PATCH', `/claims/${claim.id}`, { status: 'paid', paidCents: 320000, paidOn: ago(9) });
+  await call('PATCH', `/issues/${raio.id}`, { status: 'in_progress' });
+  await call('POST', `/issues/${raio.id}/resolve`, {
+    performedOn: ago(20),
+    kind: 'repair',
+    costCents: 410000,
+    notes: 'TV e roteador substituídos; DPS instalado no quadro.',
+  });
 
   // Financeiro: contas fixas (as passadas pagas, a última do condomínio atrasada), despesas
   // avulsas e o orçamento do ano. Serviços e consertos já entram pelos registros acima.

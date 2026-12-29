@@ -5,6 +5,7 @@ import type {
   ExpenseInput,
   FinanceCategory,
   FinanceOverview,
+  IncomeCategory,
   IsoDate,
   PayExpenseInput,
   RecordKind,
@@ -14,16 +15,16 @@ import type {
 } from '@zelo/shared';
 import { api } from '@/lib/api';
 
-/** Um lançamento do histórico financeiro: serviço do histórico ou despesa. */
+/** Um lançamento do histórico financeiro: serviço do histórico, despesa ou recebimento (indenização). */
 export interface LedgerEntry {
   id: string;
-  source: 'service' | 'expense';
+  source: 'service' | 'expense' | 'income';
   date: IsoDate;
   title: string;
-  category: FinanceCategory;
+  category: FinanceCategory | IncomeCategory;
   serviceCategory: Category | null;
   cents: number;
-  status: 'paid' | 'pending' | 'overdue';
+  status: 'paid' | 'pending' | 'overdue' | 'received';
   providerName: string | null;
   recordKind: RecordKind | null;
   planned: boolean;

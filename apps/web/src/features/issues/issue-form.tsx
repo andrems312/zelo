@@ -6,6 +6,7 @@ import {
   can,
   ACTIVE_ISSUE_STATUSES,
   CATEGORIES,
+  INCIDENT_CAUSES,
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
   isoDateSchema,
@@ -13,6 +14,7 @@ import {
   todayIn,
   type Category,
   type Issue,
+  type IssueKind,
 } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -34,6 +36,7 @@ export function IssueFormDialog({
   propertyId,
   issue,
   roomId,
+  kind = 'request',
 }: {
   open: boolean;
   onClose: () => void;
@@ -41,20 +44,30 @@ export function IssueFormDialog({
   issue?: Issue | null;
   /** Ambiente já escolhido (nova solicitação a partir da página do ambiente). */
   roomId?: string;
+  /** Tipo da nova solicitação; na edição, vale o da própria solicitação. */
+  kind?: IssueKind;
 }) {
+  const incident = (issue?.kind ?? kind) === 'incident';
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => !o && onClose()}
       size="lg"
-      title={issue ? 'Editar solicitação' : 'Nova solicitação'}
-      description={issue ? undefined : 'O que precisa de conserto. Orçamentos, datas e fotos você completa depois.'}
+      title={issue ? (incident ? 'Editar ocorrência' : 'Editar solicitação') : incident ? 'Registrar ocorrência' : 'Nova solicitação'}
+      description={
+        issue
+          ? undefined
+          : incident
+            ? 'Vazamento, curto, quebra, furto: anote o que aconteceu e quando, enquanto está fresco. As fotos dos danos você põe na próxima tela.'
+            : 'O que precisa de conserto. Orçamentos, datas e fotos você completa depois.'
+      }
     >
       {open && (
         <IssueForm
-          key={issue?.id ?? 'new'}
+          key={issue?.id ?? `new-${kind}`}
           propertyId={propertyId ?? issue?.propertyId}
           issue={issue ?? null}
+          kind={issue?.kind ?? kind}
           defaultRoomId={roomId}
           onDone={onClose}
         />
@@ -72,19 +85,32 @@ const issueForm = issueInput.extend({
   requestedOn: isoDateSchema,
   scheduledOn: z.string().optional(),
   description: z.string().max(2000, 'Descrição longa demais.').optional(),
+  occurredLocal: z.string().optional(),
+  incidentCause: z.string().optional(),
+  damages: z.string().max(4000, 'Texto longo demais.').optional(),
 });
+
+/** "2026-12-29T14:30" no fuso do navegador, para o campo de data e hora. */
+function toLocalInput(iso: string | null | undefined) {
+  const d = iso ? new Date(iso) : new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 function IssueForm({
   propertyId,
   issue,
+  kind,
   defaultRoomId,
   onDone,
 }: {
   propertyId?: string;
   issue: Issue | null;
+  kind: IssueKind;
   defaultRoomId?: string;
   onDone: () => void;
 }) {
+  const incident = kind === 'incident';
   const toast = useToast();
   const navigate = useNavigate();
   const today = todayIn();
@@ -96,7 +122,8 @@ function IssueForm({
       propertyId: propertyId ?? (editable.length === 1 ? editable[0]!.id : ''),
       title: issue?.title ?? '',
       category: issue?.category ?? 'other',
-      priority: issue?.priority ?? 'normal',
+      // Ocorrência costuma pedir ação rápida: começa como urgente.
+      priority: issue?.priority ?? (incident ? 'high' : 'normal'),
       status: issue && issue.status !== 'done' && issue.status !== 'canceled' ? issue.status : 'open',
       requestedOn: issue?.requestedOn ?? today,
       providerId: issue?.provider?.id ?? '',
@@ -104,17 +131,26 @@ function IssueForm({
       roomId: issue?.room?.id ?? defaultRoomId ?? '',
       scheduledOn: issue?.scheduledOn ?? '',
       description: issue?.description ?? '',
+      occurredLocal: incident ? toLocalInput(issue?.occurredAt) : '',
+      incidentCause: issue?.incidentCause ?? '',
+      damages: issue?.damages ?? '',
     },
-    onSubmit: async ({ propertyId: _target, providerId, equipmentId, roomId, scheduledOn, status, ...data }) => {
+    onSubmit: async ({ propertyId: _target, providerId, equipmentId, roomId, scheduledOn, status, occurredLocal, incidentCause, damages, ...data }) => {
       const saved = await save.mutateAsync({
         ...data,
+        kind,
+        ...(incident && {
+          occurredAt: occurredLocal ? new Date(occurredLocal).toISOString() : null,
+          incidentCause: (incidentCause || null) as Issue['incidentCause'],
+          damages: damages || null,
+        }),
         ...(issue ? {} : { status }),
         providerId: providerId || null,
         equipmentId: equipmentId || null,
         roomId: roomId || null,
         scheduledOn: scheduledOn || null,
       });
-      toast.success(issue ? 'Solicitação atualizada.' : 'Solicitação criada.');
+      toast.success(issue ? (incident ? 'Ocorrência atualizada.' : 'Solicitação atualizada.') : incident ? 'Ocorrência registrada.' : 'Solicitação criada.');
       onDone();
       if (!issue) await navigate({ to: '/app/solicitacoes/$issueId', params: { issueId: saved.id } });
     },
@@ -151,7 +187,38 @@ function IssueForm({
           ))}
         </SelectField>
       )}
-      <Field label="O que precisa de conserto" placeholder="Ex.: Vazamento embaixo da pia da cozinha" {...form.field('title')} />
+      <Field
+        label={incident ? 'O que aconteceu' : 'O que precisa de conserto'}
+        placeholder={incident ? 'Ex.: Vazamento do vizinho de cima manchou o teto do banheiro' : 'Ex.: Vazamento embaixo da pia da cozinha'}
+        {...form.field('title')}
+      />
+      {incident && (
+        <>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field
+              label="Quando aconteceu"
+              type="datetime-local"
+              max={toLocalInput(null)}
+              hint="A seguradora sempre pergunta. Se não souber a hora, use a aproximada."
+              {...form.field('occurredLocal')}
+            />
+            <SelectField label="Causa" {...form.field('incidentCause')}>
+              <option value="">Ainda não sei</option>
+              {Object.entries(INCIDENT_CAUSES).map(([key, text]) => (
+                <option key={key} value={key}>
+                  {text}
+                </option>
+              ))}
+            </SelectField>
+          </div>
+          <TextareaField
+            label="Danos"
+            rows={3}
+            placeholder="O que foi atingido: forro, piso, móveis, aparelhos… Quanto mais detalhe, melhor para o seguro."
+            {...form.field('damages')}
+          />
+        </>
+      )}
       <div className="grid gap-5 sm:grid-cols-2">
         <SelectField label="Categoria" {...form.field('category')}>
           {Object.entries(CATEGORIES).map(([key, text]) => (
@@ -169,7 +236,7 @@ function IssueForm({
         </SelectField>
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Quando foi notado" type="date" max={today} {...form.field('requestedOn')} />
+        <Field label={incident ? 'Quando foi anotado' : 'Quando foi notado'} type="date" max={today} {...form.field('requestedOn')} />
         <Field label="Data marcada (opcional)" type="date" hint="Visita ou serviço combinado. Aparece na Agenda." {...form.field('scheduledOn')} />
       </div>
       {!issue && (
@@ -217,7 +284,7 @@ function IssueForm({
           Cancelar
         </Button>
         <Button type="submit" loading={form.submitting}>
-          {issue ? 'Salvar' : 'Criar solicitação'}
+          {issue ? 'Salvar' : incident ? 'Registrar ocorrência' : 'Criar solicitação'}
         </Button>
       </div>
     </form>

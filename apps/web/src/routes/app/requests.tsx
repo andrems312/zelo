@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { can } from '@zelo/shared';
+import { can, type IssueKind } from '@zelo/shared';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
@@ -16,7 +16,7 @@ import { errorMessage } from '@/lib/api';
 /** Área Solicitações: todos os consertos e serviços pedidos, de todos os imóveis. */
 export function RequestsPage() {
   const [propertyId, setPropertyId] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<IssueKind | null>(null);
   const properties = useQuery(propertiesQuery);
   const list = useQuery(allIssuesQuery(propertyId || undefined));
   const multiple = (properties.data?.length ?? 0) > 1;
@@ -29,7 +29,7 @@ export function RequestsPage() {
         description="Do pedido ao serviço pronto: orçamentos, aprovação e acompanhamento num lugar só."
         action={
           canCreate && (
-            <Button onClick={() => setCreating(true)}>
+            <Button onClick={() => setCreating('request')}>
               <Plus className="size-4" aria-hidden /> Nova solicitação
             </Button>
           )
@@ -59,7 +59,8 @@ export function RequestsPage() {
         <IssueList
           issues={list.data}
           showProperty={multiple && !propertyId}
-          onNew={canCreate ? () => setCreating(true) : undefined}
+          onNew={canCreate ? () => setCreating('request') : undefined}
+          onNewIncident={canCreate ? () => setCreating('incident') : undefined}
           newInToolbar={false}
           emptyAction={
             properties.data?.length === 0 && (
@@ -71,7 +72,12 @@ export function RequestsPage() {
         />
       )}
 
-      <IssueFormDialog open={creating} onClose={() => setCreating(false)} propertyId={propertyId || undefined} />
+      <IssueFormDialog
+        open={creating !== null}
+        onClose={() => setCreating(null)}
+        propertyId={propertyId || undefined}
+        kind={creating ?? 'request'}
+      />
     </>
   );
 }

@@ -269,10 +269,22 @@ export const insuranceRoutes: FastifyPluginAsyncZod = async (app) => {
         .set({ ...b, updatedAt: new Date() })
         .where(eq(insuranceClaims.id, item.id))
         .returning();
+      const statusChanged = Boolean(b.status && b.status !== item.status);
+      // Os valores que acompanham a nova situação já aparecem nela; não repetem como edição.
+      const withStatus = statusChanged ? ['approvedCents', 'paidCents', 'paidOn'] : [];
       const changed = Object.keys(CLAIM_FIELD_LABELS).filter(
-        (k) => (b as Record<string, unknown>)[k] !== undefined && (b as Record<string, unknown>)[k] !== (item as Record<string, unknown>)[k],
+        (k) =>
+          !withStatus.includes(k) &&
+          (b as Record<string, unknown>)[k] !== undefined &&
+          (b as Record<string, unknown>)[k] !== (item as Record<string, unknown>)[k],
       );
-      if (b.status && b.status !== item.status) await logClaimEvent(tx, item.id, user.id, 'status_changed', { from: item.status, to: b.status });
+      if (statusChanged && row!.status !== 'paid') {
+        await logClaimEvent(tx, item.id, user.id, 'status_changed', {
+          from: item.status,
+          to: b.status,
+          ...(row!.status === 'approved' && row!.approvedCents !== null && { approvedCents: row!.approvedCents }),
+        });
+      }
       if (changed.length) await logClaimEvent(tx, item.id, user.id, 'updated', { fields: changed.map((k) => CLAIM_FIELD_LABELS[k]) });
       if (row!.status === 'paid' && item.status !== 'paid') {
         await logClaimEvent(tx, item.id, user.id, 'paid', { amountCents: row!.paidCents, paidOn: row!.paidOn });

@@ -4,6 +4,9 @@ import { AlertTriangle, CalendarClock, Download, Pencil, Plus, Repeat, Target, W
 import {
   CATEGORIES,
   FINANCE_CATEGORIES,
+  INCOME_CATEGORIES,
+  type FinanceCategory,
+  type IncomeCategory,
   RECURRENCE_MONTHS,
   formatMoney,
   todayIn,
@@ -254,7 +257,11 @@ function Summary({ overview: o }: { overview: FinanceOverview }) {
       <Stat
         label={`Gasto em ${o.year}`}
         value={formatMoney(t.spentCents)}
-        detail={`${formatMoney(t.servicesCents)} em serviços · ${formatMoney(t.expensesCents)} em despesas`}
+        detail={
+          t.receivedCents > 0
+            ? `${formatMoney(t.receivedCents)} voltou do seguro · líquido ${formatMoney(t.netCents)}`
+            : `${formatMoney(t.servicesCents)} em serviços · ${formatMoney(t.expensesCents)} em despesas`
+        }
       />
       <Stat label={`A pagar em ${o.year}`} value={formatMoney(t.pendingCents)} detail="contas já lançadas, ainda não pagas" />
       <Stat
@@ -614,17 +621,23 @@ const STATUS = {
 } as const;
 
 function Entries({ propertyId, year, canEdit, onEdit }: { propertyId: string; year: number; canEdit: boolean; onEdit: (id: string) => void }) {
-  const [filter, setFilter] = useState<'all' | 'service' | 'expense'>('all');
+  const [filter, setFilter] = useState<'all' | 'service' | 'expense' | 'income'>('all');
   const [limit, setLimit] = useState(30);
   const entries = useQuery(entriesQuery(propertyId, year));
+  const hasIncome = (entries.data ?? []).some((e) => e.source === 'income');
   const list = (entries.data ?? []).filter((e) => filter === 'all' || e.source === filter);
   const total = list.filter((e) => e.status === 'paid').reduce((s, e) => s + e.cents, 0);
+  const received = list.filter((e) => e.status === 'received').reduce((s, e) => s + e.cents, 0);
 
   return (
     <Card>
       <CardHeader
         title={`Lançamentos de ${year}`}
-        description={entries.data ? `${list.length} ${list.length === 1 ? 'lançamento' : 'lançamentos'} · ${formatMoney(total)} pagos` : undefined}
+        description={
+          entries.data
+            ? `${list.length} ${list.length === 1 ? 'lançamento' : 'lançamentos'} · ${formatMoney(total)} pagos${received ? ` · ${formatMoney(received)} recebidos` : ''}`
+            : undefined
+        }
         action={
           <div className="inline-flex rounded-lg bg-stone-100 p-0.5 text-[13px] font-medium" role="group" aria-label="Filtrar lançamentos">
             {(
@@ -632,6 +645,7 @@ function Entries({ propertyId, year, canEdit, onEdit }: { propertyId: string; ye
                 ['all', 'Tudo'],
                 ['service', 'Serviços'],
                 ['expense', 'Despesas'],
+                ...(hasIncome ? ([['income', 'Recebidos']] as const) : []),
               ] as const
             ).map(([key, label]) => (
               <button
@@ -681,7 +695,7 @@ function EntryRow({ entry: e, canEdit, onEdit }: { entry: LedgerEntry; canEdit: 
   const editable = canEdit && e.source === 'expense';
   const detail = [
     formatIsoDate(e.date),
-    FINANCE_CATEGORIES[e.category],
+    e.source === 'income' ? INCOME_CATEGORIES[e.category as IncomeCategory] : FINANCE_CATEGORIES[e.category as FinanceCategory],
     e.serviceCategory && e.serviceCategory !== 'other' ? CATEGORIES[e.serviceCategory] : null,
     e.providerName,
   ]
@@ -697,13 +711,19 @@ function EntryRow({ entry: e, canEdit, onEdit }: { entry: LedgerEntry; canEdit: 
         </span>
         <span className="block truncate text-[13px] text-stone-500">{detail}</span>
       </span>
-      {e.status !== 'paid' && (
+      {(e.status === 'pending' || e.status === 'overdue') && (
         <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset', STATUS[e.status].className)}>
           {STATUS[e.status].label}
         </span>
       )}
-      <span className={cn('shrink-0 font-semibold tabular-nums', e.status === 'paid' ? 'text-stone-900' : 'text-stone-500')}>
-        {formatMoney(e.cents)}
+      <span
+        className={cn(
+          'shrink-0 font-semibold tabular-nums',
+          e.status === 'received' ? 'text-brand-700' : e.status === 'paid' ? 'text-stone-900' : 'text-stone-500',
+        )}
+      >
+        {e.status === 'received' && <span className="sr-only">Recebido: </span>}
+        {e.status === 'received' ? `+ ${formatMoney(e.cents)}` : formatMoney(e.cents)}
       </span>
     </>
   );

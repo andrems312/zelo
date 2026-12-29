@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { CalendarClock, ChevronRight, ClipboardList, Plus, Wallet } from 'lucide-react';
+import { CalendarClock, ChevronRight, ClipboardList, Plus, Siren, Wallet } from 'lucide-react';
 import {
   ISSUE_PRIORITIES,
   ISSUE_STATUSES,
@@ -51,6 +51,23 @@ export function PriorityBadge({ priority, className }: { priority: IssuePriority
   );
 }
 
+/** Marca de ocorrência (sinistro, dano), diferente de um pedido de conserto comum. */
+export function IncidentBadge({ className }: { className?: string }) {
+  return (
+    <span className={cn(badge, 'gap-1 bg-orange-50 text-orange-800 ring-orange-200', className)}>
+      <Siren className="size-3" aria-hidden /> Ocorrência
+    </span>
+  );
+}
+
+/** "Aconteceu em 12 jan às 14:30". */
+export function occurredText(iso: string) {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` as IsoDate;
+  return `${formatIsoDate(local)} às ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 /** "Marcada para 12 jan", ou o aviso de que a data passou sem o serviço ser concluído. */
 export function scheduleText(scheduledOn: IsoDate, today: IsoDate) {
   if (scheduledOn < today) return `Data marcada passou (${formatIsoDate(scheduledOn)})`;
@@ -63,7 +80,11 @@ export function quoteSummary(q: Issue['quotes']): string | null {
   if (q.approved) return `Aprovado ${formatMoney(q.approved.amountCents)}`;
   if (q.count === 0) return null;
   const open = q.count === 1 ? '1 orçamento' : `${q.count} orçamentos`;
-  return q.lowestCents !== null && q.count > 1 ? `${open} · a partir de ${formatMoney(q.lowestCents)}` : q.lowestCents !== null ? `Orçamento ${formatMoney(q.lowestCents)}` : open;
+  return q.lowestCents !== null && q.count > 1
+    ? `${open} · a partir de ${formatMoney(q.lowestCents)}`
+    : q.lowestCents !== null
+      ? `Orçamento ${formatMoney(q.lowestCents)}`
+      : open;
 }
 
 const FILTERS: { key: IssueFilter; label: string }[] = [
@@ -87,6 +108,7 @@ export function IssueList({
   issues,
   showProperty,
   onNew,
+  onNewIncident,
   emptyAction,
   newInToolbar = true,
 }: {
@@ -94,17 +116,21 @@ export function IssueList({
   showProperty: boolean;
   /** Sem `onNew`, a pessoa só pode ver (acesso de leitura). */
   onNew?: () => void;
+  onNewIncident?: () => void;
   emptyAction?: React.ReactNode;
   /** Falso quando a página já tem o botão no cabeçalho. */
   newInToolbar?: boolean;
 }) {
   const [filter, setFilter] = useState<IssueFilter>('active');
+  const [onlyIncidents, setOnlyIncidents] = useState(false);
   const today = todayIn();
+  const hasIncidents = issues.some((i) => i.kind === 'incident');
+  const pool = onlyIncidents && hasIncidents ? issues.filter((i) => i.kind === 'incident') : issues;
   const counts = useMemo(
-    () => Object.fromEntries(FILTERS.map((f) => [f.key, issues.filter((i) => matches(i, f.key)).length])) as Record<IssueFilter, number>,
-    [issues],
+    () => Object.fromEntries(FILTERS.map((f) => [f.key, pool.filter((i) => matches(i, f.key)).length])) as Record<IssueFilter, number>,
+    [pool],
   );
-  const shown = issues.filter((i) => matches(i, filter));
+  const shown = pool.filter((i) => matches(i, filter));
   const waiting = issues.filter((i) => i.status === 'awaiting_approval').length;
 
   if (issues.length === 0) {
@@ -115,16 +141,24 @@ export function IssueList({
           title="Algo quebrou ou precisa de conserto?"
           action={
             onNew ? (
-              <Button onClick={onNew}>
-                <Plus className="size-4" aria-hidden /> Nova solicitação
-              </Button>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Button onClick={onNew}>
+                  <Plus className="size-4" aria-hidden /> Nova solicitação
+                </Button>
+                {onNewIncident && (
+                  <Button variant="secondary" onClick={onNewIncident}>
+                    <Siren className="size-4" aria-hidden /> Registrar ocorrência
+                  </Button>
+                )}
+              </div>
             ) : (
               emptyAction
             )
           }
         >
-          Anote o vazamento, a tomada solta ou a infiltração. Aqui você guarda os orçamentos, decide qual aprovar,
-          acompanha o serviço e, no fim, registra tudo no histórico do imóvel. Sem planilha nem conversa perdida.
+          Anote o vazamento, a tomada solta ou a infiltração. Aqui você guarda os orçamentos, decide qual aprovar, acompanha o serviço e, no
+          fim, registra tudo no histórico do imóvel. Sem planilha nem conversa perdida. Se foi um imprevisto (vazamento do vizinho, curto,
+          furto), registre como ocorrência: ela guarda a hora, os danos e pode virar sinistro no seguro.
         </EmptyState>
       </Card>
     );
@@ -151,11 +185,29 @@ export function IssueList({
             </button>
           ))}
         </div>
-        {onNew && newInToolbar && (
-          <Button variant="secondary" size="sm" onClick={onNew}>
-            <Plus className="size-4" aria-hidden /> Nova solicitação
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {hasIncidents && (
+            <label className="inline-flex items-center gap-2 text-sm text-stone-600">
+              <input
+                type="checkbox"
+                className="size-4 rounded border-stone-300 text-brand-700 focus:ring-brand-600"
+                checked={onlyIncidents}
+                onChange={(e) => setOnlyIncidents(e.target.checked)}
+              />
+              Só ocorrências
+            </label>
+          )}
+          {onNewIncident && (
+            <Button variant="secondary" size="sm" onClick={onNewIncident}>
+              <Siren className="size-4" aria-hidden /> Ocorrência
+            </Button>
+          )}
+          {onNew && newInToolbar && (
+            <Button variant="secondary" size="sm" onClick={onNew}>
+              <Plus className="size-4" aria-hidden /> Nova solicitação
+            </Button>
+          )}
+        </div>
       </div>
 
       {waiting > 0 && filter !== 'done' && filter !== 'canceled' && (
@@ -205,6 +257,7 @@ function IssueRow({ issue, today, showProperty }: { issue: Issue; today: IsoDate
         <span className={cn('block font-medium', active ? 'text-stone-900' : 'text-stone-600')}>{issue.title}</span>
         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-stone-500">
           <IssueStatusBadge status={issue.status} />
+          {issue.kind === 'incident' && <IncidentBadge />}
           <PriorityBadge priority={issue.priority} />
           {showProperty && <span className="truncate">{issue.propertyName}</span>}
           {active && issue.scheduledOn && (

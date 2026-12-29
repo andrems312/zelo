@@ -246,6 +246,8 @@ export interface Issue {
 
 /** A solicitação aberta na sua página: com orçamentos, arquivos e linha do tempo. */
 export interface IssueDetail extends Issue {
+  /** O sinistro aberto por esta ocorrência, se houver. */
+  claim: { id: string; status: import('./insurance').ClaimStatus; insurer: string } | null;
   quoteList: IssueQuote[];
   events: IssueEvent[];
   attachments: Attachment[];

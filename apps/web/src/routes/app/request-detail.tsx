@@ -19,12 +19,14 @@ import {
   ThumbsUp,
   Trash2,
   Wallet,
+  ShieldCheck,
 } from 'lucide-react';
 import { z } from 'zod';
 import {
   can,
   ACTIVE_ISSUE_STATUSES,
   CATEGORIES,
+  INCIDENT_CAUSES,
   ISSUE_STATUSES,
   ISSUE_STATUS_HINTS,
   QUOTE_STATUSES,
@@ -38,7 +40,7 @@ import {
   type IssueQuote,
   type IssueStatus,
 } from '@zelo/shared';
-import { Button } from '@/components/ui/button';
+import { Button, buttonClass } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field, SelectField, TextareaField } from '@/components/ui/field';
 import { Alert, Card, CardHeader } from '@/components/ui/misc';
@@ -47,7 +49,10 @@ import { useToast } from '@/components/ui/toast';
 import { IssueFormDialog } from '@/features/issues/issue-form';
 import { issueQuery, useIssueAction } from '@/features/issues/queries';
 import { ResolveForm } from '@/features/issues/resolve-form';
-import { IssueStatusBadge, PriorityBadge, scheduleText } from '@/features/issues/ui';
+import { IncidentBadge, IssueStatusBadge, PriorityBadge, occurredText, scheduleText } from '@/features/issues/ui';
+import { ClaimStatusBadge } from '@/features/insurance/insurance-tab';
+import { OpenClaimDialog } from '@/features/insurance/forms';
+import { insuranceQuery } from '@/features/insurance/queries';
 import { propertyQuery } from '@/features/properties/queries';
 import { CategoryIcon, formatIsoDate } from '@/features/properties/ui';
 import { AttachmentGallery, InstantUpload } from '@/features/records/attachments';
@@ -59,7 +64,7 @@ import { cn } from '@/lib/cn';
 import { usePageTitle } from '@/lib/page-title';
 import { useForm } from '@/lib/use-form';
 
-type DialogKind = 'edit' | 'quote' | 'complete' | 'register' | 'cancel' | null;
+type DialogKind = 'edit' | 'quote' | 'complete' | 'register' | 'cancel' | 'claim' | null;
 
 /** Uma solicitação, do pedido até a conclusão. */
 export function RequestDetailPage() {
@@ -100,6 +105,7 @@ export function RequestDetailPage() {
           <h1 className="text-2xl font-bold tracking-tight text-stone-900 sm:text-[28px]">{issue.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-stone-500">
             <IssueStatusBadge status={issue.status} />
+            {issue.kind === 'incident' && <IncidentBadge />}
             <PriorityBadge priority={issue.priority} />
             <Link
               to="/app/imoveis/$propertyId"
@@ -124,6 +130,10 @@ export function RequestDetailPage() {
 
       <div className="space-y-6">
         <NextStep issue={issue} canEdit={canEdit} onDialog={setDialog} onOpenRecord={setOpenRecord} />
+
+        {issue.kind === 'incident' && (
+          <IncidentCard issue={issue} canClaim={property.data ? can(property.data.role, 'insurance.edit') : false} onClaim={() => setDialog('claim')} />
+        )}
 
         <Card>
           <CardHeader title="Detalhes" />
@@ -171,6 +181,7 @@ export function RequestDetailPage() {
       </div>
 
       <IssueFormDialog open={dialog === 'edit'} onClose={() => setDialog(null)} issue={issue} />
+      {dialog === 'claim' && <ClaimFromIssue issue={issue} onClose={() => setDialog(null)} />}
       <Dialog
         open={dialog === 'quote'}
         onOpenChange={(o) => !o && setDialog(null)}
@@ -209,6 +220,80 @@ export function RequestDetailPage() {
       <RecordDialog recordId={openRecord} onClose={() => setOpenRecord(null)} />
     </>
   );
+}
+
+/** O que a seguradora vai perguntar: quando, por quê, o que foi atingido. E o sinistro, se já houver. */
+function IncidentCard({ issue, canClaim, onClaim }: { issue: IssueDetail; canClaim: boolean; onClaim: () => void }) {
+  return (
+    <Card className="ring-orange-200">
+      <CardHeader
+        title="A ocorrência"
+        description="O que a seguradora vai perguntar. As fotos dos danos ficam em Fotos e documentos."
+      />
+      <dl className="grid gap-x-6 gap-y-4 px-5 py-4 text-sm sm:grid-cols-2 sm:px-6">
+        <Detail label="Quando aconteceu">{issue.occurredAt ? occurredText(issue.occurredAt) : 'Não informado'}</Detail>
+        <Detail label="Causa">{issue.incidentCause ? INCIDENT_CAUSES[issue.incidentCause] : 'Ainda não se sabe'}</Detail>
+        {issue.damages && (
+          <div className="sm:col-span-2">
+            <dt className="text-stone-500">Danos</dt>
+            <dd className="mt-0.5 whitespace-pre-line text-stone-800">{issue.damages}</dd>
+          </div>
+        )}
+      </dl>
+      <div className="flex flex-wrap items-center gap-3 border-t border-stone-100 px-5 py-3.5 sm:px-6">
+        {issue.claim ? (
+          <>
+            <ShieldCheck className="size-4 text-brand-700" aria-hidden />
+            <span className="text-sm text-stone-700">Sinistro na {issue.claim.insurer}</span>
+            <ClaimStatusBadge status={issue.claim.status} />
+            <Link
+              to="/app/imoveis/$propertyId"
+              params={{ propertyId: issue.propertyId }}
+              search={{ aba: 'seguros' }}
+              className="ml-auto text-sm font-medium text-brand-700 hover:underline"
+            >
+              Acompanhar em Seguros
+            </Link>
+          </>
+        ) : (
+          <>
+            <span className="text-sm text-stone-600">Tem seguro? Comunique a seguradora e registre o sinistro.</span>
+            {canClaim && (
+              <Button size="sm" variant="secondary" className="sm:ml-auto" onClick={onClaim}>
+                <ShieldCheck className="size-4" aria-hidden /> Abrir sinistro
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function ClaimFromIssue({ issue, onClose }: { issue: IssueDetail; onClose: () => void }) {
+  const ins = useQuery(insuranceQuery(issue.propertyId));
+  if (!ins.data) return null;
+  if (ins.data.policies.length === 0) {
+    return (
+      <Dialog open onOpenChange={(o) => !o && onClose()} title="Nenhuma apólice cadastrada">
+        <p className="text-sm text-stone-600">Cadastre o seguro do imóvel na aba Seguros e volte aqui para abrir o sinistro.</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>
+            Fechar
+          </Button>
+          <Link
+            to="/app/imoveis/$propertyId"
+            params={{ propertyId: issue.propertyId }}
+            search={{ aba: 'seguros' }}
+            className={buttonClass()}
+          >
+            Ir para Seguros
+          </Link>
+        </div>
+      </Dialog>
+    );
+  }
+  return <OpenClaimDialog propertyId={issue.propertyId} policies={ins.data.policies} claims={ins.data.claims} issueId={issue.id} onClose={onClose} />;
 }
 
 function BackLink() {
@@ -685,7 +770,9 @@ function eventText(e: IssueEvent): { icon: typeof CircleDot; text: string; quote
   const from = typeof d.providerName === 'string' && d.providerName ? ` de ${d.providerName}` : '';
   switch (e.action) {
     case 'created':
-      return { icon: CircleDot, text: 'Solicitação aberta' };
+      return { icon: CircleDot, text: 'Registro aberto' };
+    case 'claim_opened':
+      return { icon: ShieldCheck, text: `Sinistro aberto${typeof d.insurer === 'string' ? ` na ${d.insurer}` : ''}` };
     case 'updated':
       return {
         icon: Pencil,
