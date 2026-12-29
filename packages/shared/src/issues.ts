@@ -59,6 +59,32 @@ export const QUOTE_STATUSES = {
 } as const;
 export type QuoteStatus = keyof typeof QUOTE_STATUSES;
 
+/**
+ * Solicitação comum (um pedido de serviço) ou ocorrência: algo que aconteceu de repente
+ * (vazamento, alagamento, curto, arrombamento) e precisa de registro detalhado, com hora,
+ * causa e danos, porque pode virar sinistro no seguro.
+ */
+export const ISSUE_KINDS = {
+  request: 'Solicitação',
+  incident: 'Ocorrência',
+} as const;
+export type IssueKind = keyof typeof ISSUE_KINDS;
+
+/** Causas de ocorrência, nos termos que as apólices residenciais costumam usar. */
+export const INCIDENT_CAUSES = {
+  leak: 'Vazamento ou infiltração',
+  flood: 'Alagamento ou enchente',
+  electrical: 'Dano elétrico (curto, queda de raio)',
+  fire: 'Incêndio ou explosão',
+  theft: 'Roubo, furto ou arrombamento',
+  storm: 'Vendaval, granizo ou queda de árvore',
+  glass: 'Quebra de vidros',
+  structural: 'Rachadura, desabamento ou dano estrutural',
+  third_party: 'Dano causado por terceiros ou vizinho',
+  other: 'Outra causa',
+} as const;
+export type IncidentCause = keyof typeof INCIDENT_CAUSES;
+
 export const MAX_ISSUES_PER_PROPERTY = 1000;
 export const MAX_QUOTES_PER_ISSUE = 20;
 export const MAX_EVENTS_PER_ISSUE = 500;
@@ -85,6 +111,15 @@ export const issueInput = z.object({
   equipmentId: z.uuid().nullable().optional(),
   roomId: z.uuid().nullable().optional(),
   scheduledOn: isoDateSchema.nullable().optional(),
+  kind: z.enum(Object.keys(ISSUE_KINDS) as [IssueKind, ...IssueKind[]]).default('request'),
+  /** Ocorrência: quando aconteceu, com hora (ISO). Sem valor, vale o momento do registro. */
+  occurredAt: z.iso.datetime({ offset: true, error: 'Informe quando aconteceu.' }).nullable().optional(),
+  incidentCause: z
+    .enum(Object.keys(INCIDENT_CAUSES) as [IncidentCause, ...IncidentCause[]], { error: 'Escolha a causa.' })
+    .nullable()
+    .optional(),
+  /** Ocorrência: o que foi danificado (paredes, móveis, aparelhos), para o seguro e para a memória do imóvel. */
+  damages: optionalText(4000, 'Descrição dos danos longa demais.'),
 });
 export type IssueInput = z.input<typeof issueInput>;
 export const updateIssueInput = patchSchema(issueInput);
@@ -163,7 +198,8 @@ export type IssueEventAction =
   | 'registered'
   | 'record_unlinked'
   | 'canceled'
-  | 'reopened';
+  | 'reopened'
+  | 'claim_opened';
 
 export interface IssueEvent {
   id: string;
@@ -178,6 +214,11 @@ export interface Issue {
   id: string;
   propertyId: string;
   propertyName: string;
+  kind: IssueKind;
+  /** Ocorrência: quando aconteceu (ISO, com hora). */
+  occurredAt: string | null;
+  incidentCause: IncidentCause | null;
+  damages: string | null;
   title: string;
   description: string | null;
   category: Category;

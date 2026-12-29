@@ -124,7 +124,7 @@ export async function notifyIssueEvent(
 
   const issue = await db.query.issues.findFirst({
     where: eq(issues.id, e.issueId),
-    columns: { propertyId: true, priority: true },
+    columns: { propertyId: true, priority: true, kind: true },
   });
   if (!issue) return;
   const actor = e.actorId
@@ -144,7 +144,7 @@ export async function notifyIssueEvent(
   if (!recipients.length) return;
 
   const d = e.data ?? {};
-  const data: Record<string, unknown> = { action: e.action, actorName: actor?.name ?? null, priority: issue.priority };
+  const data: Record<string, unknown> = { action: e.action, actorName: actor?.name ?? null, priority: issue.priority, kind: issue.kind };
   if (e.action === 'status_changed') data.to = d.to;
   if (e.action === 'quote_approved') Object.assign(data, { amountCents: d.amountCents, providerName: d.providerName });
   if (e.action === 'note' && typeof d.text === 'string') data.text = d.text.length > 200 ? `${d.text.slice(0, 199)}…` : d.text;

@@ -12,6 +12,7 @@ import {
 import {
   equipment,
   expenses,
+  insurancePolicies,
   issues,
   maintenanceTasks,
   notifications,
@@ -70,6 +71,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
         documentId: notifications.documentId,
         issueId: notifications.issueId,
         expenseId: notifications.expenseId,
+        policyId: notifications.policyId,
         propertyId: notifications.propertyId,
         propertyName: properties.name,
         title: subjectTitle,
@@ -86,6 +88,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       .leftJoin(propertyDocuments, eq(propertyDocuments.id, notifications.documentId))
       .leftJoin(issues, eq(issues.id, notifications.issueId))
       .leftJoin(expenses, eq(expenses.id, notifications.expenseId))
+      .leftJoin(insurancePolicies, eq(insurancePolicies.id, notifications.policyId))
       .where(
         and(
           visible(user.id),

@@ -6,6 +6,7 @@ import {
   DOCUMENT_REMIND_DAYS,
   BILL_OVERDUE_NOTICE_DAYS,
   BILL_REMIND_DAYS,
+  POLICY_REMIND_DAYS,
   todayIn,
   WARRANTY_REMIND_DAYS,
   type IsoDate,
@@ -15,6 +16,7 @@ import type { Db } from '../../db/client';
 import {
   equipment,
   expenses,
+  insurancePolicies,
   issues,
   maintenanceTasks,
   recurringExpenses,
@@ -30,6 +32,7 @@ import type { Mailer } from '../../lib/mailer';
 import { issueAlertCandidates } from './issue-alerts';
 import { activeMember } from '../../lib/access';
 import { currentPeriodExpense, materializeBills } from '../finance/service';
+import { currentPolicy } from '../insurance/service';
 
 /** Antecedência do primeiro aviso. */
 export const REMIND_DAYS_BEFORE = 7;
@@ -79,6 +82,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
   rows.push(...(await warrantyCandidates(db, now)));
   rows.push(...(await documentCandidates(db, now)));
   rows.push(...(await billCandidates(db, now)));
+  rows.push(...(await policyCandidates(db, now)));
   // Solicitações esperando decisão de orçamento e com serviço marcado para os próximos dias.
   rows.push(...(await issueAlertCandidates(db, now)));
 
@@ -99,7 +103,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
 type NewNotification = typeof notifications.$inferInsert;
 
 /** Nome do assunto do aviso; usado com os leftJoins de tarefa, equipamento, serviço, documento e solicitação. */
-export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title})`;
+export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title}, ${insurancePolicies.insurer})`;
 
 /** Garantias (de equipamentos e de serviços não anulados) que acabam nos próximos 30 dias. */
 async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
@@ -183,6 +187,8 @@ async function documentCandidates(db: Db, now: Date): Promise<NewNotification[]>
     .where(
       and(
         isNull(propertyDocuments.archivedAt),
+        // Documento de uma apólice: quem avisa é a apólice (com o nome da seguradora), uma vez só.
+        sql`not exists (select 1 from ${insurancePolicies} ip where ip.document_id = ${propertyDocuments.id})`,
         gte(propertyDocuments.expiresOn, addDays(utcToday, -DOCUMENT_EXPIRED_NOTICE_DAYS - 1)),
         lte(propertyDocuments.expiresOn, addDays(utcToday, DOCUMENT_REMIND_DAYS + 1)),
       ),
@@ -247,6 +253,31 @@ async function billCandidates(db: Db, now: Date): Promise<NewNotification[]> {
   });
 }
 
+/** Apólices do proprietário atual: aviso de renovação 30 dias antes do fim, para quem pode renová-las. */
+async function policyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
+  const utcToday = todayIn('UTC', now);
+  const rows = await db
+    .select({
+      userId: users.id,
+      timezone: users.timezone,
+      propertyId: insurancePolicies.propertyId,
+      policyId: insurancePolicies.id,
+      endsOn: insurancePolicies.endsOn,
+    })
+    .from(insurancePolicies)
+    .innerJoin(
+      propertyMembers,
+      and(eq(propertyMembers.propertyId, insurancePolicies.propertyId), activeMember(), inArray(propertyMembers.role, ['owner', 'editor'])),
+    )
+    .innerJoin(users, eq(users.id, propertyMembers.userId))
+    .where(and(currentPolicy, gte(insurancePolicies.endsOn, addDays(utcToday, -1)), lte(insurancePolicies.endsOn, addDays(utcToday, POLICY_REMIND_DAYS + 1))));
+  return rows.flatMap((r): NewNotification[] => {
+    const today = todayIn(r.timezone, now);
+    if (r.endsOn < today || r.endsOn > addDays(today, POLICY_REMIND_DAYS)) return [];
+    return [{ userId: r.userId, propertyId: r.propertyId, subjectId: r.policyId, policyId: r.policyId, dueDate: r.endsOn, kind: 'policy_expiring' }];
+  });
+}
+
 /** Envia um e-mail por pessoa com os avisos ainda não enviados. */
 async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; config: Config }) {
   const pending = await db
@@ -268,6 +299,7 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
     .leftJoin(propertyDocuments, eq(propertyDocuments.id, notifications.documentId))
     .leftJoin(issues, eq(issues.id, notifications.issueId))
     .leftJoin(expenses, eq(expenses.id, notifications.expenseId))
+    .leftJoin(insurancePolicies, eq(insurancePolicies.id, notifications.policyId))
     .innerJoin(properties, eq(properties.id, notifications.propertyId))
     .where(
       and(

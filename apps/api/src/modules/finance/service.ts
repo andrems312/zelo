@@ -14,6 +14,7 @@ import {
   type ExpenseCategory,
   type FinanceCategory,
   type FinanceOverview,
+  type IncomeCategory,
   type ForecastItem,
   type IsoDate,
   type RecordKind,
@@ -24,6 +25,7 @@ import type { Db } from '../../db/client';
 import {
   budgets,
   expenses,
+  incomes,
   issueQuotes,
   issues,
   maintenanceTasks,
@@ -34,6 +36,7 @@ import {
   type RecurringExpenseRow,
 } from '../../db/schema';
 import { fromPreviousOwnerSql } from '../../lib/access';
+import { currentIncome } from '../insurance/service';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -318,6 +321,10 @@ export async function financeOverview(db: Db, propertyId: string, year: number, 
   });
 
   const budgetTotal = budgetRows.length ? budgetRows.reduce((s, b) => s + b.cents, 0) : null;
+  const [received] = await db
+    .select({ cents: sum(sql`${incomes.amountCents}`) })
+    .from(incomes)
+    .where(and(eq(incomes.propertyId, propertyId), currentIncome, gte(incomes.receivedOn, yearStart), lte(incomes.receivedOn, yearEnd)));
   return {
     year,
     today,
@@ -327,6 +334,8 @@ export async function financeOverview(db: Db, propertyId: string, year: number, 
       expensesCents: totalSpent - servicesCents,
       pendingCents: [...pending.values()].reduce((s, v) => s + v, 0),
       budgetCents: budgetTotal,
+      receivedCents: received?.cents ?? 0,
+      netCents: totalSpent - (received?.cents ?? 0),
     },
     byCategory,
     bills: billRows.map((e) => toExpense(e, today)),
@@ -340,15 +349,15 @@ export async function financeOverview(db: Db, propertyId: string, year: number, 
 /** Um lançamento do histórico financeiro: serviço do histórico ou despesa. */
 export interface LedgerEntry {
   id: string;
-  source: 'service' | 'expense';
+  source: 'service' | 'expense' | 'income';
   date: IsoDate;
   title: string;
-  category: FinanceCategory;
+  category: FinanceCategory | IncomeCategory;
   /** Área do serviço (elétrica, hidráulica...), só nos serviços. */
   serviceCategory: Category | null;
   /** null: serviço registrado sem valor (só aparece na planilha). */
   cents: number | null;
-  status: 'paid' | 'pending' | 'overdue';
+  status: 'paid' | 'pending' | 'overdue' | 'received';
   providerName: string | null;
   recordKind: RecordKind | null;
   planned: boolean;
@@ -368,7 +377,7 @@ export async function ledger(
   today: IsoDate,
   opts: { unpriced?: boolean } = {},
 ): Promise<LedgerEntry[]> {
-  const range = (col: SQL | typeof serviceRecords.performedOn) =>
+  const range = (col: SQL | typeof serviceRecords.performedOn | typeof incomes.receivedOn) =>
     year === null ? undefined : sql`${col} between ${`${year}-01-01`}::date and ${`${year}-12-31`}::date`;
   const services = await db
     .select()
@@ -390,6 +399,13 @@ export async function ledger(
     .where(and(eq(expenses.propertyId, propertyId), currentPeriodExpense, range(dateOf)))
     .orderBy(desc(dateOf))
     .limit(5000);
+
+  const received = await db
+    .select()
+    .from(incomes)
+    .where(and(eq(incomes.propertyId, propertyId), currentIncome, range(incomes.receivedOn)))
+    .orderBy(desc(incomes.receivedOn))
+    .limit(1000);
 
   const entries: LedgerEntry[] = [
     ...services.map((r) => ({
@@ -423,6 +439,22 @@ export async function ledger(
       warrantyUntil: null,
       sealSeq: null,
       recurring: e.recurringId !== null,
+    })),
+    ...received.map((r) => ({
+      id: r.id,
+      source: 'income' as const,
+      date: r.receivedOn,
+      title: r.title,
+      category: r.category as IncomeCategory,
+      serviceCategory: null,
+      cents: r.amountCents,
+      status: 'received' as const,
+      providerName: null,
+      recordKind: null,
+      planned: false,
+      warrantyUntil: null,
+      sealSeq: null,
+      recurring: false,
     })),
   ];
   // Mais recentes primeiro; no mesmo dia, o que foi lançado por último primeiro.

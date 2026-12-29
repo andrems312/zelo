@@ -513,6 +513,11 @@ export const issues = pgTable(
     roomId: uuid().references(() => rooms.id, { onDelete: 'set null' }),
     /** Data marcada para o serviço (aparece na Agenda). */
     scheduledOn: date({ mode: 'string' }),
+    /** request (pedido de serviço) | incident (ocorrência: aconteceu algo, com hora, causa e danos). */
+    kind: text().notNull().default('request'),
+    occurredAt: timestamp({ withTimezone: true }),
+    incidentCause: text(),
+    damages: text(),
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'set null' }),
     resolvedAt: timestamp({ withTimezone: true }),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
@@ -588,6 +593,7 @@ export const notificationKind = pgEnum('notification_kind', [
   'issue_update',
   'bill_due_soon',
   'bill_overdue',
+  'policy_expiring',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -633,6 +639,8 @@ export const expenses = pgTable(
       .notNull()
       .references(() => properties.id, { onDelete: 'cascade' }),
     recurringId: uuid().references(() => recurringExpenses.id, { onDelete: 'set null' }),
+    /** Parcela do prêmio de uma apólice, gerada ao cadastrá-la. */
+    policyId: uuid().references((): AnyPgColumn => insurancePolicies.id, { onDelete: 'set null' }),
     title: text().notNull(),
     category: text().notNull(),
     amountCents: integer().notNull(),
@@ -646,6 +654,122 @@ export const expenses = pgTable(
     index('expenses_property_due_idx').on(t.propertyId, t.dueOn),
     index('expenses_unpaid_idx').on(t.dueOn).where(sql`${t.paidOn} is null`),
     uniqueIndex('expenses_recurring_due_unique').on(t.recurringId, t.dueOn),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Seguros: apólices, sinistros e recebimentos
+// ---------------------------------------------------------------------------
+
+/**
+ * Apólices de seguro do imóvel (residencial, incêndio do financiamento...). O PDF da apólice
+ * fica em Documentos (`documentId`); o aviso de vencimento sai da apólice, e o documento ligado
+ * a ela não avisa de novo.
+ */
+export const insurancePolicies = pgTable(
+  'insurance_policies',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    kind: text().notNull().default('home'),
+    insurer: text().notNull(),
+    policyNumber: text(),
+    startsOn: date({ mode: 'string' }).notNull(),
+    endsOn: date({ mode: 'string' }).notNull(),
+    premiumCents: integer(),
+    /** Franquia padrão; cada cobertura pode ter a sua nas observações. */
+    deductibleCents: integer(),
+    /** [{ name, limitCents }] */
+    coverages: jsonb().$type<{ name: string; limitCents: number | null }[]>().notNull().default([]),
+    /** Telefone da assistência 24 horas: o que se procura na hora do aperto. */
+    assistancePhone: text(),
+    broker: text(),
+    documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'set null' }),
+    notes: text(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('insurance_policies_property_idx').on(t.propertyId),
+    index('insurance_policies_ends_idx').on(t.endsOn),
+    index('insurance_policies_document_idx').on(t.documentId),
+  ],
+);
+
+/**
+ * Sinistros: o pedido de indenização à seguradora por uma ocorrência. Uma ocorrência tem no
+ * máximo um sinistro. Quando a indenização é paga, ela entra no financeiro como recebimento.
+ */
+export const insuranceClaims = pgTable(
+  'insurance_claims',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    policyId: uuid()
+      .notNull()
+      .references(() => insurancePolicies.id, { onDelete: 'cascade' }),
+    issueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: 'set null' }),
+    claimNumber: text(),
+    status: text().notNull().default('opened'),
+    openedOn: date({ mode: 'string' }).notNull(),
+    claimedCents: integer(),
+    approvedCents: integer(),
+    paidCents: integer(),
+    paidOn: date({ mode: 'string' }),
+    notes: text(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('insurance_claims_property_idx').on(t.propertyId),
+    index('insurance_claims_policy_idx').on(t.policyId),
+    uniqueIndex('insurance_claims_issue_unique').on(t.issueId),
+  ],
+);
+
+/** Linha do tempo do sinistro: mudanças de situação, valores e observações. Só se acrescenta. */
+export const claimEvents = pgTable(
+  'claim_events',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    claimId: uuid()
+      .notNull()
+      .references(() => insuranceClaims.id, { onDelete: 'cascade' }),
+    userId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    action: text().notNull(),
+    data: jsonb().$type<Record<string, unknown>>(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('claim_events_claim_idx').on(t.claimId, t.createdAt)],
+);
+
+/**
+ * Dinheiro que entrou por causa do imóvel: por ora, indenizações de seguro (geradas pelo
+ * sinistro, nunca digitadas à parte). Fica separado das despesas: o financeiro mostra o gasto,
+ * o recebido e o líquido, sem misturar os dois.
+ */
+export const incomes = pgTable(
+  'incomes',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    title: text().notNull(),
+    category: text().notNull(),
+    amountCents: integer().notNull(),
+    receivedOn: date({ mode: 'string' }).notNull(),
+    claimId: uuid().references(() => insuranceClaims.id, { onDelete: 'cascade' }),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('incomes_property_received_idx').on(t.propertyId, t.receivedOn),
+    uniqueIndex('incomes_claim_unique').on(t.claimId),
   ],
 );
 
@@ -692,6 +816,7 @@ export const notifications = pgTable(
     documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'cascade' }),
     issueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: 'cascade' }),
     expenseId: uuid().references((): AnyPgColumn => expenses.id, { onDelete: 'cascade' }),
+    policyId: uuid().references((): AnyPgColumn => insurancePolicies.id, { onDelete: 'cascade' }),
     kind: notificationKind().notNull(),
     /** Data a que o aviso se refere (vencimento, visita marcada, dia do acontecimento). */
     dueDate: date({ mode: 'string' }).notNull(),
@@ -708,6 +833,7 @@ export const notifications = pgTable(
     index('notifications_property_idx').on(t.propertyId),
     index('notifications_issue_idx').on(t.issueId),
     index('notifications_expense_idx').on(t.expenseId),
+    index('notifications_policy_idx').on(t.policyId),
   ],
 );
 
@@ -719,6 +845,8 @@ export type ProviderRow = typeof providers.$inferSelect;
 export type RoomRow = typeof rooms.$inferSelect;
 export type ExpenseRow = typeof expenses.$inferSelect;
 export type RecurringExpenseRow = typeof recurringExpenses.$inferSelect;
+export type PolicyRow = typeof insurancePolicies.$inferSelect;
+export type ClaimRow = typeof insuranceClaims.$inferSelect;
 export type EquipmentRow = typeof equipment.$inferSelect;
 export type ServiceRecordRow = typeof serviceRecords.$inferSelect;
 export type AttachmentRow = typeof attachments.$inferSelect;

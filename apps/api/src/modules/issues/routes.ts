@@ -20,6 +20,8 @@ import {
   type Issue,
   type IssueDetail,
   type IssueEventAction,
+  type IssueKind,
+  type IncidentCause,
   type IssuePriority,
   type IssueStatus,
   type QuoteStatus,
@@ -54,7 +56,15 @@ const quoteParams = z.object({ id: z.uuid(), quoteId: z.uuid() });
 const listQuery = z.object({
   status: z.enum(['active', 'open', 'done', 'canceled', 'closed', 'resolved', 'all']).default('all'),
   propertyId: z.uuid().optional(),
+  kind: z.enum(['request', 'incident']).optional(),
 });
+
+/** Ocorrência não pode ter acontecido no futuro (5 minutos de folga para relógios diferentes). */
+function assertOccurredAt(occurredAt: string | null | undefined) {
+  if (occurredAt && new Date(occurredAt).getTime() > Date.now() + 5 * 60 * 1000) {
+    throw new AppError('VALIDATION_ERROR', 'A ocorrência não pode estar no futuro.', { occurredAt: 'Use agora ou um momento passado.' });
+  }
+}
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -180,6 +190,10 @@ function toIssue(
     id: i.id,
     propertyId: i.propertyId,
     propertyName: x.propertyName,
+    kind: i.kind as IssueKind,
+    occurredAt: i.occurredAt?.toISOString() ?? null,
+    incidentCause: (i.incidentCause as IncidentCause | null) ?? null,
+    damages: i.damages,
     title: i.title,
     description: i.description,
     category: i.category as Category,
@@ -266,6 +280,10 @@ const FIELD_LABELS: Record<string, string> = {
   equipmentId: 'equipamento',
   roomId: 'ambiente',
   scheduledOn: 'data marcada',
+  kind: 'tipo',
+  occurredAt: 'quando aconteceu',
+  incidentCause: 'causa',
+  damages: 'danos',
 };
 
 export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -334,12 +352,12 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Visão geral: as solicitações de todos os imóveis da pessoa. */
   app.get('/issues', { schema: { querystring: listQuery } }, async (req) => {
     const { user } = currentAuth(req);
-    const { status, propertyId } = req.query;
+    const { status, propertyId, kind } = req.query;
     const member = sql`${issues.propertyId} in (select m.property_id from property_members m where m.user_id = ${user.id} and ${activeMemberAs('m')})`;
     return {
       issues: await loadIssues(
         db,
-        and(member, propertyId ? eq(issues.propertyId, propertyId) : undefined, statusFilter(status)),
+        and(member, propertyId ? eq(issues.propertyId, propertyId) : undefined, statusFilter(status), kind ? eq(issues.kind, kind) : undefined),
       ),
     };
   });
@@ -347,7 +365,10 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get('/properties/:id/issues', { schema: { params: idParams, querystring: listQuery } }, async (req) => {
     const { user } = currentAuth(req);
     await requirePermission(db, user.id, req.params.id, 'issues.view');
-    return { issues: await loadIssues(db, and(eq(issues.propertyId, req.params.id), statusFilter(req.query.status))) };
+    const { status, kind } = req.query;
+    return {
+      issues: await loadIssues(db, and(eq(issues.propertyId, req.params.id), statusFilter(status), kind ? eq(issues.kind, kind) : undefined)),
+    };
   });
 
   app.get('/issues/:id', { schema: { params: idParams } }, async (req) => {
@@ -364,6 +385,8 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       throw errors.forbidden(`Limite de ${MAX_ISSUES_PER_PROPERTY} solicitações por imóvel atingido.`);
     }
     const b = req.body;
+    assertOccurredAt(b.occurredAt);
+    const incident = b.kind === 'incident';
     const { providerId } = await resolveProvider(db, propertyId, b.providerId);
     const equipmentId = (await resolveEquipment(db, propertyId, b.equipmentId)) ?? null;
     const roomId = await roomForNewItem(db, propertyId, b.roomId, equipmentId);
@@ -382,6 +405,11 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
           equipmentId,
           roomId,
           scheduledOn: b.scheduledOn ?? null,
+          kind: b.kind,
+          // Os dados da ocorrência só valem para ocorrências.
+          occurredAt: incident ? new Date(b.occurredAt ?? Date.now()) : null,
+          incidentCause: incident ? (b.incidentCause ?? null) : null,
+          damages: incident ? (b.damages ?? null) : null,
           createdById: user.id,
         })
         .returning({ id: issues.id });
@@ -407,12 +435,24 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     if (b.providerId !== undefined) patch.providerId = (await resolveProvider(db, item.propertyId, b.providerId)).providerId;
     if (b.equipmentId !== undefined) patch.equipmentId = (await resolveEquipment(db, item.propertyId, b.equipmentId)) ?? null;
     if (b.roomId !== undefined) patch.roomId = (await resolveRoom(db, item.propertyId, b.roomId)) ?? null;
+    assertOccurredAt(b.occurredAt);
+    const kind = b.kind ?? (item.kind as IssueKind);
+    if (b.kind !== undefined) patch.kind = b.kind;
+    if (kind === 'incident') {
+      if (b.occurredAt !== undefined) patch.occurredAt = b.occurredAt ? new Date(b.occurredAt) : item.occurredAt ?? new Date();
+      else if (!item.occurredAt) patch.occurredAt = new Date();
+      if (b.incidentCause !== undefined) patch.incidentCause = b.incidentCause;
+      if (b.damages !== undefined) patch.damages = b.damages ?? null;
+    } else if (b.kind === 'request') {
+      Object.assign(patch, { occurredAt: null, incidentCause: null, damages: null });
+    }
 
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
+      const value = (v: unknown) => (v instanceof Date ? v.getTime() : v);
       const changed = Object.keys(patch).filter(
-        (k) => (patch as Record<string, unknown>)[k] !== (current as Record<string, unknown>)[k],
+        (k) => value((patch as Record<string, unknown>)[k]) !== value((current as Record<string, unknown>)[k]),
       );
       if (changed.length) {
         await tx.update(issues).set(patch).where(eq(issues.id, current.id));

@@ -218,6 +218,13 @@
       "when": 1798519094771,
       "tag": "0030_finance",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798524935468,
+      "tag": "0031_incidents_insurance",
+      "breakpoints": true
     }
   ]
 }

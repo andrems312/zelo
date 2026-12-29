@@ -4,7 +4,7 @@ import { notifications } from '../../db/schema';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
-type Subject = { taskId: string } | { equipmentId: string } | { recordId: string } | { documentId: string } | { expenseId: string };
+type Subject = { taskId: string } | { equipmentId: string } | { recordId: string } | { documentId: string } | { expenseId: string } | { policyId: string };
 
 /**
  * Marca como lidos os avisos pendentes que perderam o sentido (tarefa pausada, equipamento fora
@@ -19,6 +19,7 @@ export async function dismissNotices(db: Executor, subject: Subject, opts: { due
     recordId: notifications.recordId,
     documentId: notifications.documentId,
     expenseId: notifications.expenseId,
+    policyId: notifications.policyId,
   }[key];
   const filters: (SQL | undefined)[] = [eq(column, id), isNull(notifications.readAt)];
   if (opts.dueDate !== undefined) {

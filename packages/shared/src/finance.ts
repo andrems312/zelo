@@ -21,6 +21,10 @@ export const FINANCE_CATEGORIES = {
 } as const;
 export type FinanceCategory = keyof typeof FINANCE_CATEGORIES;
 
+/** Dinheiro que entra por causa do imóvel. Por ora, só indenizações de seguro (geradas pelo sinistro). */
+export const INCOME_CATEGORIES = { indemnity: 'Indenização de seguro' } as const;
+export type IncomeCategory = keyof typeof INCOME_CATEGORIES;
+
 /** Categorias que vêm dos serviços do histórico, nunca de uma despesa avulsa. */
 export const SERVICE_FINANCE_CATEGORIES = ['maintenance', 'renovation'] as const satisfies readonly FinanceCategory[];
 export const EXPENSE_CATEGORIES = (Object.keys(FINANCE_CATEGORIES) as FinanceCategory[]).filter(
@@ -188,6 +192,9 @@ export interface FinanceOverview {
     expensesCents: number;
     pendingCents: number;
     budgetCents: number | null;
+    /** Recebido no ano (indenizações), e o gasto menos o recebido. */
+    receivedCents: number;
+    netCents: number;
   };
   byCategory: { category: FinanceCategory; spentCents: number; pendingCents: number; budgetCents: number | null }[];
   /** Contas a pagar: atrasadas e as que vencem nos próximos 45 dias. */

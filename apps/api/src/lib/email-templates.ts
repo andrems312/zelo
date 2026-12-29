@@ -58,7 +58,7 @@ export interface DigestItem {
   title: string;
   propertyName: string;
   dueDate: string;
-  kind: 'overdue' | 'due_soon' | 'warranty_expiring' | 'document_expiring' | 'document_expired' | 'bill_due_soon' | 'bill_overdue';
+  kind: 'overdue' | 'due_soon' | 'warranty_expiring' | 'document_expiring' | 'document_expired' | 'bill_due_soon' | 'bill_overdue' | 'policy_expiring';
 }
 
 function formatBrDate(iso: string) {
@@ -74,6 +74,7 @@ const VERB: Record<DigestItem['kind'], string> = {
   document_expired: 'venceu em',
   bill_due_soon: 'vence em',
   bill_overdue: 'venceu em',
+  policy_expiring: 'vigência termina em',
 };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -84,7 +85,7 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
   const soon = items.filter((i) => i.kind === 'due_soon');
   const warranties = items.filter((i) => i.kind === 'warranty_expiring');
   const expired = items.filter((i) => i.kind === 'document_expired');
-  const expiring = items.filter((i) => i.kind === 'document_expiring');
+  const expiring = items.filter((i) => i.kind === 'document_expiring' || i.kind === 'policy_expiring');
   const bills = items.filter((i) => i.kind === 'bill_due_soon' || i.kind === 'bill_overdue');
   const subject =
     overdue.length > 0

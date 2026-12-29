@@ -672,7 +672,11 @@ describe('gastos', () => {
 
   it('csvCell neutraliza fórmulas e escapa separadores', () => {
     expect(csvCell('=1+1')).toBe("'=1+1");
-    expect(csvCell('-5')).toBe("'-5");
+    expect(csvCell('-3800,00')).toBe('-3800,00');
+    expect(csvCell('-1+2')).toBe("'-1+2");
+    // Número negativo puro não executa nada: fica número. Com qualquer outra coisa depois do sinal, é neutralizado.
+    expect(csvCell('-5')).toBe('-5');
+    expect(csvCell('-5+cmd')).toBe("'-5+cmd");
     expect(csvCell('a;b')).toBe('"a;b"');
     expect(csvCell('diz "oi"')).toBe('"diz ""oi"""');
     expect(csvCell(null)).toBe('');

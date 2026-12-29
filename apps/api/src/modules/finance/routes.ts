@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { CATEGORIES, FINANCE_CATEGORIES, todayIn, type Category, type FinanceSummary } from '@zelo/shared';
+import { CATEGORIES, FINANCE_CATEGORIES, INCOME_CATEGORIES, todayIn, type Category, type FinanceSummary } from '@zelo/shared';
 import { properties, serviceRecords } from '../../db/schema';
 import { requirePermission } from '../../lib/access';
 import { currentAuth, requireAuth } from '../../plugins/auth';
@@ -19,7 +19,8 @@ const cents = (expr: SQL) => sql<number>`coalesce(sum(${expr}), 0)::bigint`.mapW
 export function csvCell(value: string | number | null | undefined) {
   if (value === null || value === undefined) return '';
   let text = String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  // Um número negativo puro ("-3800,00") não é fórmula: fica como número, para a soma da coluna funcionar.
+  if (/^[=+\-@\t\r]/.test(text) && !/^-\d+(,\d+)?$/.test(text)) text = `'${text}`;
   return /[";\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -145,17 +146,19 @@ export const financeRoutes: FastifyPluginAsyncZod = async (app) => {
       const property = await db.query.properties.findFirst({ where: eq(properties.id, propertyId) });
       const entries = (await ledger(db, propertyId, year ?? null, todayIn(user.timezone), { unpriced: true })).reverse();
 
-      const STATUS = { paid: 'Pago', pending: 'A pagar', overdue: 'Atrasado' } as const;
+      const STATUS = { paid: 'Pago', pending: 'A pagar', overdue: 'Atrasado', received: 'Recebido' } as const;
+      const LABELS: Record<string, string> = { ...FINANCE_CATEGORIES, ...INCOME_CATEGORIES };
       const header = ['Data', 'Descrição', 'Origem', 'Categoria', 'Área do serviço', 'Prestador', 'Valor (R$)', 'Situação', 'Tipo', 'Garantia até', 'Selo nº'];
       const lines = entries.map((e) =>
         [
           brDate(e.date),
           e.title,
-          e.source === 'service' ? 'Serviço (histórico)' : e.recurring ? 'Conta recorrente' : 'Despesa',
-          FINANCE_CATEGORIES[e.category],
+          e.source === 'service' ? 'Serviço (histórico)' : e.source === 'income' ? 'Recebimento' : e.recurring ? 'Conta recorrente' : 'Despesa',
+          LABELS[e.category],
           e.serviceCategory ? CATEGORIES[e.serviceCategory] : '',
           e.providerName,
-          e.cents === null ? '' : (e.cents / 100).toFixed(2).replace('.', ','),
+          // Recebimento entra negativo: a soma da coluna é o custo líquido.
+          e.cents === null ? '' : ((e.source === 'income' ? -e.cents : e.cents) / 100).toFixed(2).replace('.', ','),
           e.cents === null ? '' : STATUS[e.status],
           e.source === 'service' ? (e.planned ? 'Preventiva (plano)' : 'Corretiva / avulsa') : '',
           e.warrantyUntil ? brDate(e.warrantyUntil) : '',

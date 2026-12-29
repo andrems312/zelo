@@ -18,6 +18,7 @@ export const NOTIFICATION_KINDS = [
   'issue_update',
   'bill_due_soon',
   'bill_overdue',
+  'policy_expiring',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -41,6 +42,7 @@ export const NOTIFICATION_KIND_CATEGORY: Record<NotificationKind, NotificationCa
   issue_update: 'requests',
   bill_due_soon: 'finance',
   bill_overdue: 'finance',
+  policy_expiring: 'documents',
 };
 
 export function kindsOf(category: NotificationCategory): NotificationKind[] {
@@ -56,6 +58,7 @@ export const EMAIL_NOTIFICATION_KINDS = [
   'document_expired',
   'bill_due_soon',
   'bill_overdue',
+  'policy_expiring',
 ] as const satisfies readonly NotificationKind[];
 
 /** Antecedência do aviso de visita ou serviço marcado numa solicitação. */
@@ -83,6 +86,7 @@ export interface AppNotification {
   documentId: string | null;
   issueId: string | null;
   expenseId: string | null;
+  policyId: string | null;
   propertyId: string;
   propertyName: string;
   /** Nome do assunto (a tarefa, o documento, a solicitação...). */
@@ -124,6 +128,12 @@ export function describeNotification(
       };
     case 'warranty_expiring':
       return { headline: `Garantia acabando: ${n.title}`, detail: `A garantia acaba em ${day(n.dueDate)}.`, urgent: false };
+    case 'policy_expiring':
+      return {
+        headline: `Seguro vencendo: ${n.title}`,
+        detail: n.dueDate < today ? `A vigência terminou em ${day(n.dueDate)}.` : `A vigência termina em ${day(n.dueDate)}. Renove ou cote outro seguro.`,
+        urgent: n.dueDate <= addDays(today, 7),
+      };
     case 'document_expiring':
       return { headline: `Documento vencendo: ${n.title}`, detail: `Vence em ${day(n.dueDate)}.`, urgent: false };
     case 'document_expired':
@@ -160,7 +170,7 @@ export function describeNotification(
 function issueUpdateHeadline(who: string, d: Record<string, unknown>, title: string) {
   switch (d.action as IssueEventAction) {
     case 'created':
-      return `${who} abriu a solicitação "${title}"`;
+      return d.kind === 'incident' ? `${who} registrou a ocorrência "${title}"` : `${who} abriu a solicitação "${title}"`;
     case 'quote_approved':
       return `${who} aprovou um orçamento de "${title}"`;
     case 'status_changed':

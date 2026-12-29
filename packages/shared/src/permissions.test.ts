@@ -26,6 +26,8 @@ const MINIMUM: Record<Permission, MemberRole> = {
   'files.edit': 'editor',
   'finance.view': 'viewer',
   'finance.edit': 'editor',
+  'insurance.view': 'viewer',
+  'insurance.edit': 'editor',
   'dossiers.manage': 'owner',
   'members.view': 'viewer',
   'members.manage': 'owner',

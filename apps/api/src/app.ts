@@ -26,6 +26,7 @@ import { documentRoutes } from './modules/documents/routes';
 import { issueRoutes } from './modules/issues/routes';
 import { financeRoutes } from './modules/finance/routes';
 import { expenseRoutes } from './modules/finance/expense-routes';
+import { insuranceRoutes } from './modules/insurance/routes';
 import { notificationRoutes } from './modules/notifications/routes';
 import { onboardingRoutes } from './modules/onboarding/routes';
 import { propertyRoutes } from './modules/properties/routes';
@@ -162,6 +163,7 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(sharingRoutes);
       await api.register(financeRoutes);
       await api.register(expenseRoutes);
+      await api.register(insuranceRoutes);
       await api.register(dossierRoutes);
       api.setNotFoundHandler((_req, reply) => {
         const body: ApiErrorBody = { error: { code: 'NOT_FOUND', message: 'Rota não encontrada.' } };
