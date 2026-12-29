@@ -18,6 +18,7 @@ export function toAttachment(a: AttachmentRow): Attachment {
     sha256: a.sha256,
     createdAt: a.createdAt.toISOString(),
     addedAfterSeal: a.addedAfterSeal,
+    stage: (a.stage as Attachment['stage']) ?? null,
   };
 }
 

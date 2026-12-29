@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
 import { AlertTriangle, CalendarClock, Download, Pencil, Plus, Repeat, Target, Wallet } from 'lucide-react';
 import {
   CATEGORIES,
@@ -48,6 +49,9 @@ export function FinanceTab({ propertyId, canEdit }: { propertyId: string; canEdi
   const currentYear = Number(today.slice(0, 4));
   const [year, setYear] = useState(currentYear);
   const [modal, setModal] = useState<Modal>(null);
+  const navigate = useNavigate();
+  // Pagamento de reforma se edita pela reforma (a categoria dela não existe numa despesa avulsa).
+  const openRenovations = () => void navigate({ to: '/app/imoveis/$propertyId', params: { propertyId }, search: { aba: 'reformas' } });
   const overview = useQuery(overviewQuery(propertyId, year));
   const lastYear = useQuery({ ...overviewQuery(propertyId, year - 1), enabled: modal?.kind === 'budget' });
   const recurring = useQuery(recurringQuery(propertyId));
@@ -132,7 +136,7 @@ export function FinanceTab({ propertyId, canEdit }: { propertyId: string; canEdi
         </Card>
       )}
 
-      <Bills overview={o} canEdit={canEdit} onPay={(expense) => setModal({ kind: 'pay', expense })} onEdit={(expense) => setModal({ kind: 'expense', expense })} />
+      <Bills overview={o} canEdit={canEdit} onPay={(expense) => setModal({ kind: 'pay', expense })} onEdit={(expense) => (expense.renovationId ? openRenovations() : setModal({ kind: 'expense', expense }))} />
 
       <Summary overview={o} />
 
@@ -154,7 +158,8 @@ export function FinanceTab({ propertyId, canEdit }: { propertyId: string; canEdi
         canEdit={canEdit}
         onEdit={(id) => {
           const expense = byId.get(id);
-          if (expense) setModal({ kind: 'expense', expense });
+          if (expense?.renovationId) openRenovations();
+          else if (expense) setModal({ kind: 'expense', expense });
         }}
       />
 

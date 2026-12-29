@@ -234,6 +234,9 @@ export function InstantUpload({
 // Galeria
 // ---------------------------------------------------------------------------
 
+/** Etapa da foto de reforma, marcada na miniatura. */
+const STAGE_LABEL = { before: 'Antes', during: 'Durante', after: 'Depois' } as const;
+
 export function AttachmentGallery({
   attachments,
   canDelete,
@@ -278,9 +281,9 @@ export function AttachmentGallery({
               >
                 <img src={attachmentUrl(a)} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
               </button>
-              {showDate && (
+              {(showDate || a.stage) && (
                 <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-stone-900/70 px-1.5 py-0.5 text-[11px] font-medium text-white">
-                  {addedOn(a)}
+                  {showDate ? addedOn(a) : STAGE_LABEL[a.stage!]}
                 </span>
               )}
               {deletable(a) && (

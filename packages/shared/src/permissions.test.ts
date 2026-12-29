@@ -28,6 +28,8 @@ const MINIMUM: Record<Permission, MemberRole> = {
   'finance.edit': 'editor',
   'insurance.view': 'viewer',
   'insurance.edit': 'editor',
+  'renovations.view': 'viewer',
+  'renovations.edit': 'editor',
   'dossiers.manage': 'owner',
   'members.view': 'viewer',
   'members.manage': 'owner',

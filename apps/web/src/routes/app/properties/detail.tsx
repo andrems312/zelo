@@ -52,6 +52,7 @@ import { DossierDialog } from '@/features/sharing/dossier';
 import { useForm } from '@/lib/use-form';
 import { FinanceTab } from '@/features/finance/finance-tab';
 import { InsuranceTab } from '@/features/insurance/insurance-tab';
+import { RenovationsTab } from '@/features/renovations/ui';
 import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -171,6 +172,7 @@ export function PropertyDetailPage() {
             ['documentos', 'Documentos'],
             ['gastos', 'Gastos'],
             ['seguros', 'Seguros'],
+            ['reformas', 'Reformas'],
             ['ambientes', 'Ambientes'],
             ['equipamentos', 'Equipamentos'],
             ['prestadores', 'Prestadores'],
@@ -200,6 +202,7 @@ export function PropertyDetailPage() {
       {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={can(p.role, 'documents.edit')} />}
       {tab === 'gastos' && <FinanceTab propertyId={p.id} canEdit={can(p.role, 'finance.edit')} />}
       {tab === 'seguros' && <InsuranceTab propertyId={p.id} canEdit={can(p.role, 'insurance.edit')} />}
+      {tab === 'reformas' && <RenovationsTab propertyId={p.id} canEdit={can(p.role, 'renovations.edit')} />}
       {tab === 'ambientes' && (
         <RoomsTab propertyId={p.id} kind={p.kind} features={p.features} canEdit={can(p.role, 'rooms.edit')} />
       )}

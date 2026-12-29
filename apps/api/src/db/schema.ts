@@ -426,6 +426,8 @@ export const serviceRecords = pgTable(
     kind: text(),
     equipmentId: uuid().references(() => equipment.id, { onDelete: 'set null' }),
     roomId: uuid().references(() => rooms.id, { onDelete: 'set null' }),
+    /** Serviço gerado ao concluir uma reforma: os pagamentos dela já estão no financeiro. */
+    renovationId: uuid().references((): AnyPgColumn => renovations.id, { onDelete: 'set null' }),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     sealSeq: integer(),
     sealPrevHash: text(),
@@ -444,6 +446,7 @@ export const serviceRecords = pgTable(
     index('service_records_warranty_idx').on(t.warrantyUntil),
     index('service_records_equipment_idx').on(t.equipmentId),
     index('service_records_room_idx').on(t.roomId),
+    index('service_records_renovation_idx').on(t.renovationId),
   ],
 );
 
@@ -459,6 +462,10 @@ export const attachments = pgTable(
     documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'cascade' }),
     /** Fotos e orçamentos em papel de uma solicitação (material de trabalho, fora do selo). */
     issueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: 'cascade' }),
+    /** Fotos e papéis de uma reforma em andamento; ao concluir, antes e depois vão para o serviço. */
+    renovationId: uuid().references((): AnyPgColumn => renovations.id, { onDelete: 'cascade' }),
+    /** Etapa da foto de reforma: before | during | after. */
+    stage: text(),
     filename: text().notNull(),
     mimeType: text().notNull(),
     sizeBytes: integer().notNull(),
@@ -479,9 +486,10 @@ export const attachments = pgTable(
     index('attachments_document_idx').on(t.documentId),
     index('attachments_property_idx').on(t.propertyId),
     index('attachments_issue_idx').on(t.issueId),
+    index('attachments_renovation_idx').on(t.renovationId),
     check(
       'attachments_single_owner',
-      sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}, ${t.issueId}) = 1`,
+      sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}, ${t.issueId}, ${t.renovationId}) = 1`,
     ),
   ],
 );
@@ -641,6 +649,8 @@ export const expenses = pgTable(
     recurringId: uuid().references(() => recurringExpenses.id, { onDelete: 'set null' }),
     /** Parcela do prêmio de uma apólice, gerada ao cadastrá-la. */
     policyId: uuid().references((): AnyPgColumn => insurancePolicies.id, { onDelete: 'set null' }),
+    /** Pagamento de uma reforma (categoria renovation). */
+    renovationId: uuid().references((): AnyPgColumn => renovations.id, { onDelete: 'set null' }),
     title: text().notNull(),
     category: text().notNull(),
     amountCents: integer().notNull(),
@@ -773,6 +783,61 @@ export const incomes = pgTable(
   ],
 );
 
+// ---------------------------------------------------------------------------
+// Reformas
+// ---------------------------------------------------------------------------
+
+/**
+ * Uma reforma ou melhoria: escopo, prazos, orçamento, responsável técnico (ART/RRT) e a
+ * aprovação do condomínio. Os pagamentos são despesas (`expenses.renovation_id`); concluir
+ * gera um serviço no Histórico (`record_id`), selado com as fotos de antes e depois.
+ */
+export const renovations = pgTable(
+  'renovations',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    title: text().notNull(),
+    scope: text(),
+    category: text().notNull().default('finishes'),
+    status: text().notNull().default('planning'),
+    plannedStartOn: date({ mode: 'string' }),
+    plannedEndOn: date({ mode: 'string' }),
+    startedOn: date({ mode: 'string' }),
+    finishedOn: date({ mode: 'string' }),
+    budgetCents: bigint({ mode: 'number' }),
+    providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
+    technicalName: text(),
+    technicalRegistry: text(),
+    artNumber: text(),
+    artDocumentId: uuid().references(() => propertyDocuments.id, { onDelete: 'set null' }),
+    condoApproval: text().notNull().default('not_needed'),
+    condoDocumentId: uuid().references(() => propertyDocuments.id, { onDelete: 'set null' }),
+    condoDecidedOn: date({ mode: 'string' }),
+    recordId: uuid().references((): AnyPgColumn => serviceRecords.id, { onDelete: 'set null' }),
+    notes: text(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [index('renovations_property_idx').on(t.propertyId), uniqueIndex('renovations_record_unique').on(t.recordId)],
+);
+
+/** Ambientes que a reforma atinge. */
+export const renovationRooms = pgTable(
+  'renovation_rooms',
+  {
+    renovationId: uuid()
+      .notNull()
+      .references(() => renovations.id, { onDelete: 'cascade' }),
+    roomId: uuid()
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.renovationId, t.roomId] }), index('renovation_rooms_room_idx').on(t.roomId)],
+);
+
 /** Orçamento do ano por categoria. */
 export const budgets = pgTable(
   'budgets',
@@ -846,6 +911,7 @@ export type RoomRow = typeof rooms.$inferSelect;
 export type ExpenseRow = typeof expenses.$inferSelect;
 export type RecurringExpenseRow = typeof recurringExpenses.$inferSelect;
 export type PolicyRow = typeof insurancePolicies.$inferSelect;
+export type RenovationRow = typeof renovations.$inferSelect;
 export type ClaimRow = typeof insuranceClaims.$inferSelect;
 export type EquipmentRow = typeof equipment.$inferSelect;
 export type ServiceRecordRow = typeof serviceRecords.$inferSelect;

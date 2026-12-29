@@ -36,6 +36,7 @@ const TransferPage = lazyRouteComponent(() => import('@/routes/app/transfer'), '
 const NotificationsPage = lazyRouteComponent(() => import('@/routes/app/notifications'), 'NotificationsPage');
 const RequestsPage = lazyRouteComponent(() => import('@/routes/app/requests'), 'RequestsPage');
 const RequestDetailPage = lazyRouteComponent(() => import('@/routes/app/request-detail'), 'RequestDetailPage');
+const RenovationDetailPage = lazyRouteComponent(() => import('@/routes/app/renovation-detail'), 'RenovationDetailPage');
 const InvitePage = lazyRouteComponent(() => import('@/routes/public/invite'), 'InvitePage');
 const VerifyDossierPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierPage');
 const VerifyDossierFormPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierFormPage');
@@ -149,7 +150,7 @@ const propertyRoute = createRoute({
   validateSearch: z.object({
     // "pendencias" é o nome antigo da aba Solicitações: links antigos continuam funcionando.
     aba: z
-      .enum(['plano', 'solicitacoes', 'pendencias', 'historico', 'documentos', 'gastos', 'seguros', 'ambientes', 'equipamentos', 'prestadores', 'sobre'])
+      .enum(['plano', 'solicitacoes', 'pendencias', 'historico', 'documentos', 'gastos', 'seguros', 'reformas', 'ambientes', 'equipamentos', 'prestadores', 'sobre'])
       .transform((a) => (a === 'pendencias' ? 'solicitacoes' : a))
       .optional()
       .catch(undefined),
@@ -170,6 +171,12 @@ const requestDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/solicitacoes/$issueId',
   component: RequestDetailPage,
+});
+
+const renovationRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/reformas/$renovationId',
+  component: RenovationDetailPage,
 });
 
 const routeTree = rootRoute.addChildren([
@@ -193,6 +200,7 @@ const routeTree = rootRoute.addChildren([
     agendaRoute,
     requestsRoute,
     requestDetailRoute,
+    renovationRoute,
     notificationsRoute,
     transferRoute,
   ]),

@@ -8,8 +8,9 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_ITEM,
   PROPERTY_STORAGE_QUOTA_BYTES,
+  photoStageSchema,
 } from '@zelo/shared';
-import { attachments, equipment, issues, serviceRecords } from '../../db/schema';
+import { attachments, equipment, issues, renovations, serviceRecords } from '../../db/schema';
 import { assertWithinUndoWindow, logDocumentEvent, requireOpenDocument } from '../documents/routes';
 import { requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
@@ -54,9 +55,12 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
             equipmentId: z.uuid().optional(),
             documentId: z.uuid().optional(),
             issueId: z.uuid().optional(),
+            renovationId: z.uuid().optional(),
+            /** Etapa da foto de reforma (antes, durante, depois). */
+            stage: photoStageSchema.optional(),
           })
-          .refine((q) => [q.recordId, q.equipmentId, q.documentId, q.issueId].filter(Boolean).length === 1, {
-            error: 'Informe o registro, o equipamento, o documento ou a solicitação.',
+          .refine((q) => [q.recordId, q.equipmentId, q.documentId, q.issueId, q.renovationId].filter(Boolean).length === 1, {
+            error: 'Informe o registro, o equipamento, o documento, a solicitação ou a reforma.',
           }),
       },
       config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
@@ -65,7 +69,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
       await requirePermission(db, user.id, propertyId, 'files.edit');
-      const { recordId, equipmentId, documentId, issueId } = req.query;
+      const { recordId, equipmentId, documentId, issueId, renovationId, stage } = req.query;
 
       if (recordId) {
         const record = await db.query.serviceRecords.findFirst({
@@ -81,6 +85,16 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
           columns: { id: true },
         });
         if (!issue) throw errors.notFound('Solicitação não encontrada.');
+      } else if (renovationId) {
+        const renovation = await db.query.renovations.findFirst({
+          where: and(eq(renovations.id, renovationId), eq(renovations.propertyId, propertyId)),
+          columns: { id: true, status: true },
+        });
+        if (!renovation) throw errors.notFound('Reforma não encontrada.');
+        // Concluída: as fotos de antes e depois já foram para o serviço selado.
+        if (renovation.status === 'done') {
+          throw new AppError('CONFLICT', 'A reforma já foi concluída. Junte o arquivo ao serviço dela no Histórico.');
+        }
       } else {
         const item = await db.query.equipment.findFirst({
           where: and(eq(equipment.id, equipmentId!), eq(equipment.propertyId, propertyId)),
@@ -94,7 +108,9 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
           ? eq(attachments.documentId, documentId)
           : issueId
             ? eq(attachments.issueId, issueId)
-            : eq(attachments.equipmentId, equipmentId!);
+            : renovationId
+              ? eq(attachments.renovationId, renovationId)
+              : eq(attachments.equipmentId, equipmentId!);
       if ((await db.$count(attachments, owner)) >= MAX_ATTACHMENTS_PER_ITEM) {
         throw new AppError('VALIDATION_ERROR', `Cada item aceita até ${MAX_ATTACHMENTS_PER_ITEM} arquivos.`);
       }
@@ -157,6 +173,8 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
               equipmentId: equipmentId ?? null,
               documentId: documentId ?? null,
               issueId: issueId ?? null,
+              renovationId: renovationId ?? null,
+              stage: renovationId ? (stage ?? 'during') : null,
               filename: cleanFilename(file.filename, mimeType),
               mimeType,
               sizeBytes: stored.sizeBytes,

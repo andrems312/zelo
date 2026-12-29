@@ -5,6 +5,7 @@ export * from './documents';
 export * from './errors';
 export * from './finance';
 export * from './insurance';
+export * from './renovations';
 export * from './issues';
 export * from './notifications';
 export * from './passport';

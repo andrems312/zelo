@@ -28,6 +28,7 @@ import {
   resolveEquipment,
   resolveProvider,
 } from './service';
+import { reopenRenovation } from '../renovations/service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { dismissNotices } from '../notifications/dismiss';
 
@@ -198,6 +199,8 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
         const task = await tx.query.maintenanceTasks.findFirst({ where: eq(maintenanceTasks.id, record.taskId) });
         if (task) return { files: fileTargets(await undoCompletion(tx, task, record.completionId, user.id)), result: null };
       }
+      // Serviço de uma reforma: as fotos voltam para ela, que volta a ficar em obra.
+      if (record.renovationId) await reopenRenovation(tx, record.renovationId, record.id);
       const files = await tx
         .select({ key: attachments.storageKey })
         .from(attachments)

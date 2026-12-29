@@ -36,6 +36,9 @@ export const PERMISSIONS = [
   'insurance.view',
   /** Apólices e sinistros. */
   'insurance.edit',
+  'renovations.view',
+  /** Reformas e os pagamentos delas. */
+  'renovations.edit',
   'dossiers.manage',
   'members.view',
   /** Convidar, mudar o papel e remover outras pessoas. */
@@ -57,6 +60,7 @@ const VIEW: Permission[] = [
   'files.view',
   'finance.view',
   'insurance.view',
+  'renovations.view',
   'members.view',
   'ownership.view',
 ];
@@ -73,6 +77,7 @@ const EDIT: Permission[] = [
   'files.edit',
   'finance.edit',
   'insurance.edit',
+  'renovations.edit',
 ];
 
 const OWN: Permission[] = ['property.delete', 'records.void', 'dossiers.manage', 'members.manage', 'transfer.manage'];

@@ -153,7 +153,7 @@ export const financeRoutes: FastifyPluginAsyncZod = async (app) => {
         [
           brDate(e.date),
           e.title,
-          e.source === 'service' ? 'Serviço (histórico)' : e.source === 'income' ? 'Recebimento' : e.recurring ? 'Conta recorrente' : 'Despesa',
+          e.source === 'service' ? 'Serviço (histórico)' : e.source === 'income' ? 'Recebimento' : e.renovationId ? 'Pagamento de reforma' : e.recurring ? 'Conta recorrente' : 'Despesa',
           LABELS[e.category],
           e.serviceCategory ? CATEGORIES[e.serviceCategory] : '',
           e.providerName,

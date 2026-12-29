@@ -30,6 +30,8 @@ export interface Attachment {
    * continua igual, e o arquivo aparece à parte, com a data em que chegou.
    */
   addedAfterSeal: boolean;
+  /** Foto de reforma: antes, durante ou depois da obra. */
+  stage: 'before' | 'during' | 'after' | null;
 }
 
 export function isImage(a: Pick<Attachment, 'mimeType'>) {

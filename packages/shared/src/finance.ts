@@ -118,12 +118,16 @@ export interface Expense {
   id: string;
   propertyId: string;
   title: string;
-  category: ExpenseCategory;
+  /** Pagamento de reforma tem a categoria Reforma, que não se escolhe numa despesa avulsa. */
+  category: ExpenseCategory | 'renovation';
   amountCents: number;
   dueOn: IsoDate;
   paidOn: IsoDate | null;
   status: ExpenseStatus;
   recurringId: string | null;
+  /** Pagamento de uma reforma (edita-se por ela) ou parcela do prêmio de uma apólice. */
+  renovationId: string | null;
+  policyId: string | null;
   notes: string | null;
   createdAt: string;
 }

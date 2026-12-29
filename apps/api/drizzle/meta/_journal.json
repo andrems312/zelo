@@ -225,6 +225,13 @@
       "when": 1798524935468,
       "tag": "0031_incidents_insurance",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798526970156,
+      "tag": "0032_renovations",
+      "breakpoints": true
     }
   ]
 }

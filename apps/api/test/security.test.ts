@@ -117,6 +117,7 @@ describe('matriz de autorização', async () => {
       await owner.post(`/api/properties/${propertyId}/policies`, { insurer: 'Seguradora', startsOn: '2030-01-01', endsOn: '2030-12-31' })
     ).json().policy.id;
     const claimId = (await owner.post(`/api/properties/${propertyId}/claims`, { policyId })).json().claim.id;
+    const renovationId = (await owner.post(`/api/properties/${propertyId}/renovations`, { title: 'Reforma' })).json().renovation.id;
     await sealPendingRecords(t.db, 0);
     const dossierId = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier.id;
     const inviteId = (await owner.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).json()
@@ -136,6 +137,7 @@ describe('matriz de autorização', async () => {
       'recurring-expenses': recurringId,
       policies: policyId,
       claims: claimId,
+      renovations: renovationId,
       dossiers: dossierId,
       invites: inviteId,
     };

@@ -51,12 +51,14 @@ export function toExpense(e: ExpenseRow, today: IsoDate): Expense {
     id: e.id,
     propertyId: e.propertyId,
     title: e.title,
-    category: e.category as ExpenseCategory,
+    category: e.category as ExpenseCategory | 'renovation',
     amountCents: e.amountCents,
     dueOn: e.dueOn,
     paidOn: e.paidOn,
     status: expenseStatus(e, today),
     recurringId: e.recurringId,
+    renovationId: e.renovationId,
+    policyId: e.policyId,
     notes: e.notes,
     createdAt: e.createdAt.toISOString(),
   };
@@ -183,7 +185,13 @@ export async function financeOverview(db: Db, propertyId: string, year: number, 
   const yearStart = `${year}-01-01`;
   const yearEnd = `${year}-12-31`;
   const visible = and(eq(expenses.propertyId, propertyId), currentPeriodExpense);
-  const validRecords = and(eq(serviceRecords.propertyId, propertyId), isNull(serviceRecords.voidedAt), isNotNull(serviceRecords.costCents));
+  // O serviço de uma reforma concluída não soma: os pagamentos dela já estão nas despesas.
+  const validRecords = and(
+    eq(serviceRecords.propertyId, propertyId),
+    isNull(serviceRecords.voidedAt),
+    isNotNull(serviceRecords.costCents),
+    isNull(serviceRecords.renovationId),
+  );
 
   // Ano: gasto por categoria (serviços pela data em que foram feitos; despesas pela data do pagamento).
   const servicesByCat = await db
@@ -358,6 +366,8 @@ export interface LedgerEntry {
   /** null: serviço registrado sem valor (só aparece na planilha). */
   cents: number | null;
   status: 'paid' | 'pending' | 'overdue' | 'received';
+  /** Pagamento de reforma: edita-se pela reforma. */
+  renovationId: string | null;
   providerName: string | null;
   recordKind: RecordKind | null;
   planned: boolean;
@@ -386,6 +396,7 @@ export async function ledger(
       and(
         eq(serviceRecords.propertyId, propertyId),
         isNull(serviceRecords.voidedAt),
+        isNull(serviceRecords.renovationId),
         opts.unpriced ? undefined : isNotNull(serviceRecords.costCents),
         range(serviceRecords.performedOn),
       ),
@@ -423,6 +434,7 @@ export async function ledger(
       warrantyUntil: r.warrantyUntil,
       sealSeq: r.sealSeq,
       recurring: false,
+      renovationId: null,
     })),
     ...own.map((e) => ({
       id: e.id,
@@ -439,6 +451,7 @@ export async function ledger(
       warrantyUntil: null,
       sealSeq: null,
       recurring: e.recurringId !== null,
+      renovationId: e.renovationId,
     })),
     ...received.map((r) => ({
       id: r.id,
@@ -455,6 +468,7 @@ export async function ledger(
       warrantyUntil: null,
       sealSeq: null,
       recurring: false,
+      renovationId: null,
     })),
   ];
   // Mais recentes primeiro; no mesmo dia, o que foi lançado por último primeiro.

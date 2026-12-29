@@ -60,6 +60,8 @@ export function useInvalidateProof() {
         'documents',
         // Excluir ou anular o registro de uma solicitação desfaz o vínculo dela.
         'issues',
+        // Fotos e serviço de uma reforma.
+        'renovations',
         'tasks',
         'overview',
         'notifications',
@@ -137,7 +139,12 @@ export function useDeleteAttachment() {
   return useMutation({ mutationFn: (id: string) => api('DELETE', `/attachments/${id}`), onSuccess: invalidate });
 }
 
-export type UploadTarget = { recordId: string } | { equipmentId: string } | { documentId: string } | { issueId: string };
+export type UploadTarget =
+  | { recordId: string }
+  | { equipmentId: string }
+  | { documentId: string }
+  | { issueId: string }
+  | { renovationId: string; stage: 'before' | 'during' | 'after' };
 
 export function uploadAttachment(
   propertyId: string,
@@ -153,7 +160,9 @@ export function uploadAttachment(
         ? `documentId=${target.documentId}`
         : 'issueId' in target
           ? `issueId=${target.issueId}`
-          : `equipmentId=${target.equipmentId}`;
+          : 'renovationId' in target
+            ? `renovationId=${target.renovationId}&stage=${target.stage}`
+            : `equipmentId=${target.equipmentId}`;
   return uploadFile<{ attachment: Attachment }>(`/properties/${propertyId}/attachments?${query}`, blob, name, onProgress).then(
     (r) => r.attachment,
   );

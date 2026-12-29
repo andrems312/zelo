@@ -397,7 +397,7 @@ try {
     year: Number(today.slice(0, 4)),
     items: [
       { category: 'maintenance', amountCents: 400000 },
-      { category: 'renovation', amountCents: 300000 },
+      { category: 'renovation', amountCents: 2000000 },
       { category: 'condo', amountCents: 1020000 },
       { category: 'tax', amountCents: 150000 },
       { category: 'insurance', amountCents: 70000 },
@@ -405,6 +405,29 @@ try {
       { category: 'furnishing', amountCents: 300000 },
     ],
   });
+
+  // Uma reforma em obra: orçamento, dois pagamentos feitos e a parcela final a pagar.
+  const { renovation: banheiro } = await call('POST', `/properties/${pid}/renovations`, {
+    title: 'Reforma do banheiro social',
+    scope: 'Trocar revestimento e louças, refazer a impermeabilização do box e a hidráulica do chuveiro.',
+    category: 'hydraulic',
+    status: 'in_progress',
+    startedOn: ago(18),
+    plannedStartOn: ago(20),
+    plannedEndOn: ahead(15),
+    budgetCents: 1800000,
+    roomIds: [room('Banheiro social')],
+    providerId: outra,
+    technicalName: 'Arq. Paula Mendes',
+    technicalRegistry: 'CAU A123456-7',
+    artNumber: 'RRT 13928374',
+    condoApproval: 'approved',
+    condoDecidedOn: ago(25),
+    notes: 'Obra das 9h às 17h, conforme o regulamento do condomínio.',
+  });
+  await call('POST', `/renovations/${banheiro.id}/payments`, { title: 'Sinal da obra', amountCents: 600000, dueOn: ago(18), paidOn: ago(18) });
+  await call('POST', `/renovations/${banheiro.id}/payments`, { title: 'Revestimentos e louças', amountCents: 520000, dueOn: ago(10), paidOn: ago(10) });
+  await call('POST', `/renovations/${banheiro.id}/payments`, { title: 'Parcela final', amountCents: 600000, dueOn: ahead(16) });
 
   // Um dossiê já emitido, para ver a página pública de verificação.
   const { dossier } = await call('POST', `/properties/${pid}/dossiers`, { includePhotos: false });
