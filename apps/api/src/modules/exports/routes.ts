@@ -26,6 +26,7 @@ const SECTIONS: [file: string, path: string, detail?: string][] = [
   ['equipamentos', '/equipment', '/api/equipment/'],
   ['ambientes', '/rooms'],
   ['documentos', '/documents'],
+  ['garantias', '/warranties'],
   ['prestadores', '/providers'],
   ['solicitacoes', '/issues', '/api/issues/'],
   ['gastos-resumo', '/finance'],

@@ -14,6 +14,7 @@ import {
   expenses,
   insurancePolicies,
   leases,
+  constructionWarranties,
   issues,
   maintenanceTasks,
   notifications,
@@ -92,6 +93,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       .leftJoin(expenses, eq(expenses.id, notifications.expenseId))
       .leftJoin(insurancePolicies, eq(insurancePolicies.id, notifications.policyId))
       .leftJoin(leases, eq(leases.id, notifications.leaseId))
+      .leftJoin(constructionWarranties, eq(constructionWarranties.id, notifications.warrantyId))
       .where(
         and(
           visible(user.id),

@@ -20,3 +20,4 @@ export * from './properties';
 export * from './records';
 export * from './rooms';
 export * from './sharing';
+export * from './warranties';

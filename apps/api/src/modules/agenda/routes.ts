@@ -9,6 +9,7 @@ import {
   taskStatus,
   todayIn,
   WARRANTY_SOON_DAYS,
+  WARRANTY_ENDING_DAYS,
   type AgendaItem,
   type WarrantyItem,
   type Category,
@@ -21,6 +22,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
+  constructionWarranties,
   equipment,
   issueQuotes,
   issues,
@@ -199,7 +201,30 @@ async function expiringWarranties(db: Db, userId: string, today: IsoDate): Promi
     .innerJoin(properties, eq(properties.id, serviceRecords.propertyId))
     .where(and(gte(serviceRecords.warrantyUntil, today), lte(serviceRecords.warrantyUntil, until), isNull(serviceRecords.voidedAt)));
 
+  // Garantias da construção: com 90 dias, tempo de vistoriar e acionar a construtora.
+  const construction = await db
+    .select({
+      id: constructionWarranties.id,
+      title: constructionWarranties.title,
+      propertyId: properties.id,
+      propertyName: properties.name,
+      warrantyUntil: constructionWarranties.endsOn,
+    })
+    .from(constructionWarranties)
+    .innerJoin(
+      propertyMembers,
+      and(
+        eq(propertyMembers.propertyId, constructionWarranties.propertyId),
+        eq(propertyMembers.userId, userId),
+        activeMember(),
+        roleCanSql(propertyMembers.role, 'documents.view'),
+      ),
+    )
+    .innerJoin(properties, eq(properties.id, constructionWarranties.propertyId))
+    .where(and(gte(constructionWarranties.endsOn, today), lte(constructionWarranties.endsOn, addDays(today, WARRANTY_ENDING_DAYS))));
+
   return [
+    ...construction.map((w) => ({ ...w, kind: 'construction' as const })),
     ...equip.map((e) => ({ ...e, kind: 'equipment' as const, warrantyUntil: e.warrantyUntil! })),
     ...services.map((r) => ({ ...r, kind: 'service' as const, warrantyUntil: r.warrantyUntil! })),
   ].sort((a, b) => a.warrantyUntil.localeCompare(b.warrantyUntil));

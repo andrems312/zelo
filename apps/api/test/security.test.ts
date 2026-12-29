@@ -130,6 +130,9 @@ describe('matriz de autorização', async () => {
     const batch = (
       await owner.upload(`/api/properties/${propertyId}/imports?source=csv&target=expense`, new TextEncoder().encode('Data;Descrição;Valor\n01/01/2026;Luz;10,00'), 'a.csv')
     ).json().batch;
+    const warrantyId = (
+      await owner.post(`/api/properties/${propertyId}/warranties`, { system: 'waterproofing', title: 'Impermeabilização', startsOn: today, months: 60 })
+    ).json().warranty.id;
     const inviteId = (await owner.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).json()
       .invite.id;
 
@@ -155,6 +158,7 @@ describe('matriz de autorização', async () => {
       invites: inviteId,
       imports: batch.id,
       'import-rows': batch.rows[0].id,
+      warranties: warrantyId,
     };
 
     const stranger = await t.client();

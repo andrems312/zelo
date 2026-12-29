@@ -952,6 +952,8 @@ export const notifications = pgTable(
     expenseId: uuid().references((): AnyPgColumn => expenses.id, { onDelete: 'cascade' }),
     policyId: uuid().references((): AnyPgColumn => insurancePolicies.id, { onDelete: 'cascade' }),
     leaseId: uuid().references((): AnyPgColumn => leases.id, { onDelete: 'cascade' }),
+    /** Garantia da construção que está acabando. */
+    warrantyId: uuid().references((): AnyPgColumn => constructionWarranties.id, { onDelete: 'cascade' }),
     kind: notificationKind().notNull(),
     /** Data a que o aviso se refere (vencimento, visita marcada, dia do acontecimento). */
     dueDate: date({ mode: 'string' }).notNull(),
@@ -1362,3 +1364,51 @@ export const aiUsage = pgTable(
 
 export type ImportBatchRow = typeof importBatches.$inferSelect;
 export type ImportRowRow = typeof importRows.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Garantias da construção, por sistema (ver shared/warranties.ts)
+// ---------------------------------------------------------------------------
+
+/**
+ * Prazo e fonte vêm do termo de garantia ou do manual do imóvel, informados por quem cadastra:
+ * o Zelo não presume prazos normativos. Fica com o imóvel na venda, como os documentos.
+ */
+export const constructionWarranties = pgTable(
+  'construction_warranties',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    system: text().notNull(),
+    title: text().notNull(),
+    startsOn: date({ mode: 'string' }).notNull(),
+    months: integer().notNull(),
+    /** startsOn + months, guardado para consultar o que vence. */
+    endsOn: date({ mode: 'string' }).notNull(),
+    source: text(),
+    documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'set null' }),
+    conditions: text(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('construction_warranties_property_idx').on(t.propertyId),
+    index('construction_warranties_ends_idx').on(t.endsOn),
+    check('construction_warranties_months_check', sql`${t.months} between 1 and 600`),
+  ],
+);
+
+/** Manutenções do plano que o termo exige para manter a garantia. */
+export const constructionWarrantyTasks = pgTable(
+  'construction_warranty_tasks',
+  {
+    warrantyId: uuid()
+      .notNull()
+      .references(() => constructionWarranties.id, { onDelete: 'cascade' }),
+    taskId: uuid()
+      .notNull()
+      .references(() => maintenanceTasks.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.warrantyId, t.taskId] }), index('construction_warranty_tasks_task_idx').on(t.taskId)],
+);

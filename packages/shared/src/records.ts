@@ -392,8 +392,8 @@ export function formatMoney(cents: number): string {
 
 /** Garantia que está acabando, para o painel inicial. */
 export interface WarrantyItem {
-  kind: 'equipment' | 'service';
-  /** Id do equipamento ou do registro de serviço. */
+  kind: 'equipment' | 'service' | 'construction';
+  /** Id do equipamento, do registro de serviço ou da garantia da construção. */
   id: string;
   title: string;
   propertyId: string;

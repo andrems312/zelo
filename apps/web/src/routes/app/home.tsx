@@ -186,7 +186,7 @@ export function HomePage() {
                     <Link
                       to="/app/imoveis/$propertyId"
                       params={{ propertyId: w.propertyId }}
-                      search={{ aba: w.kind === 'equipment' ? 'equipamentos' : 'historico' }}
+                      search={{ aba: w.kind === 'equipment' ? 'equipamentos' : w.kind === 'construction' ? 'documentos' : 'historico' }}
                       className="flex items-center gap-3 px-4 py-3.5 hover:bg-stone-50/70 sm:px-6"
                     >
                       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-700">
@@ -195,7 +195,7 @@ export function HomePage() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-stone-900">{w.title}</span>
                         <span className="mt-0.5 block text-sm text-stone-500">
-                          {w.kind === 'equipment' ? 'Equipamento' : 'Serviço'}
+                          {w.kind === 'equipment' ? 'Equipamento' : w.kind === 'construction' ? 'Construção' : 'Serviço'}
                           {overview.data.propertyCount > 1 && ` · ${w.propertyName}`} · até {formatIsoDate(w.warrantyUntil)}
                         </span>
                       </span>

@@ -11,6 +11,7 @@ import {
   rentSchedule,
   todayIn,
   WARRANTY_REMIND_DAYS,
+  WARRANTY_ENDING_DAYS,
   type IsoDate,
 } from '@zelo/shared';
 import type { Config } from '../../config';
@@ -22,6 +23,7 @@ import {
   insurancePolicies,
   issues,
   leases,
+  constructionWarranties,
   maintenanceTasks,
   recurringExpenses,
   notifications,
@@ -116,7 +118,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
 type NewNotification = typeof notifications.$inferInsert;
 
 /** Nome do assunto do aviso; usado com os leftJoins de tarefa, equipamento, serviço, documento e solicitação. */
-export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title}, ${insurancePolicies.insurer}, ${leases.tenantName})`;
+export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title}, ${insurancePolicies.insurer}, ${leases.tenantName}, ${constructionWarranties.title})`;
 
 /** Garantias (de equipamentos e de serviços não anulados) que acabam nos próximos 30 dias. */
 async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
@@ -157,9 +159,35 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(range(serviceRecords.warrantyUntil), isNull(serviceRecords.voidedAt)));
 
-  const inWindow = (tz: string, until: IsoDate) => {
+  // Garantia da construção: aviso com 90 dias, tempo de vistoriar e acionar a construtora.
+  const construction = await db
+    .select({
+      userId: users.id,
+      timezone: users.timezone,
+      propertyId: constructionWarranties.propertyId,
+      subjectId: constructionWarranties.id,
+      until: constructionWarranties.endsOn,
+    })
+    .from(constructionWarranties)
+    .innerJoin(
+      propertyMembers,
+      and(
+        eq(propertyMembers.propertyId, constructionWarranties.propertyId),
+        activeMember(),
+        roleCanSql(propertyMembers.role, 'documents.view'),
+      ),
+    )
+    .innerJoin(users, eq(users.id, propertyMembers.userId))
+    .where(
+      and(
+        gte(constructionWarranties.endsOn, from),
+        lte(constructionWarranties.endsOn, addDays(todayIn('UTC', now), WARRANTY_ENDING_DAYS + 1)),
+      ),
+    );
+
+  const inWindow = (tz: string, until: IsoDate, days = WARRANTY_REMIND_DAYS) => {
     const today = todayIn(tz, now);
-    return until >= today && until <= addDays(today, WARRANTY_REMIND_DAYS);
+    return until >= today && until <= addDays(today, days);
   };
   return [
     ...equip
@@ -171,6 +199,16 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
         equipmentId: e.subjectId,
         kind: 'warranty_expiring' as const,
         dueDate: e.until!,
+      })),
+    ...construction
+      .filter((w) => inWindow(w.timezone, w.until, WARRANTY_ENDING_DAYS))
+      .map((w) => ({
+        userId: w.userId,
+        propertyId: w.propertyId,
+        subjectId: w.subjectId,
+        warrantyId: w.subjectId,
+        kind: 'warranty_expiring' as const,
+        dueDate: w.until,
       })),
     ...services
       .filter((r) => inWindow(r.timezone, r.until!))
@@ -370,6 +408,7 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
     .leftJoin(expenses, eq(expenses.id, notifications.expenseId))
     .leftJoin(insurancePolicies, eq(insurancePolicies.id, notifications.policyId))
     .leftJoin(leases, eq(leases.id, notifications.leaseId))
+      .leftJoin(constructionWarranties, eq(constructionWarranties.id, notifications.warrantyId))
     .innerJoin(properties, eq(properties.id, notifications.propertyId))
     .where(
       and(
