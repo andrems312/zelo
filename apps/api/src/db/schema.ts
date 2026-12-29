@@ -238,6 +238,27 @@ export const taskCompletions = pgTable(
 // Provas: prestadores, equipamentos, registros de serviço e anexos
 // ---------------------------------------------------------------------------
 
+/**
+ * Ambientes do imóvel. Organizam equipamentos, serviços e solicitações por lugar; apagar um
+ * ambiente só solta os itens (ficam sem ambiente), nada da história some.
+ */
+export const rooms = pgTable(
+  'rooms',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    kind: text().notNull().default('other'),
+    floor: text(),
+    notes: text(),
+    position: integer().notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [index('rooms_property_id_idx').on(t.propertyId, t.position)],
+);
+
 export const providers = pgTable(
   'providers',
   {
@@ -268,6 +289,7 @@ export const equipment = pgTable(
     brand: text(),
     model: text(),
     serialNumber: text(),
+    roomId: uuid().references(() => rooms.id, { onDelete: 'set null' }),
     location: text(),
     installedOn: date({ mode: 'string' }),
     warrantyUntil: date({ mode: 'string' }),
@@ -284,7 +306,11 @@ export const equipment = pgTable(
     replacedById: uuid().references((): AnyPgColumn => equipment.id, { onDelete: 'set null' }),
     ...timestamps,
   },
-  (t) => [index('equipment_property_id_idx').on(t.propertyId), index('equipment_warranty_idx').on(t.warrantyUntil)],
+  (t) => [
+    index('equipment_property_id_idx').on(t.propertyId),
+    index('equipment_warranty_idx').on(t.warrantyUntil),
+    index('equipment_room_idx').on(t.roomId),
+  ],
 );
 
 /**
@@ -397,6 +423,7 @@ export const serviceRecords = pgTable(
      */
     kind: text(),
     equipmentId: uuid().references(() => equipment.id, { onDelete: 'set null' }),
+    roomId: uuid().references(() => rooms.id, { onDelete: 'set null' }),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     sealSeq: integer(),
     sealPrevHash: text(),
@@ -414,6 +441,7 @@ export const serviceRecords = pgTable(
     index('service_records_unsealed_idx').on(t.createdAt).where(sql`${t.sealedAt} is null`),
     index('service_records_warranty_idx').on(t.warrantyUntil),
     index('service_records_equipment_idx').on(t.equipmentId),
+    index('service_records_room_idx').on(t.roomId),
   ],
 );
 
@@ -480,6 +508,7 @@ export const issues = pgTable(
     requestedOn: date({ mode: 'string' }).notNull(),
     providerId: uuid().references(() => providers.id, { onDelete: 'set null' }),
     equipmentId: uuid().references(() => equipment.id, { onDelete: 'set null' }),
+    roomId: uuid().references(() => rooms.id, { onDelete: 'set null' }),
     /** Data marcada para o serviço (aparece na Agenda). */
     scheduledOn: date({ mode: 'string' }),
     recordId: uuid().references(() => serviceRecords.id, { onDelete: 'set null' }),
@@ -490,6 +519,7 @@ export const issues = pgTable(
   (t) => [
     index('issues_property_idx').on(t.propertyId, t.status),
     index('issues_scheduled_idx').on(t.scheduledOn).where(sql`${t.resolvedAt} is null`),
+    index('issues_room_idx').on(t.roomId),
     uniqueIndex('issues_record_unique').on(t.recordId),
   ],
 );
@@ -605,6 +635,7 @@ export type Property = typeof properties.$inferSelect;
 export type MaintenanceTaskRow = typeof maintenanceTasks.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type ProviderRow = typeof providers.$inferSelect;
+export type RoomRow = typeof rooms.$inferSelect;
 export type EquipmentRow = typeof equipment.$inferSelect;
 export type ServiceRecordRow = typeof serviceRecords.$inferSelect;
 export type AttachmentRow = typeof attachments.$inferSelect;

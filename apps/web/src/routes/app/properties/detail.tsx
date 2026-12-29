@@ -46,6 +46,7 @@ import { IssuesTab } from '@/features/issues/issues-tab';
 import { EquipmentTab } from '@/features/records/equipment-tab';
 import { HistoryTab } from '@/features/records/history-tab';
 import { ProvidersTab } from '@/features/records/providers-tab';
+import { RoomsTab } from '@/features/rooms/rooms-tab';
 import { meQuery } from '@/features/auth/queries';
 import { DossierDialog } from '@/features/sharing/dossier';
 import { useForm } from '@/lib/use-form';
@@ -168,6 +169,7 @@ export function PropertyDetailPage() {
             ['historico', 'Histórico'],
             ['documentos', 'Documentos'],
             ['gastos', 'Gastos'],
+            ['ambientes', 'Ambientes'],
             ['equipamentos', 'Equipamentos'],
             ['prestadores', 'Prestadores'],
             ['sobre', 'Sobre o imóvel'],
@@ -195,6 +197,9 @@ export function PropertyDetailPage() {
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={can(p.role, 'records.edit')} />}
       {tab === 'documentos' && <DocumentsTab propertyId={p.id} kind={p.kind} canEdit={can(p.role, 'documents.edit')} />}
       {tab === 'gastos' && <FinanceTab propertyId={p.id} />}
+      {tab === 'ambientes' && (
+        <RoomsTab propertyId={p.id} kind={p.kind} features={p.features} canEdit={can(p.role, 'rooms.edit')} />
+      )}
       {tab === 'equipamentos' && <EquipmentTab propertyId={p.id} canEdit={can(p.role, 'equipment.edit')} />}
       {tab === 'prestadores' && <ProvidersTab propertyId={p.id} canEdit={can(p.role, 'providers.edit')} />}
       {tab === 'sobre' && <AboutTab property={p} canEdit={can(p.role, 'property.edit')} />}

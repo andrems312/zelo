@@ -204,6 +204,13 @@
       "when": 1798067467591,
       "tag": "0028_quote_provider_name",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798517435535,
+      "tag": "0029_rooms",
+      "breakpoints": true
     }
   ]
 }

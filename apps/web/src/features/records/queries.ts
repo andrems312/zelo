@@ -56,6 +56,7 @@ export function useInvalidateProof() {
         'records',
         'providers',
         'equipment',
+        'rooms',
         'documents',
         // Excluir ou anular o registro de uma solicitação desfaz o vínculo dela.
         'issues',

@@ -16,6 +16,7 @@ import { ownershipSince, requireItemPermission, requirePermission } from '../../
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { unlinkIssueRecord } from '../issues/routes';
+import { resolveRoom, roomForNewItem } from '../rooms/service';
 import { countRecordAsTask, undoCompletion } from '../tasks/service';
 import { sealRecord, verifyProperty } from './seal';
 import {
@@ -91,9 +92,10 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const count = await db.$count(serviceRecords, eq(serviceRecords.propertyId, req.params.id));
     if (count >= MAX_RECORDS_PER_PROPERTY) throw errors.forbidden('Limite de registros deste imóvel atingido.');
 
-    const { providerId, equipmentId, taskId, ...rest } = req.body;
+    const { providerId, equipmentId, roomId, taskId, ...rest } = req.body;
     const provider = await resolveProvider(db, req.params.id, providerId);
     const equipmentRef = (await resolveEquipment(db, req.params.id, equipmentId)) ?? null;
+    const roomRef = await roomForNewItem(db, req.params.id, roomId, equipmentRef);
     const id = await db.transaction(async (tx) => {
       const [row] = await tx
         .insert(serviceRecords)
@@ -101,6 +103,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
           ...rest,
           kind: rest.kind ?? null,
           equipmentId: equipmentRef,
+          roomId: roomRef,
           description: rest.description ?? null,
           costCents: rest.costCents ?? null,
           warrantyUntil: rest.warrantyUntil ?? null,
@@ -149,13 +152,14 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const record = await requireRecord(user.id, req.params.id, 'records.edit');
     const equipmentId = await resolveEquipment(db, record.propertyId, req.body.equipmentId);
+    const roomId = await resolveRoom(db, record.propertyId, req.body.roomId);
     const keys = Object.keys(req.body).filter((k) => req.body[k as keyof typeof req.body] !== undefined);
-    // Tipo e equipamento ficam fora do selo: podem ser ajustados a qualquer momento.
+    // Tipo, equipamento e ambiente ficam fora do selo: podem ser ajustados a qualquer momento.
     if (keys.every((k) => (CLASSIFICATION_FIELDS as readonly string[]).includes(k))) {
       if (keys.length > 0) {
         await db
           .update(serviceRecords)
-          .set({ kind: req.body.kind, equipmentId })
+          .set({ kind: req.body.kind, equipmentId, roomId })
           .where(eq(serviceRecords.id, record.id));
       }
       return { record: await loadRecord(db, record.id, user.id) };
@@ -163,7 +167,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
     assertNotSealed(record);
     assertNotFuture(req.body.performedOn, user.timezone);
     assertWarrantyAfter(req.body.performedOn ?? record.performedOn, req.body.warrantyUntil);
-    const { providerId, equipmentId: _equipment, ...rest } = req.body;
+    const { providerId, equipmentId: _equipment, roomId: _room, ...rest } = req.body;
     // Registro de uma tarefa: a data também é a da conclusão (que define a próxima vez).
     if (record.completionId && rest.performedOn && rest.performedOn !== record.performedOn) {
       throw new AppError(
@@ -178,7 +182,7 @@ export const recordRoutes: FastifyPluginAsyncZod = async (app) => {
       await lockUnsealed(tx, record.id);
       await tx
         .update(serviceRecords)
-        .set({ ...rest, ...provider, equipmentId })
+        .set({ ...rest, ...provider, equipmentId, roomId })
         .where(eq(serviceRecords.id, record.id));
     });
     return { record: await loadRecord(db, record.id, user.id) };

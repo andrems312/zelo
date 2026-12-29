@@ -10,4 +10,5 @@ export * from './permissions';
 export * from './plan';
 export * from './properties';
 export * from './records';
+export * from './rooms';
 export * from './sharing';

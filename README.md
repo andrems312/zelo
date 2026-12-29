@@ -14,7 +14,7 @@ docker compose up --build -d
 docker compose exec app node dist/tools/demo.js
 ```
 
-Abra http://localhost:3333 e entre com `demo@zelo.local` e a senha `casa-azul-2026!`. A conta de demonstração já tem um apartamento com plano de manutenção, serviços selados, documentos, equipamentos, garantias, solicitações com orçamentos para comparar, gastos e um dossiê emitido. Rodar o comando de novo recria a conta do zero. Os e-mails que o app enviar aparecem no Mailpit, em http://localhost:8025.
+Abra http://localhost:3333 e entre com `demo@zelo.local` e a senha `casa-azul-2026!`. A conta de demonstração já tem um apartamento com plano de manutenção, serviços selados, documentos, ambientes, equipamentos, garantias, solicitações com orçamentos para comparar, gastos e um dossiê emitido. Rodar o comando de novo recria a conta do zero. Os e-mails que o app enviar aparecem no Mailpit, em http://localhost:8025.
 
 Sem Docker, veja [Rodando localmente](#rodando-localmente).
 
@@ -26,6 +26,7 @@ Sem Docker, veja [Rodando localmente](#rodando-localmente).
 | **Notificações** | Uma central com tudo o que pede atenção em todos os seus imóveis: manutenção chegando e atrasada, garantia acabando, documento vencendo, orçamento esperando decisão, serviço marcado e novidades nas solicitações compartilhadas. Filtros por categoria e por lidas/não lidas, marcação individual ou em lote, contador no menu. Os prazos também chegam num e-mail-resumo diário. |
 | **Histórico com provas** | Cada serviço vira um registro com tipo, equipamento, prestador, valor, garantia, fotos e notas. Depois de 48 horas, ele é selado numa corrente de hashes verificável. |
 | **Solicitações** | Consertos e serviços fora do plano (vazamento, tomada solta), do pedido à conclusão: prioridade, fotos, orçamentos opcionais para comparar e aprovar, situação (aberta, aguardando orçamento, aguardando aprovação, aprovada, em execução, concluída, cancelada), observações e linha do tempo. Têm área própria e uma aba em cada imóvel. Ao concluir, a pessoa escolhe registrar o serviço no histórico, com o valor pago confirmado por ela. |
+| **Ambientes** | Cozinha, banheiro da suíte, quintal: o imóvel organizado por lugar. Cada ambiente mostra os equipamentos que estão nele, os serviços feitos e as solicitações abertas. No primeiro uso, a lista sugerida para o tipo de imóvel cria tudo de uma vez. O ambiente de um serviço fica fora do selo, então dá para organizar até o histórico antigo. |
 | **Equipamentos** | Marca, modelo, série, local, nota, manual e garantia. Cada um tem a linha do tempo dos serviços que recebeu e pode ser tirado de uso sem perder o histórico. Nota, manual e fotos só podem ser removidos nas primeiras 48 horas. |
 | **Documentos** | Matrícula, escritura, habite-se, manual, ART, laudos, AVCB, seguro, IPTU. Validade com aviso antes de vencer. Registro de alterações com o antes e o depois de cada campo, arquivamento e arquivos, como nos equipamentos. |
 | **Passaporte do imóvel** | Mostra quanto da documentação e da história já está guardado, item por item, com atalho para completar. É separado de "em dia", que olha só o plano. |

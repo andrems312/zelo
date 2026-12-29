@@ -32,7 +32,7 @@ import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
 import { ChangeLog, formatChangeValue } from './change-log';
 import { AttachmentGallery, FilePicker, InstantUpload, usePendingFiles } from './attachments';
-import { ProviderSelect, WarrantyFields, warrantyUntil, type WarrantyMode } from './fields';
+import { ProviderSelect, RoomSelect, WarrantyFields, warrantyUntil, type WarrantyMode } from './fields';
 import { equipmentDetailQuery, equipmentQuery, type EquipmentDetail, useDeleteEquipment, useRetireEquipment, useSaveEquipment } from './queries';
 import { NewRecordDialog, RecordDialog } from './record-dialog';
 import { SealBadge } from './seal';
@@ -167,7 +167,7 @@ function EquipmentList({ items, today, onOpen }: { items: Equipment[]; today: Is
               <span className="mt-0.5 block text-sm text-stone-500">
                 {e.retired
                   ? `Fora de uso desde ${formatIsoDate(e.retired.on)}${e.retired.replacedByName ? ` · trocado por ${e.retired.replacedByName}` : ''}`
-                  : [[e.brand, e.model].filter(Boolean).join(' ') || CATEGORIES[e.category], e.location, servicesText(e)]
+                  : [[e.brand, e.model].filter(Boolean).join(' ') || CATEGORIES[e.category], placeText(e), servicesText(e)]
                       .filter(Boolean)
                       .join(' · ')}
                 {e.attachments.length > 0 && (
@@ -283,6 +283,7 @@ function EquipmentSheet({
     ['Categoria', CATEGORIES[e.category]],
     ['Marca e modelo', [e.brand, e.model].filter(Boolean).join(' ') || null],
     ['Nº de série', e.serialNumber],
+    ['Ambiente', e.room?.name ?? null],
     ['Onde fica', e.location],
     [
       'Comprado/instalado em',
@@ -530,7 +531,7 @@ function RetireForm({ item, onDone }: { item: Equipment; onDone: () => void }) {
           {candidates.map((e) => (
             <option key={e.id} value={e.id}>
               {e.name}
-              {e.location ? ` · ${e.location}` : ''}
+              {placeText(e) ? ` · ${placeText(e)}` : ''}
             </option>
           ))}
         </SelectField>
@@ -548,6 +549,11 @@ function RetireForm({ item, onDone }: { item: Equipment; onDone: () => void }) {
   );
 }
 
+/** "Cozinha, embaixo da pia": o ambiente e o detalhe de onde fica. */
+function placeText(e: Pick<Equipment, 'room' | 'location'>) {
+  return [e.room?.name, e.location].filter(Boolean).join(', ') || null;
+}
+
 const formSchema = equipmentInput.extend({
   providerId: z.string().optional(),
   warrantyMode: z.string(),
@@ -556,6 +562,7 @@ const formSchema = equipmentInput.extend({
   model: z.string().optional(),
   serialNumber: z.string().optional(),
   location: z.string().optional(),
+  roomId: z.string().optional(),
   notes: z.string().optional(),
   installedOn: z.string().optional(),
 });
@@ -587,15 +594,17 @@ function EquipmentForm({
       model: item?.model ?? '',
       serialNumber: item?.serialNumber ?? '',
       location: item?.location ?? '',
+      roomId: item?.room?.id ?? '',
       installedOn: item?.installedOn ?? '',
       warrantyMode: item?.warrantyUntil ? 'date' : 'none',
       warrantyDate: item?.warrantyUntil ?? '',
       providerId: item?.providerId ?? '',
       notes: item?.notes ?? '',
     },
-    onSubmit: async ({ warrantyMode, warrantyDate, providerId, installedOn, ...data }) => {
+    onSubmit: async ({ warrantyMode, warrantyDate, providerId, installedOn, roomId, ...data }) => {
       const saved = await save.mutateAsync({
         ...data,
+        roomId: roomId || null,
         installedOn: installedOn || null,
         providerId: providerId || null,
         warrantyUntil: warrantyUntil(warrantyMode as WarrantyMode, warrantyDate, installedOn || today),
@@ -624,8 +633,14 @@ function EquipmentForm({
               </option>
             ))}
           </SelectField>
-          <Field label="Onde fica" placeholder="Ex.: Suíte" {...form.field('location')} />
+          <Field label="Onde fica" placeholder="Ex.: Parede da janela" {...form.field('location')} />
         </div>
+        <RoomSelect
+          propertyId={propertyId}
+          value={form.values.roomId ?? ''}
+          onChange={(id) => form.setValue('roomId', id)}
+          hint="Aparece na página do ambiente, junto com os serviços feitos nele."
+        />
         <div className="grid gap-5 sm:grid-cols-3">
           <Field label="Marca" {...form.field('brand')} />
           <Field label="Modelo" {...form.field('model')} />

@@ -131,6 +131,7 @@ export function RequestDetailPage() {
             <Detail label="Categoria">{CATEGORIES[issue.category]}</Detail>
             <Detail label="Prestador">{issue.provider?.name ?? 'Ainda não definido'}</Detail>
             {issue.equipment && <Detail label="Equipamento">{issue.equipment.name}</Detail>}
+            {issue.room && <Detail label="Ambiente">{issue.room.name}</Detail>}
             <Detail label="Data marcada">
               {issue.scheduledOn ? (
                 <span className={cn('inline-flex items-center gap-1', active && issue.scheduledOn < today && 'font-medium text-red-700')}>

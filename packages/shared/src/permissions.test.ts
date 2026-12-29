@@ -18,6 +18,8 @@ const MINIMUM: Record<Permission, MemberRole> = {
   'documents.edit': 'editor',
   'providers.view': 'viewer',
   'providers.edit': 'editor',
+  'rooms.view': 'viewer',
+  'rooms.edit': 'editor',
   'issues.view': 'viewer',
   'issues.edit': 'editor',
   'files.view': 'viewer',

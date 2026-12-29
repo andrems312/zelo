@@ -35,6 +35,7 @@ import {
   issues,
   properties,
   providers,
+  rooms,
   serviceRecords,
   users,
   type IssueRow,
@@ -43,6 +44,7 @@ import { periodName, requireItemPermission, requirePermission, activeMemberAs } 
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
+import { resolveRoom, roomForNewItem } from '../rooms/service';
 import { notifyIssueEvent, refreshIssueAlerts } from '../notifications/issue-alerts';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 
@@ -118,6 +120,7 @@ export async function loadIssues(db: Executor, where: SQL | undefined): Promise<
       propertyName: properties.name,
       providerName: providers.name,
       equipmentName: equipment.name,
+      roomName: rooms.name,
       createdByName: periodName(creator.name, issues.propertyId, issues.createdAt, issues.createdById, null),
       recordPerformedOn: serviceRecords.performedOn,
       recordKind: serviceRecords.kind,
@@ -139,6 +142,7 @@ export async function loadIssues(db: Executor, where: SQL | undefined): Promise<
     .innerJoin(properties, eq(properties.id, issues.propertyId))
     .leftJoin(providers, eq(providers.id, issues.providerId))
     .leftJoin(equipment, eq(equipment.id, issues.equipmentId))
+    .leftJoin(rooms, eq(rooms.id, issues.roomId))
     .leftJoin(creator, eq(creator.id, issues.createdById))
     .leftJoin(serviceRecords, eq(serviceRecords.id, issues.recordId))
     .leftJoin(approvedQuote, and(eq(approvedQuote.issueId, issues.id), eq(approvedQuote.status, 'approved')))
@@ -160,6 +164,7 @@ function toIssue(
     propertyName: string;
     providerName: string | null;
     equipmentName: string | null;
+    roomName: string | null;
     createdByName: string | null;
     recordPerformedOn: string | null;
     recordKind: string | null;
@@ -183,6 +188,7 @@ function toIssue(
     requestedOn: i.requestedOn,
     provider: i.providerId && x.providerName ? { id: i.providerId, name: x.providerName } : null,
     equipment: i.equipmentId && x.equipmentName ? { id: i.equipmentId, name: x.equipmentName } : null,
+    room: i.roomId && x.roomName ? { id: i.roomId, name: x.roomName } : null,
     scheduledOn: i.scheduledOn,
     createdAt: i.createdAt.toISOString(),
     createdByName: x.createdByName,
@@ -258,6 +264,7 @@ const FIELD_LABELS: Record<string, string> = {
   requestedOn: 'data do pedido',
   providerId: 'prestador',
   equipmentId: 'equipamento',
+  roomId: 'ambiente',
   scheduledOn: 'data marcada',
 };
 
@@ -359,6 +366,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     const b = req.body;
     const { providerId } = await resolveProvider(db, propertyId, b.providerId);
     const equipmentId = (await resolveEquipment(db, propertyId, b.equipmentId)) ?? null;
+    const roomId = await roomForNewItem(db, propertyId, b.roomId, equipmentId);
     const id = await db.transaction(async (tx) => {
       const [row] = await tx
         .insert(issues)
@@ -372,6 +380,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
           status: b.status ?? 'open',
           providerId,
           equipmentId,
+          roomId,
           scheduledOn: b.scheduledOn ?? null,
           createdById: user.id,
         })
@@ -397,6 +406,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     if (b.scheduledOn !== undefined) patch.scheduledOn = b.scheduledOn;
     if (b.providerId !== undefined) patch.providerId = (await resolveProvider(db, item.propertyId, b.providerId)).providerId;
     if (b.equipmentId !== undefined) patch.equipmentId = (await resolveEquipment(db, item.propertyId, b.equipmentId)) ?? null;
+    if (b.roomId !== undefined) patch.roomId = (await resolveRoom(db, item.propertyId, b.roomId)) ?? null;
 
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
@@ -596,6 +606,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
           planned: false,
           kind: b.kind,
           equipmentId,
+          roomId: current.roomId,
           title: current.title,
           description: b.notes ?? current.description,
           category: current.category,

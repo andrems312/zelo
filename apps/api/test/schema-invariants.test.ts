@@ -19,6 +19,7 @@ const TABLE_SCOPE: Record<string, 'property' | 'user' | 'system'> = {
   equipment: 'property',
   equipment_events: 'property',
   providers: 'property',
+  rooms: 'property',
   property_documents: 'property',
   document_events: 'property',
   issues: 'property',

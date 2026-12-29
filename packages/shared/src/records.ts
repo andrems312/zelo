@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CATEGORIES, type Category } from './catalog';
 import { addDays, diffDays, type IsoDate } from './dates';
 import { costCentsSchema, isoDateSchema, optionalText, patchSchema } from './properties';
+import type { RoomRef } from './rooms';
 
 const categoryEnum = z.enum(Object.keys(CATEGORIES) as [Category, ...Category[]]);
 
@@ -140,6 +141,7 @@ export const equipmentInput = z.object({
   brand: optionalText(60, 'Marca longa demais.'),
   model: optionalText(80, 'Modelo longo demais.'),
   serialNumber: optionalText(80, 'Número de série longo demais.'),
+  roomId: z.uuid().nullable().optional(),
   location: optionalText(60, 'Local longo demais.'),
   installedOn: isoDateSchema.nullable().optional(),
   warrantyUntil: isoDateSchema.nullable().optional(),
@@ -186,6 +188,7 @@ export const EQUIPMENT_FIELD_LABELS: Record<string, string> = {
   brand: 'Marca',
   model: 'Modelo',
   serialNumber: 'Nº de série',
+  roomName: 'Ambiente',
   location: 'Onde fica',
   installedOn: 'Comprado/instalado em',
   warrantyUntil: 'Garantia até',
@@ -201,6 +204,7 @@ export interface Equipment {
   brand: string | null;
   model: string | null;
   serialNumber: string | null;
+  room: RoomRef | null;
   location: string | null;
   installedOn: IsoDate | null;
   warrantyUntil: IsoDate | null;
@@ -250,7 +254,7 @@ export const recordKindEnum = z.enum(Object.keys(RECORD_KINDS) as [RecordKind, .
  * Campos de classificação: ficam fora do selo e podem ser ajustados mesmo depois dele,
  * porque organizam o histórico sem mudar o que foi feito, quando, por quem e por quanto.
  */
-export const CLASSIFICATION_FIELDS = ['kind', 'equipmentId'] as const;
+export const CLASSIFICATION_FIELDS = ['kind', 'equipmentId', 'roomId'] as const;
 
 export const recordInput = z.object({
   title: z
@@ -266,6 +270,7 @@ export const recordInput = z.object({
   warrantyUntil: isoDateSchema.nullable().optional(),
   kind: recordKindEnum.nullable().optional(),
   equipmentId: z.uuid().nullable().optional(),
+  roomId: z.uuid().nullable().optional(),
 });
 export type RecordInput = z.input<typeof recordInput>;
 /** Registrar um serviço avulso que já conta como uma manutenção do plano ("isso foi a revisão do aquecedor"). */
@@ -311,6 +316,7 @@ export interface ServiceRecord {
   kind: RecordKind | null;
   equipmentId: string | null;
   equipmentName: string | null;
+  room: RoomRef | null;
   createdAt: string;
   createdByName: string | null;
   seal: RecordSeal | null;

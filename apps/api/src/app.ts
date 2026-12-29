@@ -29,6 +29,7 @@ import { notificationRoutes } from './modules/notifications/routes';
 import { onboardingRoutes } from './modules/onboarding/routes';
 import { propertyRoutes } from './modules/properties/routes';
 import { providerRoutes } from './modules/providers/routes';
+import { roomRoutes } from './modules/rooms/routes';
 import { recordRoutes } from './modules/records/routes';
 import { sharingRoutes } from './modules/sharing/routes';
 import { taskRoutes } from './modules/tasks/routes';
@@ -153,6 +154,7 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(recordRoutes);
       await api.register(attachmentRoutes);
       await api.register(providerRoutes);
+      await api.register(roomRoutes);
       await api.register(equipmentRoutes);
       await api.register(documentRoutes);
       await api.register(issueRoutes);

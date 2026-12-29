@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Attachment, AttachmentMimeType, Category, RecordKind, ServiceRecord } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { attachments, equipment, providers, serviceRecords, users, type AttachmentRow } from '../../db/schema';
+import { attachments, equipment, providers, rooms, serviceRecords, users, type AttachmentRow } from '../../db/schema';
 import { fromPreviousOwnerSql } from '../../lib/access';
 import { AppError } from '../../lib/errors';
 
@@ -43,9 +43,11 @@ export async function loadRecords(
       voiderName: sql<string | null>`case when ${fromPreviousOwnerSql(serviceRecords.propertyId, serviceRecords.voidedAt)} and ${serviceRecords.voidedById} is distinct from ${viewerId}::uuid then null else ${voider.name} end`,
       fromPreviousOwner: previous,
       equipmentName: equipment.name,
+      roomName: rooms.name,
     })
     .from(serviceRecords)
     .leftJoin(equipment, eq(equipment.id, serviceRecords.equipmentId))
+    .leftJoin(rooms, eq(rooms.id, serviceRecords.roomId))
     .leftJoin(creator, eq(creator.id, serviceRecords.createdById))
     .leftJoin(voider, eq(voider.id, serviceRecords.voidedById))
     .where(where)
@@ -59,7 +61,7 @@ export async function loadRecords(
   const byRecord = new Map<string, Attachment[]>();
   for (const f of files) byRecord.set(f.recordId!, [...(byRecord.get(f.recordId!) ?? []), toAttachment(f)]);
 
-  return rows.map(({ r, creatorName, voiderName, equipmentName, fromPreviousOwner }) => ({
+  return rows.map(({ r, creatorName, voiderName, equipmentName, roomName, fromPreviousOwner }) => ({
     id: r.id,
     propertyId: r.propertyId,
     taskId: r.taskId,
@@ -75,6 +77,7 @@ export async function loadRecords(
     kind: r.kind as RecordKind | null,
     equipmentId: r.equipmentId,
     equipmentName,
+    room: r.roomId && roomName ? { id: r.roomId, name: roomName } : null,
     createdAt: r.createdAt.toISOString(),
     createdByName: creatorName,
     seal:

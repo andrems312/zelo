@@ -18,11 +18,12 @@ import {
   type Permission,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { attachments, equipment, equipmentEvents, providers, serviceRecords, users, type EquipmentRow } from '../../db/schema';
+import { attachments, equipment, equipmentEvents, providers, rooms, serviceRecords, users, type EquipmentRow } from '../../db/schema';
 import { periodName, requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { loadRecords, resolveProvider, toAttachment } from '../records/service';
+import { resolveRoom } from '../rooms/service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { dismissNotices } from '../notifications/dismiss';
 
@@ -54,12 +55,14 @@ async function listEquipment(db: Db, where: SQL | undefined, today: string): Pro
     .select({
       e: equipment,
       providerName: providers.name,
+      roomName: rooms.name,
       replacedByName: replacedBy.name,
       predecessorId: predecessor.id,
       predecessorName: predecessor.name,
     })
     .from(equipment)
     .leftJoin(providers, eq(providers.id, equipment.providerId))
+    .leftJoin(rooms, eq(rooms.id, equipment.roomId))
     .leftJoin(replacedBy, eq(replacedBy.id, equipment.replacedById))
     .leftJoin(predecessor, eq(predecessor.replacedById, equipment.id))
     .where(where)
@@ -86,7 +89,7 @@ async function listEquipment(db: Db, where: SQL | undefined, today: string): Pro
 
   // Um equipamento só tem um antecessor na prática; se houver dois, fica o primeiro.
   const seen = new Set<string>();
-  return rows.flatMap(({ e, providerName, replacedByName, predecessorId, predecessorName }): Equipment[] => {
+  return rows.flatMap(({ e, providerName, roomName, replacedByName, predecessorId, predecessorName }): Equipment[] => {
     if (seen.has(e.id)) return [];
     seen.add(e.id);
     const s = statsBy.get(e.id);
@@ -99,6 +102,7 @@ async function listEquipment(db: Db, where: SQL | undefined, today: string): Pro
         brand: e.brand,
         model: e.model,
         serialNumber: e.serialNumber,
+        room: e.roomId && roomName ? { id: e.roomId, name: roomName } : null,
         location: e.location,
         installedOn: e.installedOn,
         warrantyUntil: e.warrantyUntil,
@@ -171,6 +175,12 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
 
+  async function roomNames(ids: (string | null)[]) {
+    const wanted = ids.filter((id): id is string => !!id);
+    const rows = wanted.length ? await db.select({ id: rooms.id, name: rooms.name }).from(rooms).where(inArray(rooms.id, wanted)) : [];
+    return new Map(rows.map((r) => [r.id, r.name]));
+  }
+
   async function requireEquipment(userId: string, id: string, permission: Permission) {
     const row = await db.query.equipment.findFirst({ where: eq(equipment.id, id) });
     return requireItemPermission(db, userId, row, permission, 'Equipamento não encontrado.');
@@ -219,10 +229,11 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
     if ((await db.$count(equipment, eq(equipment.propertyId, req.params.id))) >= MAX_EQUIPMENT_PER_PROPERTY) {
       throw errors.forbidden(`Limite de ${MAX_EQUIPMENT_PER_PROPERTY} equipamentos por imóvel atingido.`);
     }
-    const { providerId, ...b } = req.body;
+    const { providerId, roomId, ...b } = req.body;
     checkInstalledNotFuture(todayIn(user.timezone), b.installedOn);
     checkDates(b.installedOn, b.warrantyUntil);
     const provider = await resolveProvider(db, req.params.id, providerId);
+    const room = (await resolveRoom(db, req.params.id, roomId)) ?? null;
     const id = await db.transaction(async (tx) => {
       const [row] = await tx
         .insert(equipment)
@@ -233,6 +244,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
           brand: b.brand ?? null,
           model: b.model ?? null,
           serialNumber: b.serialNumber ?? null,
+          roomId: room,
           location: b.location ?? null,
           installedOn: b.installedOn ?? null,
           warrantyUntil: b.warrantyUntil ?? null,
@@ -249,7 +261,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
   app.patch('/equipment/:id', { schema: { params: idParams, body: updateEquipmentInput } }, async (req) => {
     const { user } = currentAuth(req);
     const { item } = await requireEquipment(user.id, req.params.id, 'equipment.edit');
-    const { providerId, ...b } = req.body;
+    const { providerId, roomId, ...b } = req.body;
     // Só a data enviada é checada: um registro antigo não bloqueia edições de outros campos.
     checkInstalledNotFuture(todayIn(user.timezone), b.installedOn);
     checkDates(
@@ -257,6 +269,7 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
       b.warrantyUntil !== undefined ? b.warrantyUntil : item.warrantyUntil,
     );
     const provider = providerId !== undefined ? await resolveProvider(db, item.propertyId, providerId) : null;
+    const room = roomId !== undefined ? ((await resolveRoom(db, item.propertyId, roomId)) ?? null) : undefined;
 
     const changes: Record<string, { from: unknown; to: unknown }> = {};
     for (const key of AUDITED) {
@@ -267,11 +280,15 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
       const before = item.providerId ? await db.query.providers.findFirst({ where: eq(providers.id, item.providerId) }) : null;
       changes.providerName = { from: before?.name ?? null, to: provider.providerName };
     }
+    if (room !== undefined && room !== item.roomId) {
+      const names = await roomNames([item.roomId, room]);
+      changes.roomName = { from: names.get(item.roomId ?? '') ?? null, to: names.get(room ?? '') ?? null };
+    }
 
     await db.transaction(async (tx) => {
       await tx
         .update(equipment)
-        .set({ ...b, ...(provider && { providerId: provider.providerId }) })
+        .set({ ...b, ...(provider && { providerId: provider.providerId }), ...(room !== undefined && { roomId: room }) })
         .where(eq(equipment.id, item.id));
       if (Object.keys(changes).length > 0) await logEquipmentEvent(tx, item.id, user.id, 'updated', changes);
     });

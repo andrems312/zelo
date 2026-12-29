@@ -20,7 +20,7 @@ import { Field, SelectField, TextareaField } from '@/components/ui/field';
 import { Alert } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { propertiesQuery } from '@/features/properties/queries';
-import { EquipmentSelect, ProviderSelect } from '@/features/records/fields';
+import { EquipmentSelect, ProviderSelect, RoomSelect, useEquipmentRoom } from '@/features/records/fields';
 import { useForm } from '@/lib/use-form';
 import { useSaveIssue } from './queries';
 
@@ -33,11 +33,14 @@ export function IssueFormDialog({
   onClose,
   propertyId,
   issue,
+  roomId,
 }: {
   open: boolean;
   onClose: () => void;
   propertyId?: string;
   issue?: Issue | null;
+  /** Ambiente já escolhido (nova solicitação a partir da página do ambiente). */
+  roomId?: string;
 }) {
   return (
     <Dialog
@@ -47,7 +50,15 @@ export function IssueFormDialog({
       title={issue ? 'Editar solicitação' : 'Nova solicitação'}
       description={issue ? undefined : 'O que precisa de conserto. Orçamentos, datas e fotos você completa depois.'}
     >
-      {open && <IssueForm key={issue?.id ?? 'new'} propertyId={propertyId ?? issue?.propertyId} issue={issue ?? null} onDone={onClose} />}
+      {open && (
+        <IssueForm
+          key={issue?.id ?? 'new'}
+          propertyId={propertyId ?? issue?.propertyId}
+          issue={issue ?? null}
+          defaultRoomId={roomId}
+          onDone={onClose}
+        />
+      )}
     </Dialog>
   );
 }
@@ -57,12 +68,23 @@ const issueForm = issueInput.extend({
   status: z.enum(ACTIVE_ISSUE_STATUSES),
   providerId: z.string().optional(),
   equipmentId: z.string().optional(),
+  roomId: z.string().optional(),
   requestedOn: isoDateSchema,
   scheduledOn: z.string().optional(),
   description: z.string().max(2000, 'Descrição longa demais.').optional(),
 });
 
-function IssueForm({ propertyId, issue, onDone }: { propertyId?: string; issue: Issue | null; onDone: () => void }) {
+function IssueForm({
+  propertyId,
+  issue,
+  defaultRoomId,
+  onDone,
+}: {
+  propertyId?: string;
+  issue: Issue | null;
+  defaultRoomId?: string;
+  onDone: () => void;
+}) {
   const toast = useToast();
   const navigate = useNavigate();
   const today = todayIn();
@@ -79,15 +101,17 @@ function IssueForm({ propertyId, issue, onDone }: { propertyId?: string; issue: 
       requestedOn: issue?.requestedOn ?? today,
       providerId: issue?.provider?.id ?? '',
       equipmentId: issue?.equipment?.id ?? '',
+      roomId: issue?.room?.id ?? defaultRoomId ?? '',
       scheduledOn: issue?.scheduledOn ?? '',
       description: issue?.description ?? '',
     },
-    onSubmit: async ({ propertyId: _target, providerId, equipmentId, scheduledOn, status, ...data }) => {
+    onSubmit: async ({ propertyId: _target, providerId, equipmentId, roomId, scheduledOn, status, ...data }) => {
       const saved = await save.mutateAsync({
         ...data,
         ...(issue ? {} : { status }),
         providerId: providerId || null,
         equipmentId: equipmentId || null,
+        roomId: roomId || null,
         scheduledOn: scheduledOn || null,
       });
       toast.success(issue ? 'Solicitação atualizada.' : 'Solicitação criada.');
@@ -97,6 +121,7 @@ function IssueForm({ propertyId, issue, onDone }: { propertyId?: string; issue: 
   });
   const save = useSaveIssue(form.values.propertyId, issue?.id);
   const chosen = form.values.propertyId;
+  const equipmentRoom = useEquipmentRoom(chosen);
   // Um imóvel só: já vem escolhido.
   const onlyOne = !propertyId && editable.length === 1 ? editable[0]!.id : null;
   useEffect(() => {
@@ -115,6 +140,7 @@ function IssueForm({ propertyId, issue, onDone }: { propertyId?: string; issue: 
             // Prestador e equipamento são de cada imóvel.
             form.setValue('providerId', '');
             form.setValue('equipmentId', '');
+            form.setValue('roomId', '');
           }}
         >
           <option value="">Escolha o imóvel</option>
@@ -172,9 +198,13 @@ function IssueForm({ propertyId, issue, onDone }: { propertyId?: string; issue: 
             onChange={(id, category) => {
               form.setValue('equipmentId', id);
               if (category && form.values.category === 'other') form.setValue('category', category as Category);
+              if (id && !form.values.roomId) form.setValue('roomId', equipmentRoom(id));
             }}
           />
         </div>
+      )}
+      {chosen && (
+        <RoomSelect propertyId={chosen} value={form.values.roomId ?? ''} onChange={(id) => form.setValue('roomId', id)} />
       )}
       <TextareaField
         label="Detalhes (opcional)"

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, CalendarDays, ListChecks, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wrench } from 'lucide-react';
+import { Ban, CalendarDays, DoorOpen, ListChecks, Pencil, ShieldCheck, Tags, Trash2, User, Wallet, Wrench } from 'lucide-react';
 import { z } from 'zod';
 import {
   can,
@@ -37,6 +37,8 @@ import {
   centsToText,
   matchingTask,
   moneyText,
+  RoomSelect,
+  useEquipmentRoom,
   warrantyUntil,
   type WarrantyMode,
 } from './fields';
@@ -214,6 +216,13 @@ export function RecordDetails({
               <dd>{record.equipmentName}</dd>
             </div>
           )}
+          {record.room && (
+            <div className="flex items-center gap-1.5">
+              <DoorOpen className="size-4 text-stone-400" aria-hidden />
+              <dt className="sr-only">Ambiente</dt>
+              <dd>{record.room.name}</dd>
+            </div>
+          )}
           <div className="flex items-center gap-1.5">
             <User className="size-4 text-stone-400" aria-hidden />
             <dt className="sr-only">Quem fez</dt>
@@ -359,14 +368,15 @@ export function VoidForm({ record, onDone }: { record: ServiceRecord; onDone: ()
 }
 
 /**
- * Tipo e equipamento de um registro já selado. Eles organizam o histórico e ficam fora
- * do selo, então ajustá-los não altera a prova do que foi feito.
+ * Tipo, equipamento e ambiente de um registro já selado. Eles organizam o histórico e ficam
+ * fora do selo, então ajustá-los não altera a prova do que foi feito.
  */
 export function ClassifyForm({ record, onDone }: { record: ServiceRecord; onDone: () => void }) {
   const toast = useToast();
   const update = useUpdateRecord(record.id);
   const [kind, setKind] = useState<string>(record.kind ?? '');
   const [equipmentId, setEquipmentId] = useState(record.equipmentId ?? '');
+  const [roomId, setRoomId] = useState(record.room?.id ?? '');
   const [error, setError] = useState<string | null>(null);
   return (
     <form
@@ -376,7 +386,11 @@ export function ClassifyForm({ record, onDone }: { record: ServiceRecord; onDone
         e.preventDefault();
         setError(null);
         try {
-          await update.mutateAsync({ kind: (kind || null) as RecordKind | null, equipmentId: equipmentId || null });
+          await update.mutateAsync({
+            kind: (kind || null) as RecordKind | null,
+            equipmentId: equipmentId || null,
+            roomId: roomId || null,
+          });
           toast.success('Classificação salva.');
           onDone();
         } catch (err) {
@@ -385,7 +399,7 @@ export function ClassifyForm({ record, onDone }: { record: ServiceRecord; onDone
       }}
     >
       <p className="text-[15px] leading-relaxed text-stone-700">
-        O tipo de serviço e o equipamento organizam o histórico. Eles não fazem parte do selo: ajustar aqui não muda a
+        O tipo de serviço, o equipamento e o ambiente organizam o histórico. Eles não fazem parte do selo: ajustar aqui não muda a
         prova do que foi feito, quando e por quanto.
       </p>
       {error && <Alert tone="error">{error}</Alert>}
@@ -393,6 +407,7 @@ export function ClassifyForm({ record, onDone }: { record: ServiceRecord; onDone
         <RecordKindSelect value={kind} onChange={setKind} allowEmpty={!record.kind} />
         <EquipmentSelect propertyId={record.propertyId} value={equipmentId} onChange={(id) => setEquipmentId(id)} />
       </div>
+      <RoomSelect propertyId={record.propertyId} value={roomId} onChange={setRoomId} />
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button variant="secondary" onClick={onDone}>
           Voltar
@@ -408,6 +423,7 @@ export function ClassifyForm({ record, onDone }: { record: ServiceRecord; onDone
 const formSchema = recordInput.extend({
   kind: z.string().optional(),
   equipmentId: z.string().optional(),
+  roomId: z.string().optional(),
   description: z.string().max(4000, 'Descrição longa demais.').optional(),
   providerId: z.string().optional(),
   costCents: moneyText,
@@ -427,7 +443,7 @@ export function RecordForm({
   record?: ServiceRecord;
   propertyId: string;
   /** Valores iniciais de um serviço novo (ex.: aberto a partir da ficha de um equipamento). */
-  defaults?: { equipmentId?: string; category?: Category };
+  defaults?: { equipmentId?: string; roomId?: string; category?: Category };
   onDone: (record: ServiceRecord) => void;
   onCancel: () => void;
 }) {
@@ -440,6 +456,7 @@ export function RecordForm({
   // Serviço novo que já conta como uma manutenção do plano ("isso foi a revisão do aquecedor").
   const [taskId, setTaskId] = useState('');
   const tasks = useQuery({ ...propertyTasksQuery(propertyId), enabled: !record });
+  const equipmentRoom = useEquipmentRoom(propertyId);
 
   const form = useForm({
     schema: formSchema,
@@ -450,17 +467,19 @@ export function RecordForm({
       // Serviço avulso novo: quase sempre um conserto. Registros antigos sem tipo continuam sem tipo.
       kind: record ? (record.kind ?? '') : 'repair',
       equipmentId: record?.equipmentId ?? defaults?.equipmentId ?? '',
+      roomId: record?.room?.id ?? defaults?.roomId ?? '',
       providerId: record?.providerId ?? '',
       costCents: centsToText(record?.costCents ?? null),
       warrantyMode: record?.warrantyUntil ? 'date' : 'none',
       warrantyDate: record?.warrantyUntil ?? '',
       description: record?.description ?? '',
     },
-    onSubmit: async ({ warrantyMode, warrantyDate, providerId, kind, equipmentId, ...data }) => {
+    onSubmit: async ({ warrantyMode, warrantyDate, providerId, kind, equipmentId, roomId, ...data }) => {
       const input = {
         ...data,
         kind: (kind || null) as RecordKind | null,
         equipmentId: equipmentId || null,
+        roomId: roomId || null,
         providerId: providerId || null,
         warrantyUntil: warrantyUntil(warrantyMode as WarrantyMode, warrantyDate, data.performedOn),
       };
@@ -507,6 +526,8 @@ export function RecordForm({
             form.setValue('equipmentId', id);
             // Ainda em "Outros": assume a categoria do equipamento.
             if (category && form.values.category === 'other') form.setValue('category', category);
+            // Sem ambiente: assume o do equipamento.
+            if (id && !form.values.roomId) form.setValue('roomId', equipmentRoom(id));
           }}
         />
         <SelectField label="Categoria" {...form.field('category')}>
@@ -517,6 +538,7 @@ export function RecordForm({
           ))}
         </SelectField>
       </div>
+      <RoomSelect propertyId={propertyId} value={form.values.roomId ?? ''} onChange={(id) => form.setValue('roomId', id)} />
       <div className="grid gap-5 sm:grid-cols-2">
         <ProviderSelect
           propertyId={propertyId}
@@ -575,7 +597,7 @@ export function NewRecordDialog({
   propertyId: string;
   open: boolean;
   onClose: () => void;
-  defaults?: { equipmentId?: string; category?: Category };
+  defaults?: { equipmentId?: string; roomId?: string; category?: Category };
 }) {
   // Remonta o formulário a cada abertura: começa sempre limpo.
   const [key, setKey] = useState(0);

@@ -22,6 +22,7 @@ import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { useForm } from '@/lib/use-form';
 import { propertyTasksQuery } from '@/features/properties/queries';
+import { roomsQuery } from '@/features/rooms/queries';
 import { equipmentQuery, providersQuery, useDeleteProvider, useSaveProvider } from './queries';
 
 // ---------------------------------------------------------------------------
@@ -349,12 +350,57 @@ export function EquipmentSelect({
       {list.data.map((i) => (
         <option key={i.id} value={i.id}>
           {i.name}
-          {i.location ? ` · ${i.location}` : ''}
+          {i.room || i.location ? ` · ${[i.room?.name, i.location].filter(Boolean).join(', ')}` : ''}
           {i.retired ? ' (fora de uso)' : ''}
         </option>
       ))}
     </SelectField>
   );
+}
+
+/**
+ * Ambiente do item. Só aparece quando o imóvel já tem ambientes (ou o item já está em um):
+ * quem não organiza por ambiente não vê um campo a mais.
+ */
+export function RoomSelect({
+  propertyId,
+  value,
+  onChange,
+  error,
+  hint,
+}: {
+  propertyId: string;
+  value: string;
+  onChange: (id: string) => void;
+  error?: string;
+  hint?: string;
+}) {
+  const list = useQuery({ ...roomsQuery(propertyId), enabled: !!propertyId });
+  if (!list.data || (list.data.length === 0 && !value)) return null;
+  return (
+    <SelectField
+      label="Ambiente (opcional)"
+      name="roomId"
+      value={value}
+      error={error}
+      hint={hint}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">Sem ambiente</option>
+      {list.data.map((r) => (
+        <option key={r.id} value={r.id}>
+          {r.name}
+          {r.floor ? ` · ${r.floor}` : ''}
+        </option>
+      ))}
+    </SelectField>
+  );
+}
+
+/** Ambiente do equipamento escolhido, para preencher o campo de ambiente quando está vazio. */
+export function useEquipmentRoom(propertyId: string) {
+  const list = useQuery({ ...equipmentQuery(propertyId), enabled: !!propertyId });
+  return (equipmentId: string) => list.data?.find((e) => e.id === equipmentId)?.room?.id ?? '';
 }
 
 // ---------------------------------------------------------------------------

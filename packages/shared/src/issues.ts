@@ -3,6 +3,7 @@ import { CATEGORIES, type Category } from './catalog';
 import type { IsoDate } from './dates';
 import { costCentsSchema, isoDateSchema, optionalText, patchSchema } from './properties';
 import { recordKindEnum, type Attachment, type RecordKind } from './records';
+import type { RoomRef } from './rooms';
 
 /**
  * Solicitações de serviço (o código ainda as chama de "issues", o nome de quando eram
@@ -82,6 +83,7 @@ export const issueInput = z.object({
   status: z.enum(ACTIVE_ISSUE_STATUSES, { error: 'Escolha a situação.' }).optional(),
   providerId: z.uuid().nullable().optional(),
   equipmentId: z.uuid().nullable().optional(),
+  roomId: z.uuid().nullable().optional(),
   scheduledOn: isoDateSchema.nullable().optional(),
 });
 export type IssueInput = z.input<typeof issueInput>;
@@ -184,6 +186,7 @@ export interface Issue {
   requestedOn: IsoDate;
   provider: { id: string; name: string } | null;
   equipment: { id: string; name: string } | null;
+  room: RoomRef | null;
   scheduledOn: IsoDate | null;
   createdAt: string;
   createdByName: string | null;

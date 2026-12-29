@@ -188,7 +188,7 @@ export function HistoryTab({
                             {[
                               r.kind && RECORD_KINDS[r.kind],
                               formatIsoDate(r.performedOn),
-                              r.equipmentName,
+                              r.equipmentName ?? r.room?.name,
                               r.providerName,
                               r.costCents !== null ? formatMoney(r.costCents) : null,
                             ]

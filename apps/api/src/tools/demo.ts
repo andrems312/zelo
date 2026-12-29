@@ -11,7 +11,7 @@
  */
 import PDFDocument from 'pdfkit';
 import { eq } from 'drizzle-orm';
-import { addDays, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, todayIn } from '@zelo/shared';
+import { addDays, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, suggestedRooms, todayIn } from '@zelo/shared';
 import { buildApp } from '../app';
 import { loadConfig } from '../config';
 import { createDb } from '../db/client';
@@ -128,6 +128,12 @@ try {
   const hidraulica = await provider('Hidro Serviços Ltda.', 'hydraulic', '(11) 3333-2222', 4);
   const clima = await provider('Clima Ar Refrigeração', 'climate', '(11) 97777-3333', 5);
 
+  // Ambientes: os sugeridos para um apartamento, com o banheiro da suíte a mais
+  const { rooms } = await call('POST', `/properties/${pid}/rooms/batch`, {
+    rooms: [...suggestedRooms('apartment'), { name: 'Banheiro da suíte', kind: 'bathroom' }],
+  });
+  const room = (name: string) => (rooms as { id: string; name: string }[]).find((r) => r.name === name)!.id;
+
   // Equipamentos
   const equip = async (body: Record<string, unknown>) => (await call('POST', `/properties/${pid}/equipment`, body)).equipment.id as string;
   const split = await equip({
@@ -135,7 +141,8 @@ try {
     category: 'climate',
     brand: 'Marca Exemplo',
     model: 'Split Inverter 12.000 BTU',
-    location: 'Sala',
+    roomId: room('Sala'),
+    location: 'Parede da janela',
     installedOn: ago(300),
     warrantyUntil: ahead(430),
     providerId: clima,
@@ -149,11 +156,11 @@ try {
     category: 'gas',
     brand: 'Marca Exemplo',
     model: 'Passagem 20 L/min',
-    location: 'Área de serviço',
+    roomId: room('Área de serviço'),
     installedOn: '2019-08-15',
     warrantyUntil: '2021-08-15',
   });
-  await equip({ name: 'Purificador de água', category: 'hydraulic', location: 'Cozinha', installedOn: ago(500) });
+  await equip({ name: 'Purificador de água', category: 'hydraulic', roomId: room('Cozinha'), installedOn: ago(500) });
 
   // Documentos
   const doc = async (body: Record<string, unknown>) => (await call('POST', `/properties/${pid}/documents`, body)).document.id as string;
@@ -240,6 +247,7 @@ try {
   // uma simples (sem orçamento) e uma concluída e registrada no histórico.
   const { issue: infiltracao } = await call('POST', `/properties/${pid}/issues`, {
     title: 'Mancha de infiltração no teto do banheiro',
+    roomId: room('Banheiro social'),
     category: 'hydraulic',
     priority: 'high',
     requestedOn: ago(6),
@@ -264,6 +272,7 @@ try {
 
   const { issue: tomada } = await call('POST', `/properties/${pid}/issues`, {
     title: 'Tomada da cozinha esquentando',
+    roomId: room('Cozinha'),
     category: 'electrical',
     requestedOn: ago(3),
     scheduledOn: ahead(2),
@@ -277,7 +286,11 @@ try {
     priority: 'low',
   });
 
-  const { issue: porta } = await call('POST', `/properties/${pid}/issues`, { title: 'Porta do quarto raspando no piso', category: 'finishes' });
+  const { issue: porta } = await call('POST', `/properties/${pid}/issues`, {
+    title: 'Porta do quarto raspando no piso',
+    category: 'finishes',
+    roomId: room('Quarto'),
+  });
   await call('PATCH', `/issues/${porta.id}`, { status: 'in_progress' });
   await call('POST', `/issues/${porta.id}/resolve`, { performedOn: today, kind: 'repair', costCents: 9000, notes: 'Dobradiças ajustadas.' });
 
