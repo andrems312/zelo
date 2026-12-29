@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, ne, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { OnboardingStatus } from '@zelo/shared';
 import { dossiers, equipment, propertyDocuments, propertyInvites, propertyMembers, serviceRecords, users } from '../../db/schema';
@@ -18,7 +18,8 @@ export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
     const mine = db
       .select({ id: propertyMembers.propertyId })
       .from(propertyMembers)
-      .where(and(eq(propertyMembers.userId, user.id), propertyActiveSql(propertyMembers.propertyId)));
+      // Ser inquilino de um imóvel não conta como ter cadastrado o seu.
+      .where(and(eq(propertyMembers.userId, user.id), ne(propertyMembers.role, 'tenant'), propertyActiveSql(propertyMembers.propertyId)));
     const owned = db
       .select({ id: propertyMembers.propertyId })
       .from(propertyMembers)
@@ -29,7 +30,7 @@ export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
     const [first] = await db
       .select({ id: propertyMembers.propertyId })
       .from(propertyMembers)
-      .where(and(eq(propertyMembers.userId, user.id), propertyActiveSql(propertyMembers.propertyId)))
+      .where(and(eq(propertyMembers.userId, user.id), ne(propertyMembers.role, 'tenant'), propertyActiveSql(propertyMembers.propertyId)))
       .orderBy(asc(propertyMembers.createdAt))
       .limit(1);
 

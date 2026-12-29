@@ -8,9 +8,13 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_ITEM,
   PROPERTY_STORAGE_QUOTA_BYTES,
+  can,
   photoStageSchema,
+  type MemberRole,
+  type Permission,
 } from '@zelo/shared';
-import { attachments, equipment, issues, renovations, serviceRecords } from '../../db/schema';
+import type { Db } from '../../db/client';
+import { attachments, equipment, inspectionItems, inspections, issues, leases, renovations, serviceRecords } from '../../db/schema';
 import { assertWithinUndoWindow, logDocumentEvent, requireOpenDocument } from '../documents/routes';
 import { requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
@@ -35,6 +39,46 @@ function assertAcceptsFiles(record: { voidedAt: Date | null }) {
   if (record.voidedAt) throw new AppError('CONFLICT', 'Este registro foi anulado e não recebe mais arquivos.');
 }
 
+type Target = {
+  recordId?: string | null;
+  equipmentId?: string | null;
+  documentId?: string | null;
+  issueId?: string | null;
+  renovationId?: string | null;
+  inspectionItemId?: string | null;
+};
+
+/**
+ * O arquivo segue a permissão do item a que pertence: quem não vê os serviços não abre a nota
+ * de um serviço, mesmo tendo o id. O inquilino alcança só as fotos das solicitações que abriu,
+ * os arquivos dos equipamentos (o manual) e, para ver, as fotos das vistorias do contrato dele.
+ */
+async function canReach(db: Db, role: MemberRole, userId: string, t: Target, mode: 'view' | 'edit'): Promise<boolean> {
+  const need = (area: 'records' | 'equipment' | 'documents' | 'renovations') => can(role, `${area}.${mode}` as Permission);
+  if (t.recordId) return need('records');
+  if (t.equipmentId) return need('equipment');
+  if (t.documentId) return need('documents');
+  if (t.renovationId) return need('renovations');
+  if (t.issueId) {
+    if (can(role, `issues.${mode}` as Permission)) return true;
+    if (!can(role, 'issues.report')) return false;
+    const issue = await db.query.issues.findFirst({ where: eq(issues.id, t.issueId), columns: { createdById: true } });
+    return issue?.createdById === userId;
+  }
+  if (t.inspectionItemId) {
+    if (can(role, `inspections.${mode}` as Permission)) return true;
+    if (mode !== 'view' || !can(role, 'tenancy.view')) return false;
+    const [row] = await db
+      .select({ tenantUserId: leases.tenantUserId })
+      .from(inspectionItems)
+      .innerJoin(inspections, eq(inspections.id, inspectionItems.inspectionId))
+      .innerJoin(leases, eq(leases.id, inspections.leaseId))
+      .where(eq(inspectionItems.id, t.inspectionItemId));
+    return row?.tenantUserId === userId;
+  }
+  return false;
+}
+
 /** Fotos e documentos de registros de serviço, de equipamentos, dos documentos do imóvel e de solicitações. */
 export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
@@ -56,11 +100,12 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
             documentId: z.uuid().optional(),
             issueId: z.uuid().optional(),
             renovationId: z.uuid().optional(),
+            inspectionItemId: z.uuid().optional(),
             /** Etapa da foto de reforma (antes, durante, depois). */
             stage: photoStageSchema.optional(),
           })
-          .refine((q) => [q.recordId, q.equipmentId, q.documentId, q.issueId, q.renovationId].filter(Boolean).length === 1, {
-            error: 'Informe o registro, o equipamento, o documento, a solicitação ou a reforma.',
+          .refine((q) => [q.recordId, q.equipmentId, q.documentId, q.issueId, q.renovationId, q.inspectionItemId].filter(Boolean).length === 1, {
+            error: 'Informe o registro, o equipamento, o documento, a solicitação, a reforma ou o item da vistoria.',
           }),
       },
       config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
@@ -68,8 +113,11 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
-      await requirePermission(db, user.id, propertyId, 'files.edit');
-      const { recordId, equipmentId, documentId, issueId, renovationId, stage } = req.query;
+      const member = await requirePermission(db, user.id, propertyId, 'files.edit');
+      const { recordId, equipmentId, documentId, issueId, renovationId, inspectionItemId, stage } = req.query;
+      if (!(await canReach(db, member.role, user.id, req.query, 'edit'))) {
+        throw errors.forbidden('Você não pode juntar arquivos a este item.');
+      }
 
       if (recordId) {
         const record = await db.query.serviceRecords.findFirst({
@@ -95,6 +143,15 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
         if (renovation.status === 'done') {
           throw new AppError('CONFLICT', 'A reforma já foi concluída. Junte o arquivo ao serviço dela no Histórico.');
         }
+      } else if (inspectionItemId) {
+        const [found] = await db
+          .select({ status: inspections.status })
+          .from(inspectionItems)
+          .innerJoin(inspections, eq(inspections.id, inspectionItems.inspectionId))
+          .where(and(eq(inspectionItems.id, inspectionItemId), eq(inspectionItems.propertyId, propertyId)));
+        if (!found) throw errors.notFound('Item da vistoria não encontrado.');
+        // Finalizada, a vistoria tem impressão digital: mudar uma foto mudaria o que foi assinado.
+        if (found.status !== 'draft') throw new AppError('CONFLICT', 'A vistoria já foi finalizada. Reabra para mudar as fotos.');
       } else {
         const item = await db.query.equipment.findFirst({
           where: and(eq(equipment.id, equipmentId!), eq(equipment.propertyId, propertyId)),
@@ -110,7 +167,9 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
             ? eq(attachments.issueId, issueId)
             : renovationId
               ? eq(attachments.renovationId, renovationId)
-              : eq(attachments.equipmentId, equipmentId!);
+              : inspectionItemId
+                ? eq(attachments.inspectionItemId, inspectionItemId)
+                : eq(attachments.equipmentId, equipmentId!);
       if ((await db.$count(attachments, owner)) >= MAX_ATTACHMENTS_PER_ITEM) {
         throw new AppError('VALIDATION_ERROR', `Cada item aceita até ${MAX_ATTACHMENTS_PER_ITEM} arquivos.`);
       }
@@ -174,6 +233,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
               documentId: documentId ?? null,
               issueId: issueId ?? null,
               renovationId: renovationId ?? null,
+              inspectionItemId: inspectionItemId ?? null,
               stage: renovationId ? (stage ?? 'during') : null,
               filename: cleanFilename(file.filename, mimeType),
               mimeType,
@@ -203,9 +263,10 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const { user } = currentAuth(req);
       const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
-      const { item, historyUntil } = await requireItemPermission(db, user.id, row, 'files.view', 'Arquivo não encontrado.', {
+      const { item, role, historyUntil } = await requireItemPermission(db, user.id, row, 'files.view', 'Arquivo não encontrado.', {
         history: true,
       });
+      if (!(await canReach(db, role, user.id, item, 'view'))) throw errors.notFound('Arquivo não encontrado.');
       // Ex-proprietário: só os arquivos dos serviços registrados até a venda.
       if (historyUntil) {
         const record = item.recordId
@@ -242,7 +303,16 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
   app.delete('/attachments/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
-    const { item } = await requireItemPermission(db, user.id, row, 'files.edit', 'Arquivo não encontrado.');
+    const { item, role } = await requireItemPermission(db, user.id, row, 'files.edit', 'Arquivo não encontrado.');
+    if (!(await canReach(db, role, user.id, item, 'edit'))) throw errors.notFound('Arquivo não encontrado.');
+    if (item.inspectionItemId) {
+      const [found] = await db
+        .select({ status: inspections.status })
+        .from(inspectionItems)
+        .innerJoin(inspections, eq(inspections.id, inspectionItems.inspectionId))
+        .where(eq(inspectionItems.id, item.inspectionItemId));
+      if (found && found.status !== 'draft') throw new AppError('CONFLICT', 'A vistoria já foi finalizada. Reabra para mudar as fotos.');
+    }
     if (item.recordId) {
       const record = await db.query.serviceRecords.findFirst({ where: eq(serviceRecords.id, item.recordId) });
       // Arquivo selado não sai. O complementar só no prazo de correção, como o de um documento.

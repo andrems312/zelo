@@ -22,11 +22,13 @@ export const ROLE_LABEL: Record<MemberRole, string> = {
   owner: 'Proprietário',
   editor: 'Pode editar',
   viewer: 'Só visualiza',
+  tenant: 'Inquilino',
 };
 
-export const ROLE_DESCRIPTION: Record<InviteRole, string> = {
+export const ROLE_DESCRIPTION: Record<Exclude<MemberRole, 'owner'>, string> = {
   editor: 'Registra serviços, conclui tarefas e envia fotos. Não exclui o imóvel nem convida pessoas.',
   viewer: 'Vê o plano, o histórico e os gastos, sem alterar nada.',
+  tenant: 'Vê o manual do imóvel, o contrato, as vistorias e o que fica com você, e abre solicitações. Não vê finanças nem documentos do proprietário.',
 };
 
 export const createInviteInput = z.object({ email: emailSchema, role: inviteRoleSchema });
@@ -122,6 +124,8 @@ export interface TransferPreparation {
   latestDossier: { id: string; code: string; createdAt: string; upToDate: boolean } | null;
   /** Quem tem acesso além do proprietário: sai na transferência. */
   members: { name: string; role: MemberRole }[];
+  /** Imóvel alugado: o contrato, as vistorias e o acesso do inquilino passam ao comprador. */
+  lease: { tenantName: string; tenantHasAccess: boolean; endsOn: IsoDate | null } | null;
 }
 
 export interface TransferOverview {

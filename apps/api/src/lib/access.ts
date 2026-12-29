@@ -1,5 +1,5 @@
 import { and, eq, gte, isNotNull, max, sql, type SQL } from 'drizzle-orm';
-import { can, ownerOnly, type MemberRole, type Permission } from '@zelo/shared';
+import { can, ownerOnly, rolesWith, type MemberRole, type Permission } from '@zelo/shared';
 import type { Db } from '../db/client';
 import { maintenanceTasks, properties, propertyInvites, propertyMembers, type MaintenanceTaskRow } from '../db/schema';
 import { errors } from './errors';
@@ -18,6 +18,27 @@ export function historyOnlySql(m: { propertyId: Ref; userId: Ref; role: Ref; cre
     where hi.property_id = ${m.propertyId} and hi.kind = 'transfer' and hi.invited_by_id = ${m.userId}
       and hi.accepted_at >= ${m.createdAt}))`;
 }
+
+/**
+ * O papel do vínculo dá a permissão. Para listas que cruzam imóveis (agenda, avisos, lembretes):
+ * o que um papel não pode ver numa rota também não aparece nelas.
+ */
+export function roleCanSql(role: Ref, permission: Permission): SQL {
+  const roles = rolesWith(permission);
+  if (!roles.length) return sql`false`;
+  return sql`${role} in (${sql.join(
+    roles.map((r) => sql`${r}`),
+    sql`, `,
+  )})`;
+}
+
+/** A tarefa aparece para o vínculo: quem vê o plano vê todas; o inquilino, só as dele. */
+export const taskVisibleSql = (role: Ref, tenantDuty: Ref): SQL =>
+  sql`(${roleCanSql(role, 'plan.view')} or (${roleCanSql(role, 'tenancy.view')} and ${tenantDuty}))`;
+
+/** A solicitação aparece para o vínculo: quem vê as solicitações vê todas; o inquilino, as que abriu. */
+export const issueVisibleSql = (role: Ref, createdById: Ref, userId: Ref | string): SQL =>
+  sql`(${roleCanSql(role, 'issues.view')} or (${roleCanSql(role, 'issues.report')} and ${createdById} = ${userId}))`;
 
 /** O imóvel não está na lixeira. */
 export const propertyActiveSql = (propertyId: Ref) =>

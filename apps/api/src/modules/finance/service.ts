@@ -368,6 +368,8 @@ export interface LedgerEntry {
   status: 'paid' | 'pending' | 'overdue' | 'received';
   /** Pagamento de reforma: edita-se pela reforma. */
   renovationId: string | null;
+  /** Aluguel recebido: o contrato. */
+  leaseId: string | null;
   providerName: string | null;
   recordKind: RecordKind | null;
   planned: boolean;
@@ -435,6 +437,7 @@ export async function ledger(
       sealSeq: r.sealSeq,
       recurring: false,
       renovationId: null,
+      leaseId: null,
     })),
     ...own.map((e) => ({
       id: e.id,
@@ -452,6 +455,7 @@ export async function ledger(
       sealSeq: null,
       recurring: e.recurringId !== null,
       renovationId: e.renovationId,
+      leaseId: null,
     })),
     ...received.map((r) => ({
       id: r.id,
@@ -469,6 +473,7 @@ export async function ledger(
       sealSeq: null,
       recurring: false,
       renovationId: null,
+      leaseId: r.leaseId,
     })),
   ];
   // Mais recentes primeiro; no mesmo dia, o que foi lançado por último primeiro.

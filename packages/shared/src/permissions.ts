@@ -4,8 +4,11 @@ import type { MemberRole } from './properties';
  * O que cada papel pode fazer num imóvel, ação por ação. A API confere a permissão da rota e
  * a interface usa a mesma tabela para mostrar ou esconder cada botão.
  *
- * Papéis novos (inquilino, profissional) entram aqui com o próprio conjunto, que não precisa
- * conter o de outro papel: por isso não há uma escala "leitor < editor < proprietário".
+ * O inquilino tem o próprio conjunto, que não contém o de outro papel: vê o manual do imóvel
+ * (ambientes e equipamentos), as tarefas que são dele, o contrato e as vistorias dele, e abre
+ * e acompanha as próprias solicitações. Finanças, documentos e o histórico do dono ficam fora.
+ * Por isso não há uma escala "leitor < editor < proprietário": o que não está no conjunto de
+ * um papel é negado.
  */
 export const PERMISSIONS = [
   'property.view',
@@ -28,6 +31,8 @@ export const PERMISSIONS = [
   'rooms.edit',
   'issues.view',
   'issues.edit',
+  /** Abrir solicitações e acompanhar as próprias (o inquilino). */
+  'issues.report',
   'files.view',
   'files.edit',
   'finance.view',
@@ -39,6 +44,13 @@ export const PERMISSIONS = [
   'renovations.view',
   /** Reformas e os pagamentos delas. */
   'renovations.edit',
+  'leases.view',
+  /** Contratos, aluguel recebido e quem cuida de cada tarefa. */
+  'leases.edit',
+  'inspections.view',
+  'inspections.edit',
+  /** O próprio contrato, as tarefas dele e as vistorias dele (o inquilino). */
+  'tenancy.view',
   'dossiers.manage',
   'members.view',
   /** Convidar, mudar o papel e remover outras pessoas. */
@@ -61,6 +73,8 @@ const VIEW: Permission[] = [
   'finance.view',
   'insurance.view',
   'renovations.view',
+  'leases.view',
+  'inspections.view',
   'members.view',
   'ownership.view',
 ];
@@ -78,7 +92,12 @@ const EDIT: Permission[] = [
   'finance.edit',
   'insurance.edit',
   'renovations.edit',
+  'leases.edit',
+  'inspections.edit',
 ];
+
+/** O inquilino: o manual do imóvel, as solicitações dele e a locação dele. */
+const TENANT: Permission[] = ['property.view', 'rooms.view', 'equipment.view', 'files.view', 'files.edit', 'issues.report', 'tenancy.view'];
 
 const OWN: Permission[] = ['property.delete', 'records.void', 'dossiers.manage', 'members.manage', 'transfer.manage'];
 
@@ -86,7 +105,13 @@ export const ROLE_PERMISSIONS: Record<MemberRole, ReadonlySet<Permission>> = {
   viewer: new Set(VIEW),
   editor: new Set([...VIEW, ...EDIT]),
   owner: new Set([...VIEW, ...EDIT, ...OWN]),
+  tenant: new Set(TENANT),
 };
+
+/** Os papéis que têm a permissão (para filtrar em SQL listas que cruzam imóveis). */
+export function rolesWith(permission: Permission): MemberRole[] {
+  return (Object.keys(ROLE_PERMISSIONS) as MemberRole[]).filter((role) => can(role, permission));
+}
 
 export function can(role: MemberRole, permission: Permission): boolean {
   return ROLE_PERMISSIONS[role].has(permission);
@@ -95,4 +120,9 @@ export function can(role: MemberRole, permission: Permission): boolean {
 /** Só o proprietário tem esta permissão (muda a mensagem de recusa). */
 export function ownerOnly(permission: Permission): boolean {
   return (Object.keys(ROLE_PERMISSIONS) as MemberRole[]).every((role) => role === 'owner' || !can(role, permission));
+}
+
+/** O papel acompanha o imóvel todo (não é o inquilino, que vê só o que é dele). */
+export function seesWholeProperty(role: MemberRole): boolean {
+  return can(role, 'plan.view');
 }

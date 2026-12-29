@@ -18,7 +18,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { DossierManifest, TransferHandover } from '@zelo/shared';
+import type { DossierManifest, RentStep, TransferHandover } from '@zelo/shared';
 
 const timestamps = {
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -112,7 +112,7 @@ export const auditEvents = pgTable(
 // ---------------------------------------------------------------------------
 
 export const propertyKind = pgEnum('property_kind', ['apartment', 'house']);
-export const memberRole = pgEnum('member_role', ['owner', 'editor', 'viewer']);
+export const memberRole = pgEnum('member_role', ['owner', 'editor', 'viewer', 'tenant']);
 export const intervalUnit = pgEnum('interval_unit', ['week', 'month', 'year']);
 export const responsible = pgEnum('task_responsible', ['owner', 'professional']);
 
@@ -199,6 +199,8 @@ export const maintenanceTasks = pgTable(
     lastDoneOn: date({ mode: 'string' }),
     /** Quanto costuma custar cada vez (previsão de gastos). Sem valor, usa a média dos últimos serviços. */
     estimatedCostCents: integer(),
+    /** Durante a locação, a tarefa é do inquilino (decisão do proprietário, conforme o contrato). */
+    tenantDuty: boolean().notNull().default(false),
     active: boolean().notNull().default(true),
     ...timestamps,
   },
@@ -466,6 +468,8 @@ export const attachments = pgTable(
     renovationId: uuid().references((): AnyPgColumn => renovations.id, { onDelete: 'cascade' }),
     /** Etapa da foto de reforma: before | during | after. */
     stage: text(),
+    /** Foto de um item de vistoria. */
+    inspectionItemId: uuid().references((): AnyPgColumn => inspectionItems.id, { onDelete: 'cascade' }),
     filename: text().notNull(),
     mimeType: text().notNull(),
     sizeBytes: integer().notNull(),
@@ -487,9 +491,10 @@ export const attachments = pgTable(
     index('attachments_property_idx').on(t.propertyId),
     index('attachments_issue_idx').on(t.issueId),
     index('attachments_renovation_idx').on(t.renovationId),
+    index('attachments_inspection_item_idx').on(t.inspectionItemId),
     check(
       'attachments_single_owner',
-      sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}, ${t.issueId}, ${t.renovationId}) = 1`,
+      sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}, ${t.issueId}, ${t.renovationId}, ${t.inspectionItemId}) = 1`,
     ),
   ],
 );
@@ -602,6 +607,7 @@ export const notificationKind = pgEnum('notification_kind', [
   'bill_due_soon',
   'bill_overdue',
   'policy_expiring',
+  'rent_overdue',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -774,12 +780,16 @@ export const incomes = pgTable(
     amountCents: integer().notNull(),
     receivedOn: date({ mode: 'string' }).notNull(),
     claimId: uuid().references(() => insuranceClaims.id, { onDelete: 'cascade' }),
+    /** Aluguel recebido: o contrato e o mês de referência (AAAA-MM). */
+    leaseId: uuid().references((): AnyPgColumn => leases.id, { onDelete: 'cascade' }),
+    refMonth: text(),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (t) => [
     index('incomes_property_received_idx').on(t.propertyId, t.receivedOn),
     uniqueIndex('incomes_claim_unique').on(t.claimId),
+    uniqueIndex('incomes_lease_month_unique').on(t.leaseId, t.refMonth).where(sql`${t.leaseId} is not null`),
   ],
 );
 
@@ -882,6 +892,7 @@ export const notifications = pgTable(
     issueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: 'cascade' }),
     expenseId: uuid().references((): AnyPgColumn => expenses.id, { onDelete: 'cascade' }),
     policyId: uuid().references((): AnyPgColumn => insurancePolicies.id, { onDelete: 'cascade' }),
+    leaseId: uuid().references((): AnyPgColumn => leases.id, { onDelete: 'cascade' }),
     kind: notificationKind().notNull(),
     /** Data a que o aviso se refere (vencimento, visita marcada, dia do acontecimento). */
     dueDate: date({ mode: 'string' }).notNull(),
@@ -902,6 +913,98 @@ export const notifications = pgTable(
   ],
 );
 
+// ---------------------------------------------------------------------------
+// Locação e vistoria
+// ---------------------------------------------------------------------------
+
+/**
+ * Contrato de locação. O aluguel recebido é uma entrada (incomes, com o mês); os meses em aberto
+ * são calculados a partir do primeiro vencimento e dos degraus de valor (`rentSteps`).
+ */
+export const leases = pgTable(
+  'leases',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    status: text().notNull().default('active'),
+    tenantName: text().notNull(),
+    tenantEmail: text(),
+    tenantPhone: text(),
+    /** A conta do inquilino no Zelo, depois que ele aceita o convite. */
+    tenantUserId: uuid().references(() => users.id, { onDelete: 'set null' }),
+    startsOn: date({ mode: 'string' }).notNull(),
+    endsOn: date({ mode: 'string' }),
+    firstDueOn: date({ mode: 'string' }).notNull(),
+    rentSteps: jsonb().$type<RentStep[]>().notNull(),
+    adjustmentIndex: text().notNull().default('igpm'),
+    adjustmentNotes: text(),
+    guaranteeKind: text().notNull().default('none'),
+    guaranteeCents: bigint({ mode: 'number' }),
+    guaranteeNotes: text(),
+    contractDocumentId: uuid().references(() => propertyDocuments.id, { onDelete: 'set null' }),
+    notes: text(),
+    endedOn: date({ mode: 'string' }),
+    endReason: text(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('leases_property_idx').on(t.propertyId),
+    // Um contrato em vigor por imóvel.
+    uniqueIndex('leases_one_active').on(t.propertyId).where(sql`${t.status} = 'active'`),
+  ],
+);
+
+export const inspections = pgTable(
+  'inspections',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    leaseId: uuid().references(() => leases.id, { onDelete: 'set null' }),
+    kind: text().notNull(),
+    status: text().notNull().default('draft'),
+    performedOn: date({ mode: 'string' }).notNull(),
+    inspectorName: text(),
+    notes: text(),
+    /** SHA-256 do conteúdo e das fotos, gravado ao finalizar. */
+    fingerprint: text(),
+    finalizedAt: timestamp({ withTimezone: true }),
+    finalizedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    tenantAckAt: timestamp({ withTimezone: true }),
+    tenantAckById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    tenantAckNote: text(),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [index('inspections_property_idx').on(t.propertyId, t.performedOn), index('inspections_lease_idx').on(t.leaseId)],
+);
+
+export const inspectionItems = pgTable(
+  'inspection_items',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    inspectionId: uuid()
+      .notNull()
+      .references(() => inspections.id, { onDelete: 'cascade' }),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    roomId: uuid().references(() => rooms.id, { onDelete: 'set null' }),
+    /** O nome do ambiente na época (o ambiente pode ser renomeado ou excluído depois). */
+    roomName: text().notNull(),
+    label: text().notNull(),
+    condition: text(),
+    notes: text(),
+    position: integer().notNull().default(0),
+    ...timestamps,
+  },
+  (t) => [index('inspection_items_inspection_idx').on(t.inspectionId, t.position)],
+);
+
 export type User = typeof users.$inferSelect;
 export type Property = typeof properties.$inferSelect;
 export type MaintenanceTaskRow = typeof maintenanceTasks.$inferSelect;
@@ -912,6 +1015,9 @@ export type ExpenseRow = typeof expenses.$inferSelect;
 export type RecurringExpenseRow = typeof recurringExpenses.$inferSelect;
 export type PolicyRow = typeof insurancePolicies.$inferSelect;
 export type RenovationRow = typeof renovations.$inferSelect;
+export type LeaseRow = typeof leases.$inferSelect;
+export type InspectionRow = typeof inspections.$inferSelect;
+export type InspectionItemRow = typeof inspectionItems.$inferSelect;
 export type ClaimRow = typeof insuranceClaims.$inferSelect;
 export type EquipmentRow = typeof equipment.$inferSelect;
 export type ServiceRecordRow = typeof serviceRecords.$inferSelect;
@@ -954,6 +1060,8 @@ export const propertyInvites = pgTable(
     dossierId: uuid().references((): AnyPgColumn => dossiers.id, { onDelete: 'set null' }),
     /** Transferência aceita: o que foi entregue e quem participou, gravado no aceite e nunca mais alterado. */
     handover: jsonb().$type<TransferHandover>(),
+    /** Convite de inquilino: o contrato a que ele fica ligado. */
+    leaseId: uuid().references((): AnyPgColumn => leases.id, { onDelete: 'set null' }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

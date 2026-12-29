@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { can, ownerOnly, PERMISSIONS, type Permission } from './permissions';
+import { can, ownerOnly, PERMISSIONS, rolesWith, type Permission } from './permissions';
 import type { MemberRole } from './properties';
 
-/** O papel mínimo de cada permissão: é o que valia quando os papéis eram uma escala. */
-const MINIMUM: Record<Permission, MemberRole> = {
+/**
+ * O papel mínimo de cada permissão na escala leitor < editor < proprietário (null: nenhum
+ * dos três). O inquilino fica fora da escala, com a lista própria abaixo.
+ */
+const MINIMUM: Record<Permission, MemberRole | null> = {
   'property.view': 'viewer',
   'property.edit': 'editor',
   'property.delete': 'owner',
@@ -22,6 +25,7 @@ const MINIMUM: Record<Permission, MemberRole> = {
   'rooms.edit': 'editor',
   'issues.view': 'viewer',
   'issues.edit': 'editor',
+  'issues.report': null,
   'files.view': 'viewer',
   'files.edit': 'editor',
   'finance.view': 'viewer',
@@ -30,6 +34,11 @@ const MINIMUM: Record<Permission, MemberRole> = {
   'insurance.edit': 'editor',
   'renovations.view': 'viewer',
   'renovations.edit': 'editor',
+  'leases.view': 'viewer',
+  'leases.edit': 'editor',
+  'inspections.view': 'viewer',
+  'inspections.edit': 'editor',
+  'tenancy.view': null,
   'dossiers.manage': 'owner',
   'members.view': 'viewer',
   'members.manage': 'owner',
@@ -37,17 +46,28 @@ const MINIMUM: Record<Permission, MemberRole> = {
   'transfer.manage': 'owner',
 };
 
-const RANK: Record<MemberRole, number> = { viewer: 1, editor: 2, owner: 3 };
-const ROLES = Object.keys(RANK) as MemberRole[];
+const RANK: Record<string, number> = { viewer: 1, editor: 2, owner: 3 };
+const ROLES: MemberRole[] = ['viewer', 'editor', 'owner'];
+
+const TENANT: Permission[] = ['property.view', 'rooms.view', 'equipment.view', 'files.view', 'files.edit', 'issues.report', 'tenancy.view'];
 
 describe('permissões', () => {
   it('reproduzem a escala antiga de papéis, permissão por permissão', () => {
     expect([...PERMISSIONS].sort()).toEqual(Object.keys(MINIMUM).sort());
     for (const permission of PERMISSIONS) {
       for (const role of ROLES) {
-        expect(can(role, permission), `${role} → ${permission}`).toBe(RANK[role] >= RANK[MINIMUM[permission]]);
+        const min = MINIMUM[permission];
+        expect(can(role, permission), `${role} → ${permission}`).toBe(min !== null && RANK[role]! >= RANK[min]!);
       }
     }
+  });
+
+  it('dão ao inquilino só o manual, as solicitações e a locação dele', () => {
+    for (const permission of PERMISSIONS) {
+      expect(can('tenant', permission), `tenant → ${permission}`).toBe(TENANT.includes(permission));
+    }
+    expect(rolesWith('tenancy.view')).toEqual(['tenant']);
+    expect(rolesWith('finance.edit').sort()).toEqual(['editor', 'owner']);
   });
 
   it('sabem quais ações são só do proprietário', () => {

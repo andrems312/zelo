@@ -17,6 +17,7 @@ import {
   equipment,
   issues,
   maintenanceTasks,
+  leases,
   properties,
   propertyDocuments,
   propertyInvites,
@@ -45,6 +46,10 @@ export function transferStatus(row: PropertyInviteRow, now = new Date()): Transf
  * (nada aqui lista o histórico inteiro: os números bastam para a checklist).
  */
 export async function transferPreparation(db: Db, propertyId: string, today: string): Promise<TransferPreparation> {
+  const activeLease = await db.query.leases.findFirst({
+    where: and(eq(leases.propertyId, propertyId), eq(leases.status, 'active')),
+    columns: { tenantName: true, endsOn: true },
+  });
   const [property, recordStats, docs, docFiles, equipmentRows, recordWarranties, openIssues, tasks, latest, others] =
     await Promise.all([
       db.query.properties.findFirst({ where: eq(properties.id, propertyId), columns: { kind: true } }),
@@ -162,6 +167,9 @@ export async function transferPreparation(db: Db, propertyId: string, today: str
       ? { id: head.id, code: head.code, createdAt: head.createdAt.toISOString(), upToDate: head.recordsCount >= sealedSeq }
       : null,
     members: others.map((m) => ({ name: m.name, role: m.role as MemberRole })),
+    lease: activeLease
+      ? { tenantName: activeLease.tenantName, tenantHasAccess: others.some((m) => m.role === 'tenant'), endsOn: activeLease.endsOn }
+      : null,
   };
 }
 

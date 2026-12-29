@@ -7,6 +7,8 @@ import {
   BILL_OVERDUE_NOTICE_DAYS,
   BILL_REMIND_DAYS,
   POLICY_REMIND_DAYS,
+  RENT_OVERDUE_NOTICE_DAYS,
+  rentSchedule,
   todayIn,
   WARRANTY_REMIND_DAYS,
   type IsoDate,
@@ -16,8 +18,10 @@ import type { Db } from '../../db/client';
 import {
   equipment,
   expenses,
+  incomes,
   insurancePolicies,
   issues,
+  leases,
   maintenanceTasks,
   recurringExpenses,
   notifications,
@@ -30,7 +34,7 @@ import {
 import { remindersDigestMessage, type DigestItem } from '../../lib/email-templates';
 import type { Mailer } from '../../lib/mailer';
 import { issueAlertCandidates } from './issue-alerts';
-import { activeMember } from '../../lib/access';
+import { activeMember, roleCanSql, taskVisibleSql } from '../../lib/access';
 import { currentPeriodExpense, materializeBills } from '../finance/service';
 import { currentPolicy } from '../insurance/service';
 
@@ -63,7 +67,15 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
       dueDate: maintenanceTasks.nextDueDate,
     })
     .from(maintenanceTasks)
-    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, maintenanceTasks.propertyId), activeMember()))
+    .innerJoin(
+      propertyMembers,
+      and(
+        eq(propertyMembers.propertyId, maintenanceTasks.propertyId),
+        activeMember(),
+        // O inquilino é avisado só das tarefas que são dele.
+        taskVisibleSql(propertyMembers.role, maintenanceTasks.tenantDuty),
+      ),
+    )
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(eq(maintenanceTasks.active, true), lte(maintenanceTasks.nextDueDate, horizon)));
 
@@ -83,6 +95,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
   rows.push(...(await documentCandidates(db, now)));
   rows.push(...(await billCandidates(db, now)));
   rows.push(...(await policyCandidates(db, now)));
+  rows.push(...(await rentCandidates(db, now)));
   // Solicitações esperando decisão de orçamento e com serviço marcado para os próximos dias.
   rows.push(...(await issueAlertCandidates(db, now)));
 
@@ -103,7 +116,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
 type NewNotification = typeof notifications.$inferInsert;
 
 /** Nome do assunto do aviso; usado com os leftJoins de tarefa, equipamento, serviço, documento e solicitação. */
-export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title}, ${insurancePolicies.insurer})`;
+export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title}, ${insurancePolicies.insurer}, ${leases.tenantName})`;
 
 /** Garantias (de equipamentos e de serviços não anulados) que acabam nos próximos 30 dias. */
 async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
@@ -122,7 +135,10 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
       until: equipment.warrantyUntil,
     })
     .from(equipment)
-    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, equipment.propertyId), activeMember()))
+    .innerJoin(
+      propertyMembers,
+      and(eq(propertyMembers.propertyId, equipment.propertyId), activeMember(), roleCanSql(propertyMembers.role, 'records.view')),
+    )
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(range(equipment.warrantyUntil), isNull(equipment.retiredOn)));
   const services = await db
@@ -134,7 +150,10 @@ async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]>
       until: serviceRecords.warrantyUntil,
     })
     .from(serviceRecords)
-    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, serviceRecords.propertyId), activeMember()))
+    .innerJoin(
+      propertyMembers,
+      and(eq(propertyMembers.propertyId, serviceRecords.propertyId), activeMember(), roleCanSql(propertyMembers.role, 'records.view')),
+    )
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(range(serviceRecords.warrantyUntil), isNull(serviceRecords.voidedAt)));
 
@@ -182,7 +201,10 @@ async function documentCandidates(db: Db, now: Date): Promise<NewNotification[]>
       expiresOn: propertyDocuments.expiresOn,
     })
     .from(propertyDocuments)
-    .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, propertyDocuments.propertyId), activeMember()))
+    .innerJoin(
+      propertyMembers,
+      and(eq(propertyMembers.propertyId, propertyDocuments.propertyId), activeMember(), roleCanSql(propertyMembers.role, 'documents.view')),
+    )
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(
       and(
@@ -227,7 +249,7 @@ async function billCandidates(db: Db, now: Date): Promise<NewNotification[]> {
     .leftJoin(recurringExpenses, eq(recurringExpenses.id, expenses.recurringId))
     .innerJoin(
       propertyMembers,
-      and(eq(propertyMembers.propertyId, expenses.propertyId), activeMember(), inArray(propertyMembers.role, ['owner', 'editor'])),
+      and(eq(propertyMembers.propertyId, expenses.propertyId), activeMember(), roleCanSql(propertyMembers.role, 'finance.edit')),
     )
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(
@@ -267,7 +289,7 @@ async function policyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
     .from(insurancePolicies)
     .innerJoin(
       propertyMembers,
-      and(eq(propertyMembers.propertyId, insurancePolicies.propertyId), activeMember(), inArray(propertyMembers.role, ['owner', 'editor'])),
+      and(eq(propertyMembers.propertyId, insurancePolicies.propertyId), activeMember(), roleCanSql(propertyMembers.role, 'insurance.edit')),
     )
     .innerJoin(users, eq(users.id, propertyMembers.userId))
     .where(and(currentPolicy, gte(insurancePolicies.endsOn, addDays(utcToday, -1)), lte(insurancePolicies.endsOn, addDays(utcToday, POLICY_REMIND_DAYS + 1))));
@@ -275,6 +297,53 @@ async function policyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
     const today = todayIn(r.timezone, now);
     if (r.endsOn < today || r.endsOn > addDays(today, POLICY_REMIND_DAYS)) return [];
     return [{ userId: r.userId, propertyId: r.propertyId, subjectId: r.policyId, policyId: r.policyId, dueDate: r.endsOn, kind: 'policy_expiring' }];
+  });
+}
+
+/**
+ * Aluguel que venceu há alguns dias e não foi marcado como recebido: um aviso por mês, para
+ * quem cuida do contrato. O Zelo não cobra: o aviso só lembra de conferir e marcar.
+ */
+async function rentCandidates(db: Db, now: Date): Promise<NewNotification[]> {
+  const active = await db
+    .select({
+      userId: users.id,
+      timezone: users.timezone,
+      leaseId: leases.id,
+      propertyId: leases.propertyId,
+      firstDueOn: leases.firstDueOn,
+      rentSteps: leases.rentSteps,
+    })
+    .from(leases)
+    .innerJoin(
+      propertyMembers,
+      and(eq(propertyMembers.propertyId, leases.propertyId), activeMember(), roleCanSql(propertyMembers.role, 'leases.edit')),
+    )
+    .innerJoin(users, eq(users.id, propertyMembers.userId))
+    .where(eq(leases.status, 'active'));
+  if (!active.length) return [];
+  const got = await db
+    .select({ leaseId: incomes.leaseId, month: incomes.refMonth })
+    .from(incomes)
+    .where(inArray(incomes.leaseId, [...new Set(active.map((a) => a.leaseId))]));
+  const received = new Map<string, Map<string, null>>();
+  for (const g of got) received.set(g.leaseId!, (received.get(g.leaseId!) ?? new Map()).set(g.month!, null));
+
+  return active.flatMap((l): NewNotification[] => {
+    const today = todayIn(l.timezone, now);
+    // Só olha os vencimentos recentes: um contrato antigo não gera dezenas de avisos de uma vez.
+    const months = rentSchedule({ firstDueOn: l.firstDueOn, endedOn: null, rentSteps: l.rentSteps }, new Map(), today).filter(
+      (m) => !received.get(l.leaseId)?.has(m.month) && m.dueOn <= addDays(today, -RENT_OVERDUE_NOTICE_DAYS) && m.dueOn >= addDays(today, -30),
+    );
+    return months.map((m) => ({
+      userId: l.userId,
+      propertyId: l.propertyId,
+      subjectId: l.leaseId,
+      leaseId: l.leaseId,
+      kind: 'rent_overdue' as const,
+      dueDate: m.dueOn,
+      data: { amountCents: m.expectedCents, month: m.month },
+    }));
   });
 }
 
@@ -300,6 +369,7 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
     .leftJoin(issues, eq(issues.id, notifications.issueId))
     .leftJoin(expenses, eq(expenses.id, notifications.expenseId))
     .leftJoin(insurancePolicies, eq(insurancePolicies.id, notifications.policyId))
+    .leftJoin(leases, eq(leases.id, notifications.leaseId))
     .innerJoin(properties, eq(properties.id, notifications.propertyId))
     .where(
       and(

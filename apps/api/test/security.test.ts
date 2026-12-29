@@ -73,7 +73,7 @@ describe('matriz de autorização', async () => {
       const key = `${r.method} ${r.url}`;
       if (PUBLIC.has(key)) continue;
       const url = r.url.replace(/:[A-Za-z]+/g, '00000000-0000-4000-8000-000000000000');
-      const res = await (r.method === 'GET' ? anon.get(url) : anon[r.method.toLowerCase() as 'post' | 'patch' | 'delete'](url));
+      const res = await (r.method === 'GET' ? anon.get(url) : anon[r.method.toLowerCase() as 'post' | 'patch' | 'put' | 'delete'](url));
       // O login é conferido antes de qualquer validação ou leitura do corpo.
       if (res.statusCode !== 401) leaks.push(`${key} → ${res.statusCode}`);
     }
@@ -118,6 +118,11 @@ describe('matriz de autorização', async () => {
     ).json().policy.id;
     const claimId = (await owner.post(`/api/properties/${propertyId}/claims`, { policyId })).json().claim.id;
     const renovationId = (await owner.post(`/api/properties/${propertyId}/renovations`, { title: 'Reforma' })).json().renovation.id;
+    const leaseId = (
+      await owner.post(`/api/properties/${propertyId}/leases`, { tenantName: 'Lia', startsOn: '2030-01-01', firstDueOn: '2030-01-05', rentCents: 100 })
+    ).json().lease.id;
+    const inspection = (await owner.post(`/api/properties/${propertyId}/inspections`, { kind: 'move_in', leaseId, performedOn: today })).json()
+      .inspection;
     await sealPendingRecords(t.db, 0);
     const dossierId = (await owner.post(`/api/properties/${propertyId}/dossiers`, { includePhotos: false })).json().dossier.id;
     const inviteId = (await owner.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).json()
@@ -138,6 +143,9 @@ describe('matriz de autorização', async () => {
       policies: policyId,
       claims: claimId,
       renovations: renovationId,
+      leases: leaseId,
+      inspections: inspection.id,
+      'inspection-items': inspection.items[0].id,
       dossiers: dossierId,
       invites: inviteId,
     };
@@ -159,7 +167,7 @@ describe('matriz de autorização', async () => {
       const url = r.url.replace(':id', id).replace(':userId', ownerId);
       const res = await (r.method === 'GET'
         ? stranger.get(url)
-        : stranger[r.method.toLowerCase() as 'post' | 'patch' | 'delete'](url));
+        : stranger[r.method.toLowerCase() as 'post' | 'patch' | 'put' | 'delete'](url));
       checked++;
       // 404 (ou 400 da validação) é a única resposta aceitável: 403 revelaria que o recurso existe.
       if (![400, 404].includes(res.statusCode)) leaks.push(`${key} → ${res.statusCode}`);

@@ -28,6 +28,8 @@ import { financeRoutes } from './modules/finance/routes';
 import { expenseRoutes } from './modules/finance/expense-routes';
 import { insuranceRoutes } from './modules/insurance/routes';
 import { renovationRoutes } from './modules/renovations/routes';
+import { leaseRoutes } from './modules/leases/routes';
+import { inspectionRoutes } from './modules/inspections/routes';
 import { notificationRoutes } from './modules/notifications/routes';
 import { onboardingRoutes } from './modules/onboarding/routes';
 import { propertyRoutes } from './modules/properties/routes';
@@ -166,6 +168,8 @@ export async function buildApp(opts: BuildAppOptions) {
       await api.register(expenseRoutes);
       await api.register(insuranceRoutes);
       await api.register(renovationRoutes);
+      await api.register(leaseRoutes);
+      await api.register(inspectionRoutes);
       await api.register(dossierRoutes);
       api.setNotFoundHandler((_req, reply) => {
         const body: ApiErrorBody = { error: { code: 'NOT_FOUND', message: 'Rota não encontrada.' } };

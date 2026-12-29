@@ -176,7 +176,7 @@ async function isMember(db: Db, userId: string | undefined, propertyId: string) 
   return Boolean(m);
 }
 
-async function readAll(storage: Storage, key: string, maxBytes: number): Promise<Buffer | null> {
+export async function readAll(storage: Storage, key: string, maxBytes: number): Promise<Buffer | null> {
   const chunks: Buffer[] = [];
   let size = 0;
   try {

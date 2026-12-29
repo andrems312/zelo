@@ -3,6 +3,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
+  can,
   EQUIPMENT_UNDO_HOURS,
   equipmentInput,
   retireEquipmentInput,
@@ -207,14 +208,17 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/properties/:id/equipment', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePermission(db, user.id, req.params.id, 'equipment.view');
-    return { equipment: await listEquipment(db, eq(equipment.propertyId, req.params.id), todayIn(user.timezone)) };
+    const member = await requirePermission(db, user.id, req.params.id, 'equipment.view');
+    const list = await listEquipment(db, eq(equipment.propertyId, req.params.id), todayIn(user.timezone));
+    return { equipment: can(member.role, 'records.view') ? list : list.map(asManual) };
   });
 
   /** A ficha completa: dados, serviços feitos nele e o registro de alterações. */
   app.get('/equipment/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
     const { item, role } = await requireEquipment(user.id, req.params.id, 'equipment.view');
+    // O inquilino vê o equipamento como manual: sem os serviços (e valores) do histórico do dono.
+    if (!can(role, 'records.view')) return { equipment: asManual(await one(item.id, user.timezone)), records: [], events: [], role };
     const [detail, records, events] = await Promise.all([
       one(item.id, user.timezone),
       loadRecords(db, eq(serviceRecords.equipmentId, item.id), 1000, user.id),
@@ -364,3 +368,8 @@ export const equipmentRoutes: FastifyPluginAsyncZod = async (app) => {
     return reply.status(204).send();
   });
 };
+
+/** O equipamento como manual do imóvel (para quem não vê o histórico): sem os serviços e o que custaram. */
+function asManual(e: Equipment): Equipment {
+  return { ...e, services: { count: 0, lastOn: null, totalCents: 0 }, deletable: false };
+}

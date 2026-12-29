@@ -13,6 +13,7 @@ import {
   MAX_MEMBERS_PER_PROPERTY,
   MAX_PENDING_INVITES,
   updateMemberInput,
+  tenantInviteInput,
   type InvitePreview,
   type PendingInvite,
   type PropertyMember,
@@ -21,6 +22,7 @@ import type { Db } from '../../db/client';
 import {
   notifications,
   properties,
+  leases,
   propertyInvites,
   propertyMembers,
   serviceRecords,
@@ -34,6 +36,7 @@ import {
   inviteDeclinedMessage,
   propertyInviteMessage,
   propertyTransferMessage,
+  tenantInviteMessage,
   transferCompletedMessage,
   accessEndedMessage,
 } from '../../lib/email-templates';
@@ -110,9 +113,11 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
     data: {
       kind: 'member' | 'transfer';
       email: string;
-      role: 'owner' | 'editor' | 'viewer';
+      role: 'owner' | 'editor' | 'viewer' | 'tenant';
       keepAccess: boolean;
       dossierId?: string | null;
+      /** Convite de inquilino: o contrato. */
+      leaseId?: string | null;
     },
   ) {
     const token = generateToken();
@@ -125,7 +130,8 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           : and(
               eq(propertyInvites.propertyId, propertyId),
               eq(propertyInvites.kind, 'member'),
-              eq(propertyInvites.email, data.email),
+              // Um convite de inquilino por contrato: o novo substitui o anterior, para qualquer e-mail.
+              data.leaseId ? or(eq(propertyInvites.email, data.email), eq(propertyInvites.leaseId, data.leaseId)) : eq(propertyInvites.email, data.email),
             );
       await tx
         .update(propertyInvites)
@@ -155,6 +161,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           role: data.role,
           keepAccess: data.keepAccess,
           dossierId: data.dossierId ?? null,
+          leaseId: data.leaseId ?? null,
           tokenHash: hashToken(token),
           invitedById: inviter.id,
           expiresAt: new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000),
@@ -167,7 +174,9 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
     await mailer.send(
       data.kind === 'transfer'
         ? propertyTransferMessage(data.email, inviter.name, row.property.name, url)
-        : propertyInviteMessage(data.email, inviter.name, row.property.name, data.role as 'editor' | 'viewer', url),
+        : data.role === 'tenant'
+          ? tenantInviteMessage(data.email, inviter.name, row.property.name, url)
+          : propertyInviteMessage(data.email, inviter.name, row.property.name, data.role as 'editor' | 'viewer', url),
     );
     return toPendingInvite({ ...row.invite, invitedByName: inviter.name });
   }
@@ -275,6 +284,41 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     );
 
+    /** Convida o inquilino de um contrato em vigor. Ele entra com o papel de inquilino, ligado ao contrato. */
+    scoped.post(
+      '/leases/:id/invite',
+      {
+        schema: { params: idParams, body: tenantInviteInput },
+        config: { rateLimit: { max: 20, timeWindow: '1 hour' } },
+      },
+      async (req, reply) => {
+        const { user } = currentAuth(req);
+        const lease = await db.query.leases.findFirst({ where: eq(leases.id, req.params.id) });
+        if (!lease) throw errors.notFound('Contrato não encontrado.');
+        try {
+          await requirePermission(db, user.id, lease.propertyId, 'members.manage');
+        } catch (err) {
+          if ((err as { code?: string }).code === 'NOT_FOUND') throw errors.notFound('Contrato não encontrado.');
+          throw err;
+        }
+        if (lease.status !== 'active') throw new AppError('CONFLICT', 'O contrato foi encerrado.');
+        const { email } = req.body;
+        const current = await memberEmails(lease.propertyId);
+        if (current.some((m) => m.email === email)) {
+          throw new AppError('CONFLICT', 'Essa pessoa já tem acesso a este imóvel.', { email: 'Já tem acesso.' });
+        }
+        if (lease.tenantUserId && current.some((m) => m.userId === lease.tenantUserId)) {
+          throw new AppError('CONFLICT', 'O inquilino deste contrato já tem acesso. Remova-o antes de convidar outra pessoa.');
+        }
+        if (current.length >= MAX_MEMBERS_PER_PROPERTY) {
+          throw errors.forbidden(`Um imóvel pode ter até ${MAX_MEMBERS_PER_PROPERTY} pessoas com acesso.`);
+        }
+        const invite = await createInvite(lease.propertyId, user, { kind: 'member', email, role: 'tenant', keepAccess: false, leaseId: lease.id });
+        await audit(db, req, 'property_invite_sent', { userId: user.id, subject: lease.propertyId, metadata: { role: 'tenant' } });
+        return reply.status(201).send({ invite });
+      },
+    );
+
     scoped.post(
       '/properties/:id/transfer',
       {
@@ -346,6 +390,13 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       if (req.params.userId === user.id) {
         throw errors.forbidden('Para deixar de ser o proprietário, transfira o imóvel para outra conta.');
       }
+      const target = await db.query.propertyMembers.findFirst({
+        where: and(eq(propertyMembers.propertyId, req.params.id), eq(propertyMembers.userId, req.params.userId)),
+      });
+      // O acesso do inquilino vem do contrato: não vira editor nem leitor por aqui.
+      if (target?.role === 'tenant') {
+        throw new AppError('CONFLICT', 'O acesso do inquilino segue o contrato. Para mudar, remova o acesso e convide de novo.');
+      }
       const [updated] = await db
         .update(propertyMembers)
         .set({ role: req.body.role })
@@ -377,7 +428,16 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         where: and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, req.params.userId)),
       });
       if (!target) throw errors.notFound('Essa pessoa não tem acesso a este imóvel.');
-      await db.transaction((tx) => removeMembers(tx, propertyId, [target.userId]));
+      await db.transaction(async (tx) => {
+        await removeMembers(tx, propertyId, [target.userId]);
+        // Inquilino que sai: o contrato continua, sem a conta ligada.
+        if (target.role === 'tenant') {
+          await tx
+            .update(leases)
+            .set({ tenantUserId: null })
+            .where(and(eq(leases.propertyId, propertyId), eq(leases.tenantUserId, target.userId)));
+        }
+      });
       await audit(db, req, self ? 'property_left' : 'property_member_removed', {
         userId: user.id,
         subject: propertyId,
@@ -496,6 +556,14 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           if (members.length >= MAX_MEMBERS_PER_PROPERTY) {
             throw errors.forbidden(`Este imóvel já tem ${MAX_MEMBERS_PER_PROPERTY} pessoas com acesso.`);
           }
+          if (invite.role === 'tenant') {
+            // O contrato precisa continuar em vigor; o inquilino fica ligado a ele.
+            const lease = invite.leaseId
+              ? await tx.query.leases.findFirst({ where: and(eq(leases.id, invite.leaseId), eq(leases.status, 'active')) })
+              : undefined;
+            if (!lease) throw new AppError('INVALID_TOKEN', 'Este convite não vale mais: o contrato foi encerrado.');
+            await tx.update(leases).set({ tenantUserId: user.id }).where(eq(leases.id, lease.id));
+          }
           await tx.insert(propertyMembers).values({ propertyId: invite.propertyId, userId: user.id, role: invite.role });
           return { kind: 'member' as const, property: property!, alreadyMember: false };
         }
@@ -505,7 +573,9 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         if (!seller || seller.userId !== invite.invitedById) {
           throw new AppError('INVALID_TOKEN', 'Esta transferência não é mais válida: o imóvel mudou de proprietário.');
         }
-        const keep = [user.id, ...(invite.keepAccess ? [seller.userId] : [])];
+        // O inquilino continua: a locação segue com o imóvel (o contrato, as vistorias e o acesso dele).
+        const tenants = members.filter((m) => m.role === 'tenant' && m.userId !== user.id).map((m) => m.userId);
+        const keep = [user.id, ...(invite.keepAccess ? [seller.userId] : []), ...tenants];
         // Sela agora o que o vendedor registrou e ainda esperava o prazo automático: o período dele
         // fecha no aceite, e o novo dono não consegue mais alterar nem excluir esses registros.
         const unsealed = await tx

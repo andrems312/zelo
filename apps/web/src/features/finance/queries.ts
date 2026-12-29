@@ -26,6 +26,7 @@ export interface LedgerEntry {
   cents: number;
   status: 'paid' | 'pending' | 'overdue' | 'received';
   renovationId: string | null;
+  leaseId: string | null;
   providerName: string | null;
   recordKind: RecordKind | null;
   planned: boolean;

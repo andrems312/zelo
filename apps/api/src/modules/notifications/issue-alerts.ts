@@ -8,7 +8,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import { issues, notifications, propertyMembers, users } from '../../db/schema';
-import { activeMember } from '../../lib/access';
+import { activeMember, issueVisibleSql, roleCanSql } from '../../lib/access';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 type NewNotification = typeof notifications.$inferInsert;
@@ -27,7 +27,9 @@ type NewNotification = typeof notifications.$inferInsert;
  */
 export async function issueAlertCandidates(db: Executor, now: Date = new Date(), issueId?: string): Promise<NewNotification[]> {
   const only = issueId ? eq(issues.id, issueId) : undefined;
-  const members = (q: ReturnType<typeof and>) =>
+  // `who`: quem é avisado. Decisão de orçamento é de quem vê as solicitações; a visita marcada
+  // avisa também o inquilino que abriu a solicitação.
+  const members = (q: ReturnType<typeof and>, who: 'team' | 'all') =>
     db
       .select({
         userId: users.id,
@@ -43,15 +45,25 @@ export async function issueAlertCandidates(db: Executor, now: Date = new Date(),
           ${issues.updatedAt})`.mapWith((v) => new Date(v)),
       })
       .from(issues)
-      .innerJoin(propertyMembers, and(eq(propertyMembers.propertyId, issues.propertyId), activeMember()))
+      .innerJoin(
+        propertyMembers,
+        and(
+          eq(propertyMembers.propertyId, issues.propertyId),
+          activeMember(),
+          who === 'team'
+            ? roleCanSql(propertyMembers.role, 'issues.view')
+            : issueVisibleSql(propertyMembers.role, issues.createdById, propertyMembers.userId),
+        ),
+      )
       .innerJoin(users, eq(users.id, propertyMembers.userId))
       .where(and(isNull(issues.resolvedAt), only, q));
 
-  const awaiting = await members(eq(issues.status, 'awaiting_approval'));
+  const awaiting = await members(eq(issues.status, 'awaiting_approval'), 'team');
   // Janela larga em UTC; o corte exato é feito no fuso de cada pessoa.
   const utcToday = todayIn('UTC', now);
   const scheduled = await members(
     and(gte(issues.scheduledOn, addDays(utcToday, -1)), lte(issues.scheduledOn, addDays(utcToday, ISSUE_SCHEDULE_NOTICE_DAYS + 1))),
+    'all',
   );
 
   return [
@@ -124,7 +136,7 @@ export async function notifyIssueEvent(
 
   const issue = await db.query.issues.findFirst({
     where: eq(issues.id, e.issueId),
-    columns: { propertyId: true, priority: true, kind: true },
+    columns: { propertyId: true, priority: true, kind: true, createdById: true },
   });
   if (!issue) return;
   const actor = e.actorId
@@ -138,6 +150,10 @@ export async function notifyIssueEvent(
       and(
         eq(propertyMembers.propertyId, issue.propertyId),
         activeMember(),
+        // O inquilino é avisado das solicitações dele, mas não de orçamentos.
+        e.action === 'quote_approved'
+          ? roleCanSql(propertyMembers.role, 'issues.view')
+          : issueVisibleSql(propertyMembers.role, sql`${issue.createdById}::uuid`, propertyMembers.userId),
         e.actorId ? ne(propertyMembers.userId, e.actorId) : undefined,
       ),
     );

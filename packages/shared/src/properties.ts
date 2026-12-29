@@ -236,7 +236,7 @@ export const completeTaskInput = z
   .extend(serviceDetailsInput.shape);
 export type CompleteTaskInput = z.input<typeof completeTaskInput>;
 
-export type MemberRole = 'owner' | 'editor' | 'viewer';
+export type MemberRole = 'owner' | 'editor' | 'viewer' | 'tenant';
 
 export interface PropertySummary {
   id: string;
@@ -275,6 +275,8 @@ export interface MaintenanceTask {
   nextDueDate: IsoDate;
   lastDoneOn: IsoDate | null;
   estimatedCostCents: number | null;
+  /** Durante a locação, a tarefa é do inquilino (o proprietário decide, conforme o contrato). */
+  tenantDuty: boolean;
   active: boolean;
   status: TaskStatus;
 }

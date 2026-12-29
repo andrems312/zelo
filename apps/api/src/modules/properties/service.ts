@@ -1,5 +1,6 @@
 import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
+  seesWholeProperty,
   addDays,
   buildInitialPlan,
   DUE_SOON_DAYS,
@@ -28,7 +29,7 @@ import {
   type MaintenanceTaskRow,
   type Property,
 } from '../../db/schema';
-import { historyOnlySql } from '../../lib/access';
+import { historyOnlySql, taskVisibleSql } from '../../lib/access';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -46,6 +47,7 @@ export function toTask(row: MaintenanceTaskRow, today: IsoDate): MaintenanceTask
     nextDueDate: row.nextDueDate,
     lastDoneOn: row.lastDoneOn,
     estimatedCostCents: row.estimatedCostCents,
+    tenantDuty: row.tenantDuty,
     active: row.active,
     status: taskStatus(row.nextDueDate, today),
   };
@@ -144,7 +146,11 @@ export async function listPropertiesForUser(
     })
     .from(propertyMembers)
     .innerJoin(properties, eq(properties.id, propertyMembers.propertyId))
-    .leftJoin(maintenanceTasks, eq(maintenanceTasks.propertyId, properties.id))
+    // O inquilino conta só as tarefas que são dele.
+    .leftJoin(
+      maintenanceTasks,
+      and(eq(maintenanceTasks.propertyId, properties.id), taskVisibleSql(propertyMembers.role, maintenanceTasks.tenantDuty)),
+    )
     .where(
       and(
         eq(propertyMembers.userId, userId),
@@ -160,6 +166,11 @@ export async function listPropertiesForUser(
     rows.map((r) => r.property.id),
   );
   return rows.map((r) => {
+    if (!seesWholeProperty(r.role)) {
+      // Inquilino: o endereço e as tarefas dele; sem matrícula, passaporte (documentos) nem pessoas.
+      const p = { ...r.property, registryNumber: null, registryOffice: null, municipalTaxId: null };
+      return toSummary(p, r.role, { ...r, memberCount: 0 });
+    }
     const summary = toSummary(r.property, r.role, { ...r, ...content.get(r.property.id) });
     if (!r.historyUntil) return summary;
     // Ex-proprietário: nada do estado atual (plano, passaporte, pessoas) do imóvel que vendeu.

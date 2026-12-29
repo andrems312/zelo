@@ -38,7 +38,7 @@ export function setupTestApp() {
     const app = await appPromise;
     let cookie = '';
 
-    async function request(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: unknown, headers = {}) {
+    async function request(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, body?: unknown, headers = {}) {
       const res = await app.inject({
         method,
         url,
@@ -58,6 +58,7 @@ export function setupTestApp() {
       get: (url: string, headers?: object) => request('GET', url, undefined, headers),
       post: (url: string, body?: unknown, headers?: object) => request('POST', url, body ?? {}, headers),
       patch: (url: string, body?: unknown) => request('PATCH', url, body ?? {}),
+      put: (url: string, body?: unknown) => request('PUT', url, body ?? {}),
       delete: (url: string) => request('DELETE', url),
       /** Envia um arquivo como formulário multipart, igual ao navegador. */
       upload: (url: string, bytes: Uint8Array, filename: string, type = 'application/octet-stream') => {

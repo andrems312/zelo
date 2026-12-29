@@ -22,7 +22,7 @@ export const FINANCE_CATEGORIES = {
 export type FinanceCategory = keyof typeof FINANCE_CATEGORIES;
 
 /** Dinheiro que entra por causa do imóvel. Por ora, só indenizações de seguro (geradas pelo sinistro). */
-export const INCOME_CATEGORIES = { indemnity: 'Indenização de seguro' } as const;
+export const INCOME_CATEGORIES = { indemnity: 'Indenização de seguro', rent: 'Aluguel' } as const;
 export type IncomeCategory = keyof typeof INCOME_CATEGORIES;
 
 /** Categorias que vêm dos serviços do histórico, nunca de uma despesa avulsa. */

@@ -58,7 +58,7 @@ export interface DigestItem {
   title: string;
   propertyName: string;
   dueDate: string;
-  kind: 'overdue' | 'due_soon' | 'warranty_expiring' | 'document_expiring' | 'document_expired' | 'bill_due_soon' | 'bill_overdue' | 'policy_expiring';
+  kind: 'overdue' | 'due_soon' | 'warranty_expiring' | 'document_expiring' | 'document_expired' | 'bill_due_soon' | 'bill_overdue' | 'policy_expiring' | 'rent_overdue';
 }
 
 function formatBrDate(iso: string) {
@@ -75,6 +75,7 @@ const VERB: Record<DigestItem['kind'], string> = {
   bill_due_soon: 'vence em',
   bill_overdue: 'venceu em',
   policy_expiring: 'vigência termina em',
+  rent_overdue: 'venceu em',
 };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -87,6 +88,7 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
   const expired = items.filter((i) => i.kind === 'document_expired');
   const expiring = items.filter((i) => i.kind === 'document_expiring' || i.kind === 'policy_expiring');
   const bills = items.filter((i) => i.kind === 'bill_due_soon' || i.kind === 'bill_overdue');
+  const rents = items.filter((i) => i.kind === 'rent_overdue');
   const subject =
     overdue.length > 0
       ? `${plural(overdue.length, 'manutenção atrasada', 'manutenções atrasadas')} no seu imóvel`
@@ -98,7 +100,9 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
             ? `${plural(expiring.length, 'documento do imóvel vence', 'documentos do imóvel vencem')} em breve`
             : bills.length > 0
               ? `${plural(bills.length, 'conta do imóvel vence', 'contas do imóvel vencem')} em breve`
-              : `${plural(warranties.length, 'garantia está acabando', 'garantias estão acabando')}`;
+              : rents.length > 0
+                ? `${plural(rents.length, 'aluguel a confirmar', 'aluguéis a confirmar')}`
+                : `${plural(warranties.length, 'garantia está acabando', 'garantias estão acabando')}`;
 
   const line = (i: DigestItem) => `${i.title} · ${i.propertyName} · ${VERB[i.kind]} ${formatBrDate(i.dueDate)}`;
   const textBlocks = [
@@ -109,6 +113,7 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
       ? `Documentos vencendo (renovar pode levar semanas):\n${expiring.map((i) => `- ${line(i)}`).join('\n')}`
       : '',
     bills.length ? `Contas a pagar:\n${bills.map((i) => `- ${line(i)}`).join('\n')}` : '',
+    rents.length ? `Aluguéis não marcados como recebidos:\n${rents.map((i) => `- ${line(i)}`).join('\n')}` : '',
     warranties.length
       ? `Garantias acabando (acione antes do fim, se houver defeito):\n${warranties.map((i) => `- ${line(i)}`).join('\n')}`
       : '',
@@ -139,6 +144,7 @@ ${section('Documentos vencidos', expired, '#b91c1c')}
 ${section('Vencem nos próximos dias', soon, '#b45309')}
 ${section('Documentos vencendo', expiring, '#b45309')}
 ${section('Contas a pagar', bills, '#b45309')}
+${section('Aluguéis a confirmar', rents, '#b45309')}
 ${section('Garantias acabando', warranties, '#1a5c4c')}
 <tr><td style="padding-top:24px"><a href="${escapeHtml(url)}" style="display:inline-block;background:#1a5c4c;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:8px">Ver no Zelo</a></td></tr>
 <tr><td style="font-size:12px;line-height:1.6;color:#78716c;padding-top:24px">Você recebe este resumo porque os lembretes por e-mail estão ativados. Para desativar, acesse Configurações no Zelo.</td></tr>
@@ -168,6 +174,17 @@ export function propertyInviteMessage(
     subject: `${inviterName} compartilhou "${propertyName}" com você no Zelo`,
     text: `${intro}\n\nAceite aqui: ${url}\n\n${outro}`,
     html: layout({ title: 'Você recebeu um convite', intro, cta: 'Ver convite', url, outro }),
+  };
+}
+
+export function tenantInviteMessage(to: string, inviterName: string, propertyName: string, url: string): MailMessage {
+  const intro = `${inviterName} convidou você, como inquilino, para acompanhar o imóvel "${propertyName}" no Zelo: o manual do imóvel, as manutenções que ficam com você, o contrato, as vistorias e as solicitações que você abrir.`;
+  const outro = `Você não vê as finanças nem os documentos do proprietário. O convite vale por 7 dias e só pode ser aceito com uma conta no Zelo usando este e-mail (${to}). Se você não esperava este convite, ignore esta mensagem.`;
+  return {
+    to,
+    subject: `${inviterName} convidou você para o imóvel "${propertyName}" no Zelo`,
+    text: `${intro}\n\nAceite aqui: ${url}\n\n${outro}`,
+    html: layout({ title: 'Você recebeu um convite de inquilino', intro, cta: 'Ver convite', url, outro }),
   };
 }
 

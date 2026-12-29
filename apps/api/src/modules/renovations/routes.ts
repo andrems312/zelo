@@ -342,7 +342,7 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
   app.patch('/attachments/:id/stage', { schema: { params: idParams, body: z.object({ stage: photoStageSchema }) } }, async (req) => {
     const { user } = currentAuth(req);
     const row = await db.query.attachments.findFirst({ where: eq(attachments.id, req.params.id) });
-    const { item } = await requireItemPermission(db, user.id, row, 'files.edit', 'Arquivo não encontrado.');
+    const { item } = await requireItemPermission(db, user.id, row, 'renovations.edit', 'Arquivo não encontrado.');
     if (!item.renovationId) throw new AppError('CONFLICT', 'Só as fotos de uma reforma em andamento têm etapa.');
     const [updated] = await db.update(attachments).set({ stage: req.body.stage }).where(eq(attachments.id, item.id)).returning();
     return { attachment: toAttachment(updated!) };

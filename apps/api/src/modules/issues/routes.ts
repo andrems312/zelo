@@ -3,6 +3,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
+  can,
   cancelIssueInput,
   isActiveIssue,
   issueInput,
@@ -43,7 +44,7 @@ import {
   users,
   type IssueRow,
 } from '../../db/schema';
-import { periodName, requireItemPermission, requirePermission, activeMemberAs } from '../../lib/access';
+import { activeMemberAs, issueVisibleSql, periodName, requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { assertWarrantyAfter, resolveEquipment, resolveProvider, toAttachment } from '../records/service';
@@ -302,7 +303,24 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     return issue!;
   }
 
-  async function detail(id: string): Promise<IssueDetail> {
+  /**
+   * Acesso a uma solicitação. Quem vê (ou edita) as solicitações do imóvel passa direto; o
+   * inquilino (`issues.report`) só alcança as que ele mesmo abriu, e as dos outros não existem
+   * para ele (404). `reporter` diz que a resposta sai sem orçamentos, valores e histórico.
+   */
+  async function requireIssueAccess(userId: string, id: string, mode: 'view' | 'edit') {
+    const row = await db.query.issues.findFirst({ where: eq(issues.id, id) });
+    const { item, role } = await requireItemPermission(db, userId, row, 'property.view', 'Solicitação não encontrada.');
+    if (can(role, mode === 'view' ? 'issues.view' : 'issues.edit')) return { item, reporter: false };
+    if (can(role, 'issues.report')) {
+      if (item.createdById !== userId) throw errors.notFound('Solicitação não encontrada.');
+      return { item, reporter: true };
+    }
+    throw errors.forbidden('Você tem acesso só de leitura a este imóvel.');
+  }
+
+  async function detail(id: string, reporter = false): Promise<IssueDetail> {
+    if (reporter) return forReporter(await detail(id));
     const base = await one(id);
     const [quotes, events, files, claims] = await Promise.all([
       db
@@ -358,7 +376,8 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   app.get('/issues', { schema: { querystring: listQuery } }, async (req) => {
     const { user } = currentAuth(req);
     const { status, propertyId, kind } = req.query;
-    const member = sql`${issues.propertyId} in (select m.property_id from property_members m where m.user_id = ${user.id} and ${activeMemberAs('m')})`;
+    const member = sql`exists (select 1 from property_members m where m.property_id = ${issues.propertyId} and m.user_id = ${user.id}
+      and ${activeMemberAs('m')} and ${issueVisibleSql(sql.raw('m.role'), issues.createdById, user.id)})`;
     return {
       issues: await loadIssues(
         db,
@@ -369,27 +388,39 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/properties/:id/issues', { schema: { params: idParams, querystring: listQuery } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePermission(db, user.id, req.params.id, 'issues.view');
+    const member = await requirePermission(db, user.id, req.params.id, 'property.view');
+    const all = can(member.role, 'issues.view');
+    if (!all && !can(member.role, 'issues.report')) throw errors.forbidden('Você não tem acesso às solicitações deste imóvel.');
     const { status, kind } = req.query;
-    return {
-      issues: await loadIssues(db, and(eq(issues.propertyId, req.params.id), statusFilter(status), kind ? eq(issues.kind, kind) : undefined)),
-    };
+    const list = await loadIssues(
+      db,
+      and(
+        eq(issues.propertyId, req.params.id),
+        all ? undefined : eq(issues.createdById, user.id),
+        statusFilter(status),
+        kind ? eq(issues.kind, kind) : undefined,
+      ),
+    );
+    return { issues: all ? list : list.map(forReporterSummary) };
   });
 
   app.get('/issues/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'issues.view');
-    return { issue: await detail(item.id) };
+    const { item, reporter } = await requireIssueAccess(user.id, req.params.id, 'view');
+    return { issue: await detail(item.id, reporter) };
   });
 
   app.post('/properties/:id/issues', { schema: { params: idParams, body: issueInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const propertyId = req.params.id;
-    await requirePermission(db, user.id, propertyId, 'issues.edit');
+    const member = await requirePermission(db, user.id, propertyId, 'property.view');
+    // O inquilino abre a solicitação; prestador, data e situação ficam com o proprietário.
+    const reporter = !can(member.role, 'issues.edit');
+    if (reporter && !can(member.role, 'issues.report')) throw errors.forbidden('Você tem acesso só de leitura a este imóvel.');
     if ((await db.$count(issues, eq(issues.propertyId, propertyId))) >= MAX_ISSUES_PER_PROPERTY) {
       throw errors.forbidden(`Limite de ${MAX_ISSUES_PER_PROPERTY} solicitações por imóvel atingido.`);
     }
-    const b = req.body;
+    const b = reporter ? { ...req.body, providerId: null, status: undefined, scheduledOn: null } : req.body;
     assertOccurredAt(b.occurredAt);
     const incident = b.kind === 'incident';
     const { providerId } = await resolveProvider(db, propertyId, b.providerId);
@@ -422,14 +453,18 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       return row!.id;
     });
     await refreshIssueAlerts(db, id);
-    return reply.status(201).send({ issue: await one(id) });
+    const created = await one(id);
+    return reply.status(201).send({ issue: reporter ? forReporterSummary(created) : created });
   });
 
   app.patch('/issues/:id', { schema: { params: idParams, body: updateIssueInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
+    const { item, reporter } = await requireIssueAccess(user.id, req.params.id, 'edit');
     assertActive(item);
     const b = req.body;
+    if (reporter && (b.status !== undefined || b.providerId !== undefined || b.scheduledOn !== undefined || b.requestedOn !== undefined)) {
+      throw errors.forbidden('Situação, prestador e data marcada ficam com o proprietário.');
+    }
     const patch: Partial<typeof issues.$inferInsert> = {};
     if (b.title !== undefined) patch.title = b.title;
     if (b.description !== undefined) patch.description = b.description ?? null;
@@ -466,7 +501,8 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       if (b.status !== undefined) await setStatus(tx, current, b.status, user.id);
     });
     await refreshIssueAlerts(db, item.id);
-    return { issue: await one(item.id) };
+    const updated = await one(item.id);
+    return { issue: reporter ? forReporterSummary(updated) : updated };
   });
 
   // -------------------------------------------------------------------------
@@ -476,12 +512,12 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   /** Observação na linha do tempo. Vale também depois de encerrada (ex.: "voltou a pingar"). */
   app.post('/issues/:id/notes', { schema: { params: idParams, body: issueNoteInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
+    const { item, reporter } = await requireIssueAccess(user.id, req.params.id, 'edit');
     if ((await db.$count(issueEvents, eq(issueEvents.issueId, item.id))) >= MAX_EVENTS_PER_ISSUE) {
       throw errors.forbidden('Esta solicitação já tem observações demais.');
     }
     await logIssueEvent(db, item.id, user.id, 'note', { text: req.body.text });
-    return reply.status(201).send({ issue: await detail(item.id) });
+    return reply.status(201).send({ issue: await detail(item.id, reporter) });
   });
 
   app.post('/issues/:id/quotes', { schema: { params: idParams, body: issueQuoteInput } }, async (req, reply) => {
@@ -677,7 +713,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post('/issues/:id/cancel', { schema: { params: idParams, body: cancelIssueInput } }, async (req) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
+    const { item, reporter } = await requireIssueAccess(user.id, req.params.id, 'edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -685,7 +721,8 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await logIssueEvent(tx, current.id, user.id, 'canceled', { from: current.status, reason: req.body.reason ?? null });
     });
     await refreshIssueAlerts(db, item.id);
-    return { issue: await one(item.id) };
+    const canceled = await one(item.id);
+    return { issue: reporter ? forReporterSummary(canceled) : canceled };
   });
 
   /** Uma cancelada pode voltar; a situação é a que os orçamentos indicam. */
@@ -709,7 +746,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
    */
   app.delete('/issues/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
-    const item = await requireIssue(user.id, req.params.id, 'issues.edit');
+    const { item } = await requireIssueAccess(user.id, req.params.id, 'edit');
     assertActive(item);
     assertDeletable(item);
     await deleteWithFiles(db, storage, 'issue_deleted', async (tx) => {
@@ -726,3 +763,30 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     return reply.status(204).send();
   });
 };
+
+/** O que o inquilino acompanha na linha do tempo: nada de orçamentos, valores e histórico. */
+const REPORTER_EVENTS: ReadonlySet<IssueEventAction> = new Set([
+  'created',
+  'updated',
+  'status_changed',
+  'note',
+  'file_added',
+  'file_removed',
+  'completed',
+  'canceled',
+  'reopened',
+]);
+
+/** A solicitação como o inquilino vê: quem vem e quando, sem orçamentos nem o serviço no histórico. */
+export function forReporterSummary<T extends Issue>(issue: T): T {
+  return { ...issue, quotes: { count: 0, pending: 0, lowestCents: null, approved: null }, record: null };
+}
+
+function forReporter(issue: IssueDetail): IssueDetail {
+  return {
+    ...forReporterSummary(issue),
+    claim: null,
+    quoteList: [],
+    events: issue.events.filter((e) => REPORTER_EVENTS.has(e.action)),
+  };
+}

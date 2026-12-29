@@ -19,6 +19,7 @@ export const NOTIFICATION_KINDS = [
   'bill_due_soon',
   'bill_overdue',
   'policy_expiring',
+  'rent_overdue',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -43,6 +44,7 @@ export const NOTIFICATION_KIND_CATEGORY: Record<NotificationKind, NotificationCa
   bill_due_soon: 'finance',
   bill_overdue: 'finance',
   policy_expiring: 'documents',
+  rent_overdue: 'finance',
 };
 
 export function kindsOf(category: NotificationCategory): NotificationKind[] {
@@ -59,6 +61,7 @@ export const EMAIL_NOTIFICATION_KINDS = [
   'bill_due_soon',
   'bill_overdue',
   'policy_expiring',
+  'rent_overdue',
 ] as const satisfies readonly NotificationKind[];
 
 /** Antecedência do aviso de visita ou serviço marcado numa solicitação. */
@@ -87,6 +90,7 @@ export interface AppNotification {
   issueId: string | null;
   expenseId: string | null;
   policyId: string | null;
+  leaseId: string | null;
   propertyId: string;
   propertyName: string;
   /** Nome do assunto (a tarefa, o documento, a solicitação...). */
@@ -133,6 +137,12 @@ export function describeNotification(
         headline: `Seguro vencendo: ${n.title}`,
         detail: n.dueDate < today ? `A vigência terminou em ${day(n.dueDate)}.` : `A vigência termina em ${day(n.dueDate)}. Renove ou cote outro seguro.`,
         urgent: n.dueDate <= addDays(today, 7),
+      };
+    case 'rent_overdue':
+      return {
+        headline: `Aluguel não marcado como recebido: ${n.title}`,
+        detail: `Venceu em ${day(n.dueDate)}${typeof d.amountCents === 'number' ? ` (${money(d.amountCents)})` : ''}. Recebeu? Marque no contrato.`,
+        urgent: false,
       };
     case 'document_expiring':
       return { headline: `Documento vencendo: ${n.title}`, detail: `Vence em ${day(n.dueDate)}.`, urgent: false };
