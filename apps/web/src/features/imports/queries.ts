@@ -55,28 +55,46 @@ export function useStartImport(propertyId: string) {
   });
 }
 
-/** Uma linha mudou: atualiza só ela no lote em cache e recalcula as contagens. */
+/** O lote em cache com uma linha trocada e as contagens refeitas. */
+function withRow(b: ImportBatch | undefined, row: ImportRow): ImportBatch | undefined {
+  if (!b) return b;
+  const rows = b.rows.map((r) => (r.id === row.id ? row : r));
+  const included = rows.filter((r) => r.include && r.status === 'pending');
+  return {
+    ...b,
+    rows,
+    counts: {
+      ...b.counts,
+      included: included.length,
+      errors: included.filter((r) => r.issues.some((i) => i.level === 'error')).length,
+      warnings: included.filter((r) => r.issues.some((i) => i.level === 'warning')).length,
+    },
+  };
+}
+
+/**
+ * Uma linha mudou: atualiza só ela no lote em cache. Marcar ou desmarcar muda na hora (volta
+ * atrás se o servidor recusar); o resto espera a resposta, que traz os avisos recalculados.
+ */
 export function useUpdateRow(batchId: string) {
   const qc = useQueryClient();
+  const key = ['imports', 'detail', batchId];
   return useMutation({
     mutationFn: (v: { id: string; input: UpdateImportRowInput }) =>
       api<{ row: ImportRow }>('PATCH', `/import-rows/${v.id}`, v.input).then((r) => r.row),
-    onSuccess: (row) =>
-      qc.setQueryData<ImportBatch>(['imports', 'detail', batchId], (b) => {
-        if (!b) return b;
-        const rows = b.rows.map((r) => (r.id === row.id ? row : r));
-        const included = rows.filter((r) => r.include && r.status === 'pending');
-        return {
-          ...b,
-          rows,
-          counts: {
-            ...b.counts,
-            included: included.length,
-            errors: included.filter((r) => r.issues.some((i) => i.level === 'error')).length,
-            warnings: included.filter((r) => r.issues.some((i) => i.level === 'warning')).length,
-          },
-        };
-      }),
+    onMutate: (v) => {
+      if (v.input.include === undefined || v.input.target || v.input.data) return { previous: undefined };
+      const previous = qc.getQueryData<ImportBatch>(key);
+      const row = previous?.rows.find((r) => r.id === v.id);
+      if (row) qc.setQueryData(key, withRow(previous, { ...row, include: v.input.include }));
+      // Uma releitura em andamento traria o valor antigo de volta.
+      void qc.cancelQueries({ queryKey: key }, { revert: false });
+      return { previous };
+    },
+    onError: (_err, _v, ctx) => {
+      if (ctx?.previous) qc.setQueryData(key, ctx.previous);
+    },
+    onSuccess: (row) => qc.setQueryData<ImportBatch>(key, (b) => withRow(b, row)),
   });
 }
 
