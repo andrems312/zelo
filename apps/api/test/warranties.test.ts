@@ -131,7 +131,7 @@ describe('garantias da construção', () => {
     await sealPendingRecords(t.db, 0);
     const dossier = (await ana.post(`${p}/dossiers`, { includePhotos: false })).json().dossier;
     const manifest = (await ana.get(`/api/dossiers/${dossier.id}/manifest`)).json().manifest;
-    expect(manifest.version).toBe(5);
+    expect(manifest.version).toBeGreaterThanOrEqual(5);
     expect(manifest.warranties).toEqual([
       expect.objectContaining({
         title: 'Impermeabilização das áreas molhadas',

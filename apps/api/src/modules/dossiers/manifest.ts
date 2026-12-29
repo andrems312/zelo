@@ -1,4 +1,5 @@
 import { listWarranties } from '../warranties/service';
+import { manifestBuilding } from '../buildings/service';
 import { createHash } from 'node:crypto';
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne } from 'drizzle-orm';
 import {
@@ -83,6 +84,8 @@ export async function buildManifest(
     identity?: PropertyIdentity;
     /** Solicitações em andamento entram só se o dono deixar; as concluídas, sempre. */
     includeOpenRequests: boolean;
+    /** A unidade ligada a um edifício leva o resumo dele, se o dono deixar. */
+    includeBuilding: boolean;
   },
 ): Promise<DossierManifest> {
   const [documents, equipmentRows, ownership, property, requestRows, planRows] = await Promise.all([
@@ -170,6 +173,10 @@ export async function buildManifest(
     photos: input.photos.map((p) => ({ ...toFile(p), recordId: p.recordId })),
     ownership,
     ...(input.identity ? { identity: input.identity } : {}),
+    building:
+      input.includeBuilding && property!.kind !== 'building'
+        ? await manifestBuilding(db, propertyId, input.issuedAt, Boolean(input.identity))
+        : null,
     warranties: (await listWarranties(db, propertyId, todayIn('America/Sao_Paulo', input.issuedAt))).map((w) => ({
       id: w.id,
       system: w.system,
@@ -484,6 +491,7 @@ export async function compareManifest(
     plan: manifest.plan?.map(({ id: _id, ...t }) => t) ?? null,
     ...later,
     dataConfirmedAt: manifest.dataConfirmedAt ?? null,
+    building: manifest.building ?? null,
     comparedUntil: input.frozenAt?.toISOString() ?? null,
   };
 }

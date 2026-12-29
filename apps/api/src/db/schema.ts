@@ -1449,3 +1449,29 @@ export const buildingUnits = pgTable(
     uniqueIndex('building_units_code_uq').on(t.linkCodeHash).where(sql`${t.linkCodeHash} is not null`),
   ],
 );
+
+/**
+ * Assembleias do edifício: data, tipo, pauta e deliberações, ligadas à ata (um documento).
+ * É o registro do que foi decidido; convocação, quórum e votação ficam fora do Zelo.
+ */
+export const buildingMeetings = pgTable(
+  'building_meetings',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    kind: text().notNull().default('ordinary'),
+    heldOn: date({ mode: 'string' }).notNull(),
+    title: text().notNull(),
+    agenda: text(),
+    decisions: jsonb().$type<string[]>().notNull().default([]),
+    /** A ata. Excluída, a assembleia continua, sem o documento. */
+    documentId: uuid().references(() => propertyDocuments.id, { onDelete: 'set null' }),
+    residentsVisible: boolean().notNull().default(false),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [index('building_meetings_property_idx').on(t.propertyId, t.heldOn)],
+);
+export type BuildingMeetingRow = typeof buildingMeetings.$inferSelect;

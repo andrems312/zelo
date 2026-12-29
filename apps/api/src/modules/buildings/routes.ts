@@ -3,6 +3,9 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
   bulkUnitsInput,
+  MAX_MEETINGS_PER_BUILDING,
+  meetingInput,
+  updateMeetingInput,
   linkUnitInput,
   managerHandoverInput,
   MAX_ISSUES_PER_PROPERTY,
@@ -13,8 +16,8 @@ import {
   updateUnitInput,
   type UnitBuildingState,
 } from '@zelo/shared';
-import { buildingUnits, issues, properties, propertyMembers } from '../../db/schema';
-import { requirePermission, type AccessOptions } from '../../lib/access';
+import { buildingMeetings, buildingUnits, issues, properties, propertyDocuments, propertyMembers } from '../../db/schema';
+import { requireItemPermission, requirePermission, type AccessOptions } from '../../lib/access';
 import { audit } from '../../lib/audit';
 import { AppError, errors } from '../../lib/errors';
 import { queryBoolean } from '../../lib/sanitize';
@@ -24,7 +27,9 @@ import { logIssueEvent } from '../issues/routes';
 import { refreshIssueAlerts } from '../notifications/issue-alerts';
 import {
   activeLink,
+  buildingHealth,
   buildingPanel,
+  loadMeetings,
   codeExpiresAt,
   generateUnitCode,
   notExpiredCode,
@@ -75,6 +80,76 @@ export const buildingRoutes: FastifyPluginAsyncZod = async (app) => {
   // -------------------------------------------------------------------------
   // Lado do edifício
   // -------------------------------------------------------------------------
+
+  /** Saúde do edifício: cada área só aparece para quem vê aquilo no resto do Zelo. */
+  app.get('/properties/:id/health', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const member = await requirePermission(db, user.id, req.params.id, 'property.view');
+    await requireBuildingKind(db, req.params.id);
+    return { health: await buildingHealth(db, req.params.id, member.role, todayIn(user.timezone)) };
+  });
+
+  // Assembleias: o registro do que foi decidido (sem votação, quórum ou rateio).
+
+  /** A ata tem de ser um documento deste mesmo edifício. */
+  async function assertMeetingDocument(buildingId: string, documentId: string | null | undefined) {
+    if (!documentId) return;
+    const [doc] = await db
+      .select({ id: propertyDocuments.id })
+      .from(propertyDocuments)
+      .where(and(eq(propertyDocuments.id, documentId), eq(propertyDocuments.propertyId, buildingId)));
+    if (!doc) throw new AppError('VALIDATION_ERROR', 'Escolha uma ata guardada nos documentos deste edifício.');
+  }
+
+  async function requireMeeting(userId: string, id: string, permission: 'documents.view' | 'documents.edit') {
+    const row = await db.query.buildingMeetings.findFirst({ where: eq(buildingMeetings.id, id) });
+    const { item } = await requireItemPermission(db, userId, row, permission, 'Assembleia não encontrada.');
+    return item;
+  }
+
+  app.get('/properties/:id/meetings', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    await requirePermission(db, user.id, req.params.id, 'documents.view');
+    await requireBuildingKind(db, req.params.id);
+    return { meetings: await loadMeetings(db, eq(buildingMeetings.propertyId, req.params.id)) };
+  });
+
+  app.post('/properties/:id/meetings', { schema: { params: idParams, body: meetingInput } }, async (req, reply) => {
+    const { user } = currentAuth(req);
+    const buildingId = req.params.id;
+    await requirePermission(db, user.id, buildingId, 'documents.edit');
+    await requireBuildingKind(db, buildingId);
+    if ((await db.$count(buildingMeetings, eq(buildingMeetings.propertyId, buildingId))) >= MAX_MEETINGS_PER_BUILDING) {
+      throw errors.forbidden(`O edifício atingiu o limite de ${MAX_MEETINGS_PER_BUILDING} assembleias.`);
+    }
+    if (req.body.heldOn > todayIn(user.timezone)) throw new AppError('VALIDATION_ERROR', 'Registre a assembleia depois que ela acontecer.');
+    await assertMeetingDocument(buildingId, req.body.documentId);
+    const [row] = await db
+      .insert(buildingMeetings)
+      .values({ ...req.body, propertyId: buildingId, createdById: user.id })
+      .returning({ id: buildingMeetings.id });
+    const [meeting] = await loadMeetings(db, eq(buildingMeetings.id, row!.id));
+    return reply.status(201).send({ meeting });
+  });
+
+  app.patch('/meetings/:id', { schema: { params: idParams, body: updateMeetingInput } }, async (req) => {
+    const { user } = currentAuth(req);
+    const item = await requireMeeting(user.id, req.params.id, 'documents.edit');
+    if (req.body.heldOn && req.body.heldOn > todayIn(user.timezone)) {
+      throw new AppError('VALIDATION_ERROR', 'Registre a assembleia depois que ela acontecer.');
+    }
+    await assertMeetingDocument(item.propertyId, req.body.documentId);
+    await db.update(buildingMeetings).set({ ...req.body, updatedAt: new Date() }).where(eq(buildingMeetings.id, item.id));
+    const [meeting] = await loadMeetings(db, eq(buildingMeetings.id, item.id));
+    return { meeting };
+  });
+
+  app.delete('/meetings/:id', { schema: { params: idParams } }, async (req, reply) => {
+    const { user } = currentAuth(req);
+    const item = await requireMeeting(user.id, req.params.id, 'documents.edit');
+    await db.delete(buildingMeetings).where(eq(buildingMeetings.id, item.id));
+    return reply.status(204).send();
+  });
 
   app.get('/properties/:id/units', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);

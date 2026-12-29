@@ -3,10 +3,12 @@ import type { Category, PropertyKind } from './catalog';
 import type { ConstructionSystem, ConstructionWarrantyStatus } from './warranties';
 import type { DocumentType } from './documents';
 import type { IsoDate } from './dates';
-import type { IssueStatus } from './issues';
+import type { IssuePriority, IssueStatus } from './issues';
+import type { InspectionKind, RiskLevel } from './inspections';
+import { addDays } from './dates';
 import type { TaskStatus } from './plan';
 import type { MemberRole } from './properties';
-import { optionalText } from './properties';
+import { optionalText, patchSchema } from './properties';
 import { ROLE_DESCRIPTION, ROLE_LABEL } from './sharing';
 
 /**
@@ -194,6 +196,191 @@ export interface BuildingPanel {
   services: BuildingPanelService[];
   /** Só as que a própria pessoa abriu por esta unidade. */
   myIssues: BuildingPanelIssue[];
+  /** As assembleias que a gestão liberou aos moradores. */
+  meetings: BuildingPanelMeeting[];
+}
+
+// ---------------------------------------------------------------------------
+// Assembleias: o registro do que foi decidido, não o sistema da assembleia. Sem convocação,
+// quórum, votação, procuração nem rateio: isso é da convenção, da administradora e do jurídico.
+// O documento que vale é a ata (um documento do tipo "Ata de assembleia").
+// ---------------------------------------------------------------------------
+
+export const MEETING_KINDS = { ordinary: 'Ordinária', extraordinary: 'Extraordinária' } as const;
+export type MeetingKind = keyof typeof MEETING_KINDS;
+export const MAX_MEETINGS_PER_BUILDING = 300;
+export const MAX_DECISIONS_PER_MEETING = 30;
+
+export const meetingInput = z.object({
+  kind: z.enum(Object.keys(MEETING_KINDS) as [MeetingKind, ...MeetingKind[]]).default('ordinary'),
+  heldOn: z.iso.date({ error: 'Informe a data da assembleia.' }),
+  title: z.string().trim().min(3, 'Dê um título com pelo menos 3 letras.').max(120, 'Use no máximo 120 caracteres.'),
+  agenda: optionalText(2000, 'Use no máximo 2000 caracteres na pauta.'),
+  /** As deliberações, uma por item, como a ata registra. */
+  decisions: z
+    .array(z.string().trim().min(1).max(300, 'Cada deliberação com no máximo 300 caracteres.'))
+    .max(MAX_DECISIONS_PER_MEETING, `No máximo ${MAX_DECISIONS_PER_MEETING} deliberações.`)
+    .default([]),
+  documentId: z.uuid().nullable().default(null),
+  residentsVisible: z.boolean().default(false),
+});
+export type MeetingInput = z.input<typeof meetingInput>;
+export const updateMeetingInput = patchSchema(meetingInput);
+
+export interface BuildingMeeting {
+  id: string;
+  kind: MeetingKind;
+  heldOn: IsoDate;
+  title: string;
+  agenda: string | null;
+  decisions: string[];
+  document: { id: string; title: string; residentsVisible: boolean } | null;
+  residentsVisible: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BuildingPanelMeeting {
+  id: string;
+  kind: MeetingKind;
+  heldOn: IsoDate;
+  title: string;
+  decisions: string[];
+  /** A ata, só se ela também foi liberada (os arquivos estão em `documents`). */
+  documentId: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Saúde do edifício: o que os dados do Zelo mostram, área por área. Não é laudo, nem diz se o
+// condomínio cumpre a lei: as regras de "atenção" são do produto e estão escritas abaixo.
+// ---------------------------------------------------------------------------
+
+export const HEALTH_LEVELS = { ok: 'Em dia', attention: 'Pede atenção', urgent: 'Prioridade', empty: 'Sem dados' } as const;
+export type HealthLevel = keyof typeof HEALTH_LEVELS;
+/** Garantia que acaba em até este prazo entra na lista "termina em breve". */
+export const HEALTH_WARRANTY_SOON_DAYS = 180;
+/** Sem vistoria ou inspeção finalizada nesse período, pede atenção (o mesmo do passaporte). */
+export const HEALTH_INSPECTION_MONTHS = 24;
+
+export interface BuildingHealth {
+  today: IsoDate;
+  units: { total: number; linked: number };
+  plan: {
+    total: number;
+    overdue: number;
+    dueSoon: number;
+    doneLast12Months: number;
+    /** Tarefas cuja periodicidade depende de norma local ("confirme a periodicidade"). */
+    toConfirm: number;
+    overdueTasks: { id: string; title: string; nextDueDate: IsoDate }[];
+  };
+  /** Null quando o papel não vê documentos (as garantias são documentos do imóvel). */
+  warranties: {
+    active: number;
+    maintenanceOverdue: number;
+    ending: { id: string; title: string; system: ConstructionSystem; endsOn: IsoDate; daysLeft: number }[];
+  } | null;
+  inspections: {
+    last: { id: string; kind: InspectionKind; performedOn: IsoDate } | null;
+    lastTechnical: {
+      id: string;
+      performedOn: IsoDate;
+      risks: Record<RiskLevel, number>;
+      /** Problemas críticos ou médios cuja solicitação não foi encerrada (ou que não viraram solicitação). */
+      openFindings: number;
+    } | null;
+    drafts: number;
+  } | null;
+  issues: {
+    open: number;
+    highPriority: number;
+    fromResidents: number;
+    oldestOpenOn: IsoDate | null;
+    doneLast90Days: number;
+    openList: { id: string; title: string; status: IssueStatus; priority: IssuePriority; requestedOn: IsoDate; unitName: string | null }[];
+  } | null;
+  documents: {
+    expired: { id: string; title: string; type: DocumentType; expiresOn: IsoDate }[];
+    expiring: { id: string; title: string; type: DocumentType; expiresOn: IsoDate }[];
+    /** Os nomes dos documentos essenciais que faltam (os mesmos do passaporte). */
+    missingEssential: string[];
+    lastMeeting: { id: string; title: string; heldOn: IsoDate; kind: MeetingKind } | null;
+  } | null;
+}
+
+export type HealthArea = 'plan' | 'warranties' | 'inspections' | 'issues' | 'documents';
+export interface HealthVerdict {
+  level: HealthLevel;
+  /** Uma frase com o motivo, para o síndico saber o que olhar. */
+  reason: string;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * As regras de cada área, todas do produto (não de norma):
+ * - plano: atrasada pede atenção; sem plano, sem dados;
+ * - garantias: manutenção exigida atrasada pede atenção;
+ * - vistorias: problema crítico em aberto é prioridade; médio em aberto ou nenhuma vistoria
+ *   finalizada em 24 meses pede atenção;
+ * - solicitações: urgente em aberto é prioridade; aberta há mais de 30 dias pede atenção;
+ * - documentos: vencido é prioridade; vencendo ou essencial faltando pede atenção.
+ */
+export function healthVerdicts(h: BuildingHealth): Partial<Record<HealthArea, HealthVerdict>> {
+  const out: Partial<Record<HealthArea, HealthVerdict>> = {};
+  const p = h.plan;
+  out.plan = !p.total
+    ? { level: 'empty', reason: 'O edifício ainda não tem plano de manutenção.' }
+    : p.overdue
+      ? { level: 'attention', reason: `${plural(p.overdue, 'manutenção atrasada', 'manutenções atrasadas')} de ${p.total}.` }
+      : { level: 'ok', reason: `As ${p.total} manutenções do plano estão em dia.` };
+  if (h.warranties) {
+    const w = h.warranties;
+    out.warranties = !w.active
+      ? { level: 'empty', reason: 'Nenhuma garantia da construção vigente cadastrada.' }
+      : w.maintenanceOverdue
+        ? {
+            level: 'attention',
+            reason: `${plural(w.maintenanceOverdue, 'garantia tem', 'garantias têm')} manutenção exigida atrasada. Confira o termo.`,
+          }
+        : { level: 'ok', reason: `${plural(w.active, 'garantia vigente', 'garantias vigentes')}, manutenção exigida em dia.` };
+  }
+  if (h.inspections) {
+    const i = h.inspections;
+    const recent = i.last && i.last.performedOn >= addDays(h.today, -HEALTH_INSPECTION_MONTHS * 30);
+    const t = i.lastTechnical;
+    out.inspections = !i.last
+      ? { level: 'empty', reason: 'Nenhuma vistoria ou inspeção finalizada.' }
+      : t && t.openFindings && t.risks.critical
+        ? { level: 'urgent', reason: 'A última inspeção técnica tem problema crítico ainda em aberto.' }
+        : t && t.openFindings
+          ? { level: 'attention', reason: `${plural(t.openFindings, 'problema da inspeção técnica segue', 'problemas da inspeção técnica seguem')} em aberto.` }
+          : !recent
+            ? { level: 'attention', reason: `Nenhuma vistoria finalizada nos últimos ${HEALTH_INSPECTION_MONTHS} meses.` }
+            : { level: 'ok', reason: 'Vistoria recente e sem problema em aberto.' };
+  }
+  if (h.issues) {
+    const s = h.issues;
+    const old = s.oldestOpenOn && s.oldestOpenOn < addDays(h.today, -30);
+    out.issues = !s.open
+      ? { level: 'ok', reason: 'Nenhuma solicitação em aberto.' }
+      : s.highPriority
+        ? { level: 'urgent', reason: `${plural(s.highPriority, 'solicitação urgente', 'solicitações urgentes')} em aberto.` }
+        : old
+          ? { level: 'attention', reason: `${plural(s.open, 'solicitação aberta', 'solicitações abertas')}, a mais antiga há mais de 30 dias.` }
+          : { level: 'ok', reason: s.open === 1 ? '1 solicitação aberta, recente.' : `${s.open} solicitações abertas, todas recentes.` };
+  }
+  if (h.documents) {
+    const d = h.documents;
+    out.documents = d.expired.length
+      ? { level: 'urgent', reason: `${plural(d.expired.length, 'documento vencido', 'documentos vencidos')}: ${d.expired.map((x) => x.title).join(', ')}.` }
+      : d.expiring.length
+        ? { level: 'attention', reason: `${plural(d.expiring.length, 'documento vence', 'documentos vencem')} em breve.` }
+        : d.missingEssential.length
+          ? { level: 'attention', reason: `${plural(d.missingEssential.length, 'documento essencial falta', 'documentos essenciais faltam')} no Zelo.` }
+          : { level: 'ok', reason: 'Documentos essenciais em dia.' };
+  }
+  return out;
 }
 
 /** O que a aba Edifício da unidade recebe: o painel, ou que ainda não há ligação. */

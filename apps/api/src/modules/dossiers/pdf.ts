@@ -1040,6 +1040,36 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
     empty('Nenhuma manutenção do plano registrada como feita até a emissão.');
   }
 
+  if (m.building) {
+    const b = m.building;
+    sub(
+      'Edifício e áreas comuns',
+      'A unidade está ligada ao edifício no Zelo. Resumo do que a gestão compartilha com os moradores, na data da emissão; a manutenção das áreas comuns é responsabilidade do condomínio.',
+    );
+    table(
+      [
+        { title: 'Item', width: 0.34 },
+        { title: 'Situação na emissão', width: 0.66 },
+      ],
+      [
+        ['Edifício', b.name ? `${b.name}${b.unitName ? ` · ${b.unitName}` : ''}` : 'Não identificado (dossiê emitido sem o endereço)'],
+        ['Ligada desde', brDate(b.linkedOn)],
+        [
+          'Plano das áreas comuns',
+          b.plan.total
+            ? `${b.plan.total} manutenções acompanhadas${b.plan.overdue ? `, ${b.plan.overdue} atrasadas` : ', todas em dia'}`
+            : 'Sem plano no Zelo',
+        ],
+        ['Última vistoria ou inspeção', b.lastInspection ? `${inspectionTitle(b.lastInspection.kind)} em ${brDate(b.lastInspection.performedOn)}` : 'Nenhuma finalizada'],
+        ['Garantias vigentes', b.warranties.length ? b.warranties.map((w) => `${w.title} (até ${brDate(w.endsOn)})`).join('\n') : 'Nenhuma cadastrada'],
+        [
+          'Documentos liberados aos moradores',
+          b.documents.length ? b.documents.map((x) => `${x.title}${x.expiresOn ? ` (vence em ${brDate(x.expiresOn)})` : ''}`).join('\n') : 'Nenhum',
+        ],
+      ],
+    );
+  }
+
   // -------------------------------------------------------------------------
   // 10. Fotos
   // -------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FEATURES, featuresFor, templatesFor, defaultFeatures, UNIT_KINDS } from './catalog';
-import { formatUnitCode, linkUnitInput, normalizeUnitCode, unitName, unitsByFloor } from './buildings';
+import { formatUnitCode, healthVerdicts, linkUnitInput, normalizeUnitCode, unitName, unitsByFloor, type BuildingHealth } from './buildings';
 import { suggestedRooms } from './rooms';
 
 describe('edifícios', () => {
@@ -48,5 +48,47 @@ describe('edifícios', () => {
     expect(rooms).toContain('Portaria e hall');
     expect(rooms).toContain('Barrilete e reservatórios');
     expect(rooms).not.toContain('Cozinha');
+  });
+});
+
+describe('saúde do edifício', () => {
+  const base: BuildingHealth = {
+    today: '2026-12-29',
+    units: { total: 10, linked: 3 },
+    plan: { total: 12, overdue: 0, dueSoon: 1, doneLast12Months: 8, toConfirm: 4, overdueTasks: [] },
+    warranties: { active: 2, maintenanceOverdue: 0, ending: [] },
+    inspections: { last: { id: 'i', kind: 'routine', performedOn: '2026-06-01' }, lastTechnical: null, drafts: 0 },
+    issues: { open: 1, highPriority: 0, fromResidents: 1, oldestOpenOn: '2026-12-20', doneLast90Days: 2, openList: [] },
+    documents: { expired: [], expiring: [], missingEssential: [], lastMeeting: null },
+  };
+
+  it('em dia quando nada pede atenção', () => {
+    const v = healthVerdicts(base);
+    expect(Object.values(v).map((x) => x.level)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok']);
+  });
+
+  it('as regras do produto: atraso, crítico em aberto, urgente, vencido e vistoria antiga', () => {
+    const v = healthVerdicts({
+      ...base,
+      plan: { ...base.plan, overdue: 2 },
+      inspections: {
+        last: { id: 't', kind: 'technical', performedOn: '2026-01-10' },
+        lastTechnical: { id: 't', performedOn: '2026-01-10', risks: { critical: 1, medium: 0, minimal: 2 }, openFindings: 1 },
+        drafts: 0,
+      },
+      issues: { ...base.issues!, highPriority: 1 },
+      documents: { ...base.documents!, expired: [{ id: 'd', title: 'AVCB', type: 'fire_certificate', expiresOn: '2026-12-01' }] },
+    });
+    expect(v.plan).toMatchObject({ level: 'attention' });
+    expect(v.inspections).toMatchObject({ level: 'urgent' });
+    expect(v.issues).toMatchObject({ level: 'urgent' });
+    expect(v.documents).toMatchObject({ level: 'urgent', reason: expect.stringContaining('AVCB') });
+    const old = healthVerdicts({ ...base, inspections: { last: { id: 'i', kind: 'routine', performedOn: '2024-06-01' }, lastTechnical: null, drafts: 0 } });
+    expect(old.inspections!.level).toBe('attention');
+  });
+
+  it('a área que o papel não vê não tem veredito', () => {
+    const v = healthVerdicts({ ...base, warranties: null, documents: null, issues: null, inspections: null });
+    expect(Object.keys(v)).toEqual(['plan']);
   });
 });

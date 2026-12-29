@@ -264,6 +264,8 @@ export const createDossierInput = z.object({
    * serviço; as canceladas nunca.
    */
   includeOpenRequests: z.boolean().default(true),
+  /** Só vale para a unidade ligada a um edifício: o resumo do edifício no dossiê. */
+  includeBuilding: z.boolean().default(true),
   /** Por quantos dias o código e o link funcionam, contando da emissão; null = o máximo de 5 anos. */
   validDays: validDaysSchema.default(DEFAULT_DOSSIER_VALIDITY),
   /** Quem tem o link pode abrir os documentos, notas e manuais fotografados na emissão. */
@@ -320,7 +322,7 @@ export interface OwnershipEvent {
  * 4: ambientes, reformas em obra ou concluídas, seguros vigentes, vistorias finalizadas (fora as
  * de entrada e saída do inquilino) e a data em que o dono conferiu os dados. Sem valores.
  */
-export const DOSSIER_MANIFEST_VERSION = 5;
+export const DOSSIER_MANIFEST_VERSION = 6;
 
 /** Um arquivo como estava na emissão: a impressão digital (SHA-256) prova se mudou depois. */
 export interface ManifestFile {
@@ -485,6 +487,23 @@ export interface DossierManifest {
   dataConfirmedAt?: string | null;
   /** Versão 5 em diante: garantias da construção e a prova da manutenção exigida, na emissão. */
   warranties?: ManifestWarranty[];
+  /** Versão 6 em diante: o edifício a que a unidade está ligada (null se não está ou se o dono tirou). */
+  building?: ManifestBuilding | null;
+}
+
+/**
+ * A situação do edifício vista da unidade, na emissão. Só o que o morador já vê no painel e
+ * nada de pessoas: sem síndico, sem outras unidades, sem solicitações, sem valores. O nome do
+ * edifício e da unidade só entram se o dono incluiu a identificação (eles localizam o imóvel).
+ */
+export interface ManifestBuilding {
+  name: string | null;
+  unitName: string | null;
+  linkedOn: IsoDate;
+  plan: { total: number; overdue: number };
+  lastInspection: { kind: InspectionKind; performedOn: IsoDate } | null;
+  warranties: { system: string; title: string; endsOn: IsoDate }[];
+  documents: { type: DocumentType; title: string; issuedOn: IsoDate | null; expiresOn: IsoDate | null }[];
 }
 
 export interface ManifestWarranty {
@@ -654,6 +673,8 @@ export interface PublicDossierContent {
   /** `change`: 'removed' se a vistoria saiu do Zelo; finalizada, ela não muda. */
   inspections: (Omit<ManifestInspection, 'id'> & { change: ManifestChange })[] | null;
   dataConfirmedAt: string | null;
+  /** Versão 6 em diante: o edifício como estava na emissão (null se não entrou). */
+  building: ManifestBuilding | null;
   /**
    * O imóvel mudou de proprietário depois da emissão: a comparação com o estado atual para
    * nessa data. O que o novo proprietário fez depois não aparece para quem tem o link antigo.

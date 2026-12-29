@@ -15,6 +15,7 @@ import {
   MAX_QUOTES_PER_ISSUE,
   resolveIssueInput,
   todayIn,
+  unitName,
   updateIssueInput,
   type ActiveIssueStatus,
   type Category,
@@ -32,6 +33,7 @@ import {
 import type { Db } from '../../db/client';
 import {
   attachments,
+  buildingUnits,
   equipment,
   issueEvents,
   insuranceClaims,
@@ -136,6 +138,8 @@ export async function loadIssues(db: Executor, where: SQL | undefined): Promise<
       equipmentName: equipment.name,
       roomName: rooms.name,
       createdByName: periodName(creator.name, issues.propertyId, issues.createdAt, issues.createdById, null),
+      unitLabel: buildingUnits.label,
+      unitBlock: buildingUnits.block,
       recordPerformedOn: serviceRecords.performedOn,
       recordKind: serviceRecords.kind,
       approvedId: approvedQuote.id,
@@ -158,6 +162,7 @@ export async function loadIssues(db: Executor, where: SQL | undefined): Promise<
     .leftJoin(equipment, eq(equipment.id, issues.equipmentId))
     .leftJoin(rooms, eq(rooms.id, issues.roomId))
     .leftJoin(creator, eq(creator.id, issues.createdById))
+    .leftJoin(buildingUnits, eq(buildingUnits.id, issues.buildingUnitId))
     .leftJoin(serviceRecords, eq(serviceRecords.id, issues.recordId))
     .leftJoin(approvedQuote, and(eq(approvedQuote.issueId, issues.id), eq(approvedQuote.status, 'approved')))
     .leftJoin(approvedProvider, eq(approvedProvider.id, approvedQuote.providerId))
@@ -180,6 +185,8 @@ function toIssue(
     equipmentName: string | null;
     roomName: string | null;
     createdByName: string | null;
+    unitLabel: string | null;
+    unitBlock: string | null;
     recordPerformedOn: string | null;
     recordKind: string | null;
     approvedId: string | null;
@@ -210,6 +217,7 @@ function toIssue(
     scheduledOn: i.scheduledOn,
     createdAt: i.createdAt.toISOString(),
     createdByName: x.createdByName,
+    unitName: x.unitLabel ? unitName({ label: x.unitLabel, block: x.unitBlock }) : null,
     closedAt: i.resolvedAt?.toISOString() ?? null,
     quotes: {
       count: x.quoteCount,

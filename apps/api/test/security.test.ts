@@ -135,6 +135,8 @@ describe('matriz de autorização', async () => {
     ).json().warranty.id;
     const buildingId = (await owner.post('/api/properties', { name: 'Prédio', kind: 'building', features: [] })).json().property.id;
     const unitRowId = (await owner.post(`/api/properties/${buildingId}/units`, { units: [{ label: 'Apto 11' }] })).json().units[0].id;
+    const meetingId = (await owner.post(`/api/properties/${buildingId}/meetings`, { heldOn: '2026-01-10', title: 'Assembleia geral' })).json()
+      .meeting.id;
     const inviteId = (await owner.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).json()
       .invite.id;
 
@@ -162,6 +164,7 @@ describe('matriz de autorização', async () => {
       'import-rows': batch.rows[0].id,
       warranties: warrantyId,
       'building-units': unitRowId,
+      meetings: meetingId,
     };
 
     const stranger = await t.client();

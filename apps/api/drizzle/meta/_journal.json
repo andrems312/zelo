@@ -288,6 +288,13 @@
       "when": 1798582392724,
       "tag": "0040_buildings",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798584604041,
+      "tag": "0041_building_meetings",
+      "breakpoints": true
     }
   ]
 }

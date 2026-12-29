@@ -231,6 +231,11 @@ export interface Issue {
   scheduledOn: IsoDate | null;
   createdAt: string;
   createdByName: string | null;
+  /**
+   * Num edifício, a unidade de quem comunicou pelo painel do morador (bloco e nome, como a
+   * gestão cadastrou). Nada além disso da unidade chega ao edifício.
+   */
+  unitName: string | null;
   /** Quando foi concluída ou cancelada. */
   closedAt: string | null;
   /** Resumo dos orçamentos, para a lista. */
