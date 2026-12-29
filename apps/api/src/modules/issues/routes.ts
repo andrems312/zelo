@@ -38,6 +38,7 @@ import {
   issueQuotes,
   issues,
   properties,
+  propertyMembers,
   providers,
   rooms,
   serviceRecords,
@@ -303,6 +304,20 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     return issue!;
   }
 
+  /** O papel da pessoa no imóvel decide se a resposta leva valores (orçamentos, sinistro). */
+  async function seesMoney(userId: string, propertyId: string) {
+    const m = await db.query.propertyMembers.findFirst({
+      where: and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, userId)),
+      columns: { role: true },
+    });
+    return Boolean(m && can(m.role, 'finance.view'));
+  }
+
+  /** A solicitação como a pessoa pode ver: sem orçamentos e sinistro para quem não vê o financeiro. */
+  async function present<T extends Issue>(userId: string, propertyId: string, issue: T): Promise<T> {
+    return (await seesMoney(userId, propertyId)) ? issue : withoutMoney(issue);
+  }
+
   /**
    * Acesso a uma solicitação. Quem vê (ou edita) as solicitações do imóvel passa direto; o
    * inquilino (`issues.report`) só alcança as que ele mesmo abriu, e as dos outros não existem
@@ -378,12 +393,15 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
     const { status, propertyId, kind } = req.query;
     const member = sql`exists (select 1 from property_members m where m.property_id = ${issues.propertyId} and m.user_id = ${user.id}
       and ${activeMemberAs('m')} and ${issueVisibleSql(sql.raw('m.role'), issues.createdById, user.id)})`;
-    return {
-      issues: await loadIssues(
+    const [list, roles] = await Promise.all([
+      loadIssues(
         db,
         and(member, propertyId ? eq(issues.propertyId, propertyId) : undefined, statusFilter(status), kind ? eq(issues.kind, kind) : undefined),
       ),
-    };
+      db.select({ propertyId: propertyMembers.propertyId, role: propertyMembers.role }).from(propertyMembers).where(eq(propertyMembers.userId, user.id)),
+    ]);
+    const money = new Set(roles.filter((r) => can(r.role, 'finance.view')).map((r) => r.propertyId));
+    return { issues: list.map((i) => (money.has(i.propertyId) ? i : withoutMoney(i))) };
   });
 
   app.get('/properties/:id/issues', { schema: { params: idParams, querystring: listQuery } }, async (req) => {
@@ -401,13 +419,13 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
         kind ? eq(issues.kind, kind) : undefined,
       ),
     );
-    return { issues: all ? list : list.map(forReporterSummary) };
+    return { issues: !all ? list.map(forReporterSummary) : can(member.role, 'finance.view') ? list : list.map(withoutMoney) };
   });
 
   app.get('/issues/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
     const { item, reporter } = await requireIssueAccess(user.id, req.params.id, 'view');
-    return { issue: await detail(item.id, reporter) };
+    return { issue: await present(user.id, item.propertyId, await detail(item.id, reporter)) };
   });
 
   app.post('/properties/:id/issues', { schema: { params: idParams, body: issueInput } }, async (req, reply) => {
@@ -453,7 +471,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       return row!.id;
     });
     await refreshIssueAlerts(db, id);
-    const created = await one(id);
+    const created = await present(user.id, propertyId, await one(id));
     return reply.status(201).send({ issue: reporter ? forReporterSummary(created) : created });
   });
 
@@ -501,7 +519,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       if (b.status !== undefined) await setStatus(tx, current, b.status, user.id);
     });
     await refreshIssueAlerts(db, item.id);
-    const updated = await one(item.id);
+    const updated = await present(user.id, item.propertyId, await one(item.id));
     return { issue: reporter ? forReporterSummary(updated) : updated };
   });
 
@@ -517,12 +535,14 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       throw errors.forbidden('Esta solicitação já tem observações demais.');
     }
     await logIssueEvent(db, item.id, user.id, 'note', { text: req.body.text });
-    return reply.status(201).send({ issue: await detail(item.id, reporter) });
+    return reply.status(201).send({ issue: await present(user.id, item.propertyId, await detail(item.id, reporter)) });
   });
 
   app.post('/issues/:id/quotes', { schema: { params: idParams, body: issueQuoteInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'issues.edit');
+    // Orçamento é dinheiro do dono: quem não mexe no financeiro (o profissional) não vê nem decide.
+    await requirePermission(db, user.id, item.propertyId, 'finance.edit');
     assertActive(item);
     const b = req.body;
     const { providerId, providerName } = await resolveProvider(db, item.propertyId, b.providerId);
@@ -547,7 +567,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       if (next) await setStatus(tx, current, next, user.id);
     });
     await refreshIssueAlerts(db, item.id);
-    return reply.status(201).send({ issue: await detail(item.id) });
+    return reply.status(201).send({ issue: await present(user.id, item.propertyId, await detail(item.id)) });
   });
 
   /**
@@ -557,6 +577,8 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
   app.post('/issues/:id/quotes/:quoteId/approve', { schema: { params: quoteParams } }, async (req) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'issues.edit');
+    // Orçamento é dinheiro do dono: quem não mexe no financeiro (o profissional) não vê nem decide.
+    await requirePermission(db, user.id, item.propertyId, 'finance.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -587,13 +609,15 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       if (next) await setStatus(tx, current, next, user.id);
     });
     await refreshIssueAlerts(db, item.id);
-    return { issue: await detail(item.id) };
+    return { issue: await present(user.id, item.propertyId, await detail(item.id)) };
   });
 
   /** Rejeitar (também desfaz uma aprovação, se a pessoa mudou de ideia). */
   app.post('/issues/:id/quotes/:quoteId/reject', { schema: { params: quoteParams } }, async (req) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'issues.edit');
+    // Orçamento é dinheiro do dono: quem não mexe no financeiro (o profissional) não vê nem decide.
+    await requirePermission(db, user.id, item.propertyId, 'finance.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -614,12 +638,14 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       if (next) await setStatus(tx, current, next, user.id);
     });
     await refreshIssueAlerts(db, item.id);
-    return { issue: await detail(item.id) };
+    return { issue: await present(user.id, item.propertyId, await detail(item.id)) };
   });
 
   app.delete('/issues/:id/quotes/:quoteId', { schema: { params: quoteParams } }, async (req) => {
     const { user } = currentAuth(req);
     const item = await requireIssue(user.id, req.params.id, 'issues.edit');
+    // Orçamento é dinheiro do dono: quem não mexe no financeiro (o profissional) não vê nem decide.
+    await requirePermission(db, user.id, item.propertyId, 'finance.edit');
     await db.transaction(async (tx) => {
       const current = await lockIssue(tx, item.id);
       assertActive(current);
@@ -633,7 +659,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       if (next) await setStatus(tx, current, next, user.id);
     });
     await refreshIssueAlerts(db, item.id);
-    return { issue: await detail(item.id) };
+    return { issue: await present(user.id, item.propertyId, await detail(item.id)) };
   });
 
   // -------------------------------------------------------------------------
@@ -651,7 +677,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await logIssueEvent(tx, current.id, user.id, 'completed', { from: current.status });
     });
     await refreshIssueAlerts(db, item.id);
-    return { issue: await one(item.id) };
+    return { issue: await present(user.id, item.propertyId, await one(item.id)) };
   });
 
   /**
@@ -708,7 +734,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       return record!.id;
     });
     await refreshIssueAlerts(db, item.id);
-    return reply.status(201).send({ issue: await one(item.id), recordId });
+    return reply.status(201).send({ issue: await present(user.id, item.propertyId, await one(item.id)), recordId });
   });
 
   app.post('/issues/:id/cancel', { schema: { params: idParams, body: cancelIssueInput } }, async (req) => {
@@ -721,7 +747,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await logIssueEvent(tx, current.id, user.id, 'canceled', { from: current.status, reason: req.body.reason ?? null });
     });
     await refreshIssueAlerts(db, item.id);
-    const canceled = await one(item.id);
+    const canceled = await present(user.id, item.propertyId, await one(item.id));
     return { issue: reporter ? forReporterSummary(canceled) : canceled };
   });
 
@@ -737,7 +763,7 @@ export const issueRoutes: FastifyPluginAsyncZod = async (app) => {
       await logIssueEvent(tx, current.id, user.id, 'reopened', { to: status });
     });
     await refreshIssueAlerts(db, item.id);
-    return { issue: await one(item.id) };
+    return { issue: await present(user.id, item.propertyId, await one(item.id)) };
   });
 
   /**
@@ -780,6 +806,22 @@ const REPORTER_EVENTS: ReadonlySet<IssueEventAction> = new Set([
 /** A solicitação como o inquilino vê: quem vem e quando, sem orçamentos nem o serviço no histórico. */
 export function forReporterSummary<T extends Issue>(issue: T): T {
   return { ...issue, quotes: { count: 0, pending: 0, lowestCents: null, approved: null }, record: null };
+}
+
+/**
+ * Sem os valores: orçamentos, eventos de orçamento e sinistro. É como o profissional vê as
+ * solicitações (ele cuida do serviço; o dinheiro é do dono).
+ */
+export function withoutMoney<T extends Issue>(issue: T): T {
+  const base = { ...issue, quotes: { count: 0, pending: 0, lowestCents: null, approved: null } };
+  if (!('quoteList' in issue)) return base;
+  const d = issue as unknown as IssueDetail;
+  return {
+    ...base,
+    claim: null,
+    quoteList: [],
+    events: d.events.filter((e) => !e.action.startsWith('quote_') && e.action !== 'claim_opened'),
+  } as unknown as T;
 }
 
 function forReporter(issue: IssueDetail): IssueDetail {

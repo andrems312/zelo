@@ -50,6 +50,8 @@ describe('entrada × saída', () => {
     label,
     condition,
     notes: null,
+    risk: null,
+    issueId: null,
     position,
     attachments: [],
   });

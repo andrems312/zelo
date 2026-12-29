@@ -48,6 +48,29 @@ export const users = pgTable(
   (t) => [uniqueIndex('users_email_unique').on(t.email)],
 );
 
+/**
+ * Perfil profissional (autocadastro): profissão, conselho e registro. O código de conexão é o
+ * que o profissional passa ao cliente para pedir acesso; quem decide é sempre o proprietário.
+ */
+export const professionalProfiles = pgTable(
+  'professional_profiles',
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    profession: text().notNull(),
+    council: text().notNull().default('none'),
+    registryNumber: text(),
+    registryState: text(),
+    company: text(),
+    phone: text(),
+    specialties: text(),
+    connectCode: text().notNull(),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex('professional_profiles_code_unique').on(t.connectCode)],
+);
+
 export const sessions = pgTable(
   'sessions',
   {
@@ -112,7 +135,7 @@ export const auditEvents = pgTable(
 // ---------------------------------------------------------------------------
 
 export const propertyKind = pgEnum('property_kind', ['apartment', 'house']);
-export const memberRole = pgEnum('member_role', ['owner', 'editor', 'viewer', 'tenant']);
+export const memberRole = pgEnum('member_role', ['owner', 'editor', 'viewer', 'tenant', 'professional']);
 export const intervalUnit = pgEnum('interval_unit', ['week', 'month', 'year']);
 export const responsible = pgEnum('task_responsible', ['owner', 'professional']);
 
@@ -430,6 +453,10 @@ export const serviceRecords = pgTable(
     roomId: uuid().references(() => rooms.id, { onDelete: 'set null' }),
     /** Serviço gerado ao concluir uma reforma: os pagamentos dela já estão no financeiro. */
     renovationId: uuid().references((): AnyPgColumn => renovations.id, { onDelete: 'set null' }),
+    /** Responsável técnico (ART/RRT). Entram no selo quando preenchidos. */
+    technicalName: text(),
+    technicalRegistry: text(),
+    artNumber: text(),
     createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
     sealSeq: integer(),
     sealPrevHash: text(),
@@ -969,6 +996,9 @@ export const inspections = pgTable(
     status: text().notNull().default('draft'),
     performedOn: date({ mode: 'string' }).notNull(),
     inspectorName: text(),
+    /** Inspeção técnica: registro no conselho e ART do laudo. */
+    technicalRegistry: text(),
+    artNumber: text(),
     notes: text(),
     /** SHA-256 do conteúdo e das fotos, gravado ao finalizar. */
     fingerprint: text(),
@@ -999,6 +1029,10 @@ export const inspectionItems = pgTable(
     label: text().notNull(),
     condition: text(),
     notes: text(),
+    /** Inspeção técnica: risco do problema (crítico, médio, mínimo). */
+    risk: text(),
+    /** Solicitação aberta a partir do problema. */
+    issueId: uuid().references((): AnyPgColumn => issues.id, { onDelete: 'set null' }),
     position: integer().notNull().default(0),
     ...timestamps,
   },
@@ -1191,3 +1225,4 @@ export const backupCopies = pgTable('backup_copies', {
   sizeBytes: bigint({ mode: 'number' }).notNull(),
   copiedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 });
+export type ProfessionalProfileRow = typeof professionalProfiles.$inferSelect;

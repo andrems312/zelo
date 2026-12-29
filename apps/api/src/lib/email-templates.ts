@@ -158,13 +158,17 @@ ${section('Garantias acabando', warranties, '#1a5c4c')}
   };
 }
 
-const ROLE_TEXT = { editor: 'registrar serviços e acompanhar o plano', viewer: 'acompanhar o plano e o histórico' } as const;
+const ROLE_TEXT = {
+  editor: 'registrar serviços e acompanhar o plano',
+  viewer: 'acompanhar o plano e o histórico',
+  professional: 'cuidar, como profissional, do plano, dos serviços e das vistorias',
+} as const;
 
 export function propertyInviteMessage(
   to: string,
   inviterName: string,
   propertyName: string,
-  role: 'editor' | 'viewer',
+  role: 'editor' | 'viewer' | 'professional',
   url: string,
 ): MailMessage {
   const intro = `${inviterName} convidou você para ${ROLE_TEXT[role]} do imóvel "${propertyName}" no Zelo, o histórico digital de manutenção da casa.`;
@@ -185,6 +189,18 @@ export function tenantInviteMessage(to: string, inviterName: string, propertyNam
     subject: `${inviterName} convidou você para o imóvel "${propertyName}" no Zelo`,
     text: `${intro}\n\nAceite aqui: ${url}\n\n${outro}`,
     html: layout({ title: 'Você recebeu um convite de inquilino', intro, cta: 'Ver convite', url, outro }),
+  };
+}
+
+/** O proprietário deu acesso usando o código de conexão do profissional. */
+export function professionalConnectedMessage(to: string, ownerName: string, propertyName: string, url: string): MailMessage {
+  const intro = `${ownerName} deu a você acesso, como profissional, ao imóvel "${propertyName}" no Zelo, usando o seu código de conexão. O imóvel já aparece no seu painel de clientes.`;
+  const outro = 'Se você não passou o seu código para essa pessoa, gere um novo código no seu perfil profissional e remova o acesso pelo painel.';
+  return {
+    to,
+    subject: `${ownerName} deu acesso ao imóvel "${propertyName}" no Zelo`,
+    text: `${intro}\n\nAbra o painel: ${url}\n\n${outro}`,
+    html: layout({ title: 'Você tem um novo imóvel de cliente', intro, cta: 'Abrir o painel', url, outro }),
   };
 }
 

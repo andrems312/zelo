@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Category } from './catalog';
 import type { IsoDate } from './dates';
 import { isoDateSchema, optionalText, patchSchema } from './properties';
 import type { Attachment } from './records';
@@ -10,8 +11,59 @@ import type { RoomKind } from './rooms';
 // A de saída nasce da de entrada do mesmo contrato, com os mesmos itens, para comparar.
 // ---------------------------------------------------------------------------
 
-export const INSPECTION_KINDS = { move_in: 'Entrada', move_out: 'Saída', routine: 'Periódica' } as const;
+export const INSPECTION_KINDS = { move_in: 'Entrada', move_out: 'Saída', routine: 'Periódica', technical: 'Inspeção técnica' } as const;
 export type InspectionKind = keyof typeof INSPECTION_KINDS;
+
+// ---------------------------------------------------------------------------
+// Inspeção técnica (laudo): feita por um profissional, classifica cada problema pelo risco, no
+// estilo da NBR 16747 (inspeção predial). Os problemas críticos e médios viram solicitações.
+// ---------------------------------------------------------------------------
+
+export const RISK_LEVELS = { critical: 'Crítico', medium: 'Médio', minimal: 'Mínimo' } as const;
+export type RiskLevel = keyof typeof RISK_LEVELS;
+export const RISK_DESCRIPTION: Record<RiskLevel, string> = {
+  critical: 'Risco à saúde ou à segurança, ou perda grande de desempenho. Corrigir já.',
+  medium: 'Perda parcial de desempenho ou de função, sem parar o uso. Programar a correção.',
+  minimal: 'Pequeno prejuízo à estética ou à manutenção. Acompanhar.',
+};
+/** A prioridade da solicitação que nasce do problema. */
+export const RISK_PRIORITY = { critical: 'high', medium: 'normal', minimal: 'low' } as const;
+/** Só estes riscos geram solicitações; o mínimo fica no laudo, para acompanhar. */
+export const RISKS_THAT_OPEN_ISSUES: readonly RiskLevel[] = ['critical', 'medium'];
+
+/** Itens que pedem classificação de risco na inspeção técnica. */
+export const PROBLEM_CONDITIONS: readonly ItemCondition[] = ['fair', 'damaged', 'missing'];
+export function needsRisk(kind: InspectionKind, condition: ItemCondition | null): boolean {
+  return kind === 'technical' && condition !== null && PROBLEM_CONDITIONS.includes(condition);
+}
+
+/** A categoria da solicitação que nasce de um item, pelo nome dele (o profissional pode trocar depois). */
+const CATEGORY_HINTS: [RegExp, Category][] = [
+  [/el[ée]tric|tomada|interruptor|ilumina|quadro|disjuntor|spda|para-?raio/i, 'electrical'],
+  [/g[áa]s\b/i, 'gas'],
+  [/hidr[áa]ul|torneira|registro|ralo|esgoto|vaso|chuveiro|caixa d|tanque|pia|aquecedor/i, 'hydraulic'],
+  [/estrutura|trinca|fissura|armadura|imperme|infiltra|telhado|cobertura|calha|rufo|fachada|laje/i, 'structure'],
+  [/inc[êe]ndio|extintor|port[ãa]o|fechadura|grade|guarda-corpo/i, 'security'],
+  [/piso|parede|pintura|teto|revestimento|porta|janela|vidro|esquadria|box|arm[áa]rio|bancada/i, 'finishes'],
+  [/jardim|muro/i, 'leisure'],
+];
+export function categoryForItem(label: string): Category {
+  return CATEGORY_HINTS.find(([re]) => re.test(label))?.[1] ?? 'other';
+}
+
+/** Na inspeção técnica, um bloco "Sistemas" com o que o profissional confere no imóvel todo. */
+export const TECHNICAL_ROOM_NAME = 'Sistemas';
+export const TECHNICAL_SYSTEMS = [
+  'Estrutura (trincas, fissuras, armaduras)',
+  'Impermeabilização e infiltrações',
+  'Instalações elétricas e quadro',
+  'Instalações hidráulicas e esgoto',
+  'Gás',
+  'Esquadrias e vidros',
+  'Revestimentos e fachada',
+  'Cobertura, calhas e rufos',
+  'Prevenção e combate a incêndio',
+];
 
 export const INSPECTION_STATUSES = { draft: 'Em andamento', done: 'Finalizada' } as const;
 export type InspectionStatus = keyof typeof INSPECTION_STATUSES;
@@ -71,7 +123,11 @@ const inspectionFields = {
   performedOn: isoDateSchema,
   inspectorName: optionalText(120, 'Nome longo demais.'),
   notes: optionalText(4000, 'Observação longa demais.'),
+  /** Responsável técnico do laudo (inspeção técnica). */
+  technicalRegistry: optionalText(40, 'Registro longo demais.'),
+  artNumber: optionalText(60, 'Número longo demais.'),
 };
+const riskEnum = z.enum(Object.keys(RISK_LEVELS) as [RiskLevel, ...RiskLevel[]], { error: 'Escolha o risco.' });
 
 export const inspectionInput = z.object({
   ...inspectionFields,
@@ -100,6 +156,7 @@ export const updateInspectionItemInput = patchSchema(
     label: labelSchema,
     condition: conditionEnum.nullable(),
     notes: optionalText(1000, 'Observação longa demais.'),
+    risk: riskEnum.nullable(),
   }),
 );
 export type UpdateInspectionItemInput = z.input<typeof updateInspectionItemInput>;
@@ -118,11 +175,15 @@ export interface InspectionSummary {
   status: InspectionStatus;
   performedOn: IsoDate;
   inspectorName: string | null;
+  technicalRegistry: string | null;
+  artNumber: string | null;
   itemCount: number;
   filledCount: number;
   /** Itens danificados ou faltando. */
   problemCount: number;
   photoCount: number;
+  /** Problemas por risco (só na inspeção técnica). */
+  riskCounts: Record<RiskLevel, number>;
   fingerprint: string | null;
   finalizedAt: string | null;
   tenantAck: { at: string; note: string | null; name: string | null } | null;
@@ -136,6 +197,9 @@ export interface InspectionItem {
   label: string;
   condition: ItemCondition | null;
   notes: string | null;
+  risk: RiskLevel | null;
+  /** A solicitação aberta para corrigir o problema. */
+  issueId: string | null;
   position: number;
   attachments: Attachment[];
 }

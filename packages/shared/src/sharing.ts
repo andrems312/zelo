@@ -4,6 +4,7 @@ import type { Category, PropertyKind } from './catalog';
 import type { IntervalUnit, IsoDate } from './dates';
 import type { IssueStatus } from './issues';
 import type { DocumentType, DocumentValidity } from './documents';
+import type { ProfessionalCard } from './professionals';
 import type { MemberRole, PropertyIdentity } from './properties';
 
 // ---------------------------------------------------------------------------
@@ -15,7 +16,7 @@ export const MAX_MEMBERS_PER_PROPERTY = 10;
 export const MAX_PENDING_INVITES = 20;
 export const INVITE_TTL_DAYS = 7;
 
-export const inviteRoleSchema = z.enum(['editor', 'viewer'], { message: 'Escolha o tipo de acesso.' });
+export const inviteRoleSchema = z.enum(['editor', 'viewer', 'professional'], { message: 'Escolha o tipo de acesso.' });
 export type InviteRole = z.infer<typeof inviteRoleSchema>;
 
 export const ROLE_LABEL: Record<MemberRole, string> = {
@@ -23,12 +24,15 @@ export const ROLE_LABEL: Record<MemberRole, string> = {
   editor: 'Pode editar',
   viewer: 'Só visualiza',
   tenant: 'Inquilino',
+  professional: 'Profissional',
 };
 
 export const ROLE_DESCRIPTION: Record<Exclude<MemberRole, 'owner'>, string> = {
   editor: 'Registra serviços, conclui tarefas e envia fotos. Não exclui o imóvel nem convida pessoas.',
   viewer: 'Vê o plano, o histórico e os gastos, sem alterar nada.',
   tenant: 'Vê o manual do imóvel, o contrato, as vistorias e o que fica com você, e abre solicitações. Não vê finanças nem documentos do proprietário.',
+  professional:
+    'Engenheiro, arquiteto ou técnico: cuida do plano, registra serviços com ART, faz vistorias e laudos. Não vê o financeiro, os seguros nem a locação.',
 };
 
 export const createInviteInput = z.object({ email: emailSchema, role: inviteRoleSchema });
@@ -146,6 +150,8 @@ export interface PropertyMember {
   role: MemberRole;
   joinedAt: string;
   isYou: boolean;
+  /** O perfil profissional de quem entrou como profissional (se a pessoa já criou o perfil). */
+  professional: ProfessionalCard | null;
 }
 
 export interface PendingInvite {

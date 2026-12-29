@@ -15,6 +15,9 @@ import type { Storage } from '../../lib/storage';
  * O selo é o SHA-256 de uma versão canônica do registro (chaves em ordem alfabética),
  * incluindo o SHA-256 de cada anexo e o selo do registro anterior do mesmo imóvel.
  * Mudar a forma de calcular exige subir SEAL_VERSION e manter a versão antiga na verificação.
+ *
+ * O responsável técnico (nome, registro e ART) entra no selo só quando preenchido: sem ele, o
+ * texto canônico é o mesmo de antes, e os selos já gravados continuam batendo.
  */
 export const SEAL_VERSION = 1;
 
@@ -35,6 +38,7 @@ export function computeSealHash(
   record: Pick<
     ServiceRecordRow,
     'id' | 'propertyId' | 'title' | 'description' | 'category' | 'performedOn' | 'providerName' | 'costCents' | 'warrantyUntil' | 'createdAt'
+    | 'technicalName' | 'technicalRegistry' | 'artNumber'
   >,
   files: Pick<AttachmentRow, 'sha256' | 'sizeBytes' | 'filename' | 'mimeType'>[],
   seal: { seq: number; prevHash: string | null; sealedAt: Date },
@@ -54,6 +58,9 @@ export function computeSealHash(
     providerName: record.providerName,
     costCents: record.costCents,
     warrantyUntil: record.warrantyUntil,
+    technicalName: record.technicalName ?? undefined,
+    technicalRegistry: record.technicalRegistry ?? undefined,
+    artNumber: record.artNumber ?? undefined,
     attachments: files
       .map((f) => ({ sha256: f.sha256, sizeBytes: f.sizeBytes, filename: f.filename, mimeType: f.mimeType }))
       .sort((a, b) => (a.sha256 + a.filename < b.sha256 + b.filename ? -1 : 1)),

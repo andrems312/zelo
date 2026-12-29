@@ -42,6 +42,7 @@ const TABLE_SCOPE: Record<string, 'property' | 'user' | 'system'> = {
   users: 'user',
   sessions: 'user',
   auth_tokens: 'user',
+  professional_profiles: 'user',
   // Ficam depois do imóvel: o registro mínimo do dossiê e a trilha de auditoria.
   dossier_receipts: 'system',
   audit_events: 'system',

@@ -13,6 +13,7 @@ export * from './notifications';
 export * from './passport';
 export * from './permissions';
 export * from './plan';
+export * from './professionals';
 export * from './properties';
 export * from './records';
 export * from './rooms';

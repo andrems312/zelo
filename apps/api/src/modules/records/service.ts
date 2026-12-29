@@ -79,6 +79,9 @@ export async function loadRecords(
     equipmentId: r.equipmentId,
     equipmentName,
     room: r.roomId && roomName ? { id: r.roomId, name: roomName } : null,
+    technicalName: r.technicalName,
+    technicalRegistry: r.technicalRegistry,
+    artNumber: r.artNumber,
     createdAt: r.createdAt.toISOString(),
     createdByName: creatorName,
     seal:

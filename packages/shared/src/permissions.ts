@@ -4,9 +4,10 @@ import type { MemberRole } from './properties';
  * O que cada papel pode fazer num imóvel, ação por ação. A API confere a permissão da rota e
  * a interface usa a mesma tabela para mostrar ou esconder cada botão.
  *
- * O inquilino tem o próprio conjunto, que não contém o de outro papel: vê o manual do imóvel
+ * O inquilino e o profissional têm conjuntos próprios. O do inquilino não contém o de outro papel: vê o manual do imóvel
  * (ambientes e equipamentos), as tarefas que são dele, o contrato e as vistorias dele, e abre
  * e acompanha as próprias solicitações. Finanças, documentos e o histórico do dono ficam fora.
+ * O profissional trabalha no imóvel todo, mas sem o dinheiro, os seguros e a locação do dono.
  * Por isso não há uma escala "leitor < editor < proprietário": o que não está no conjunto de
  * um papel é negado.
  */
@@ -99,6 +100,34 @@ const EDIT: Permission[] = [
 /** O inquilino: o manual do imóvel, as solicitações dele e a locação dele. */
 const TENANT: Permission[] = ['property.view', 'rooms.view', 'equipment.view', 'files.view', 'files.edit', 'issues.report', 'tenancy.view'];
 
+/**
+ * O profissional (engenheiro, arquiteto, técnico) que cuida do imóvel a pedido do dono: plano,
+ * histórico, equipamentos, documentos, solicitações, reformas e vistorias. Fora: o dinheiro do
+ * dono (financeiro, orçamentos e pagamentos), seguros, a locação e quem mais tem acesso.
+ */
+const PROFESSIONAL: Permission[] = [
+  'property.view',
+  'plan.view',
+  'plan.edit',
+  'records.view',
+  'records.edit',
+  'equipment.view',
+  'equipment.edit',
+  'documents.view',
+  'documents.edit',
+  'providers.view',
+  'rooms.view',
+  'rooms.edit',
+  'issues.view',
+  'issues.edit',
+  'files.view',
+  'files.edit',
+  'renovations.view',
+  'renovations.edit',
+  'inspections.view',
+  'inspections.edit',
+];
+
 const OWN: Permission[] = ['property.delete', 'records.void', 'dossiers.manage', 'members.manage', 'transfer.manage'];
 
 export const ROLE_PERMISSIONS: Record<MemberRole, ReadonlySet<Permission>> = {
@@ -106,6 +135,7 @@ export const ROLE_PERMISSIONS: Record<MemberRole, ReadonlySet<Permission>> = {
   editor: new Set([...VIEW, ...EDIT]),
   owner: new Set([...VIEW, ...EDIT, ...OWN]),
   tenant: new Set(TENANT),
+  professional: new Set(PROFESSIONAL),
 };
 
 /** Os papéis que têm a permissão (para filtrar em SQL listas que cruzam imóveis). */

@@ -236,7 +236,7 @@ export const completeTaskInput = z
   .extend(serviceDetailsInput.shape);
 export type CompleteTaskInput = z.input<typeof completeTaskInput>;
 
-export type MemberRole = 'owner' | 'editor' | 'viewer' | 'tenant';
+export type MemberRole = 'owner' | 'editor' | 'viewer' | 'tenant' | 'professional';
 
 export interface PropertySummary {
   id: string;

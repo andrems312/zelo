@@ -1,5 +1,14 @@
 import PDFDocument from 'pdfkit';
-import { formatAddress, INSPECTION_KINDS, ITEM_CONDITIONS, type InspectionDetail, type PropertyIdentity } from '@zelo/shared';
+import {
+  formatAddress,
+  INSPECTION_KINDS,
+  ITEM_CONDITIONS,
+  RISK_DESCRIPTION,
+  RISK_LEVELS,
+  type InspectionDetail,
+  type PropertyIdentity,
+  type RiskLevel,
+} from '@zelo/shared';
 import { pdfText } from '../dossiers/pdf';
 
 const BRAND = '#1a5c4c';
@@ -7,6 +16,9 @@ const INK = '#1c1917';
 const MUTED = '#57534e';
 const LINE = '#d6d3d1';
 const DANGER = '#b42318';
+const WARN = '#b54708';
+const RISK_COLOR: Record<RiskLevel, string> = { critical: DANGER, medium: WARN, minimal: MUTED };
+const RISK_ORDER: RiskLevel[] = ['critical', 'medium', 'minimal'];
 const MARGIN = 50;
 
 export interface InspectionPdfData {
@@ -32,7 +44,8 @@ function brDateTime(date: Date) {
 /** O laudo da vistoria: ambiente por ambiente, com o estado de cada item, as fotos e a impressão digital. */
 export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer> {
   const i = d.inspection;
-  const title = `Vistoria de ${INSPECTION_KINDS[i.kind].toLowerCase()}`;
+  const technical = i.kind === 'technical';
+  const title = technical ? 'Laudo de inspeção técnica' : `Vistoria de ${INSPECTION_KINDS[i.kind].toLowerCase()}`;
   const doc = new PDFDocument({
     size: 'A4',
     margins: { top: MARGIN, bottom: MARGIN + 24, left: MARGIN, right: MARGIN },
@@ -61,20 +74,38 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
   if (address || d.place) doc.fontSize(9.5).text(t([address, d.place].filter(Boolean).join(' · ')));
   doc.moveDown(0.8);
 
-  const facts: [string, string][] = [
-    ['Data da vistoria', brDate(i.performedOn)],
-    ['Vistoriador', i.inspectorName ?? '—'],
-    ['Inquilino', i.tenantName ?? '—'],
-    ['Itens', `${i.itemCount} (${i.problemCount} com problema)`],
-    ['Fotos', String(i.photoCount)],
-    ['Finalizada em', i.finalizedAt ? brDateTime(new Date(i.finalizedAt)) : 'ainda não finalizada'],
-  ];
+  const rc = i.riskCounts;
+  const facts: [string, string][] = technical
+    ? [
+        ['Data da inspeção', brDate(i.performedOn)],
+        ['Responsável técnico', i.inspectorName ?? '—'],
+        ['Registro profissional', i.technicalRegistry ?? '—'],
+        ['ART ou RRT', i.artNumber ?? '—'],
+        ['Problemas por risco', `${rc.critical} crítico, ${rc.medium} médio, ${rc.minimal} mínimo`],
+        ['Finalizado em', i.finalizedAt ? brDateTime(new Date(i.finalizedAt)) : 'ainda não finalizado'],
+      ]
+    : [
+        ['Data da vistoria', brDate(i.performedOn)],
+        ['Vistoriador', i.inspectorName ?? '—'],
+        ['Inquilino', i.tenantName ?? '—'],
+        ['Itens', `${i.itemCount} (${i.problemCount} com problema)`],
+        ['Fotos', String(i.photoCount)],
+        ['Finalizada em', i.finalizedAt ? brDateTime(new Date(i.finalizedAt)) : 'ainda não finalizada'],
+      ];
   const colW = width / 2;
   facts.forEach(([label, value], idx) => {
     const x = MARGIN + (idx % 2) * colW;
     const y = doc.y;
-    doc.font('Helvetica').fontSize(8.5).fillColor(MUTED).text(t(label), x, y, { width: colW - 10 });
-    doc.font('Helvetica-Bold').fontSize(10).fillColor(INK).text(t(value), x, doc.y, { width: colW - 10 });
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(MUTED)
+      .text(t(label), x, y, { width: colW - 10 });
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(10)
+      .fillColor(INK)
+      .text(t(value), x, doc.y, { width: colW - 10 });
     if (idx % 2 === 0) doc.y = y;
     else doc.moveDown(0.5);
   });
@@ -82,6 +113,46 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
   if (i.notes) {
     doc.moveDown(0.4);
     doc.font('Helvetica').fontSize(9.5).fillColor(INK).text(t(i.notes), { width });
+  }
+
+  // Laudo: a legenda dos riscos e o resumo dos problemas, do mais grave para o mais leve.
+  if (technical) {
+    ensure(90);
+    doc.moveDown(1);
+    doc.font('Helvetica-Bold').fontSize(12).fillColor(INK).text('Classificação de risco', MARGIN, doc.y, { width });
+    doc.moveDown(0.2);
+    for (const level of RISK_ORDER) {
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(9)
+        .fillColor(RISK_COLOR[level])
+        .text(`${RISK_LEVELS[level]}: `, MARGIN, doc.y, { continued: true, width })
+        .font('Helvetica')
+        .fillColor(MUTED)
+        .text(t(RISK_DESCRIPTION[level]));
+    }
+    const problems = RISK_ORDER.flatMap((level) => i.items.filter((it) => it.risk === level));
+    ensure(50);
+    doc.moveDown(0.8);
+    doc.font('Helvetica-Bold').fontSize(12).fillColor(INK).text('Resumo dos problemas', MARGIN, doc.y, { width });
+    doc.moveDown(0.3);
+    if (!problems.length) {
+      doc.font('Helvetica').fontSize(9.5).fillColor(MUTED).text('Nenhum problema apontado.', { width });
+    }
+    for (const it of problems) {
+      const text = t(`${it.label} (${it.roomName})${it.notes ? ` — ${it.notes}` : ''}`);
+      doc.font('Helvetica').fontSize(9.5);
+      const h = doc.heightOfString(text, { width: width - 70 }) + 5;
+      ensure(h);
+      const y = doc.y;
+      doc.font('Helvetica-Bold').fillColor(RISK_COLOR[it.risk!]).text(RISK_LEVELS[it.risk!], MARGIN, y, { width: 64 });
+      doc
+        .font('Helvetica')
+        .fillColor(INK)
+        .text(text, MARGIN + 70, y, { width: width - 70 });
+      doc.y = Math.max(doc.y, y + h);
+    }
+    doc.x = MARGIN;
   }
 
   // Ambientes
@@ -96,7 +167,12 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
     ensure(70);
     doc.moveDown(1);
     doc.font('Helvetica-Bold').fontSize(13).fillColor(BRAND).text(t(room.name), MARGIN, doc.y, { width });
-    doc.moveTo(MARGIN, doc.y + 2).lineTo(MARGIN + width, doc.y + 2).strokeColor(LINE).lineWidth(0.8).stroke();
+    doc
+      .moveTo(MARGIN, doc.y + 2)
+      .lineTo(MARGIN + width, doc.y + 2)
+      .strokeColor(LINE)
+      .lineWidth(0.8)
+      .stroke();
     doc.moveDown(0.4);
     for (const item of room.items) {
       const notes = t(item.notes) || '—';
@@ -105,14 +181,24 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
       ensure(h);
       const y = doc.y;
       const problem = item.condition === 'damaged' || item.condition === 'missing';
+      const color = item.risk ? RISK_COLOR[item.risk] : problem ? DANGER : INK;
+      const state = item.condition ? ITEM_CONDITIONS[item.condition] : 'Não avaliado';
       doc.fillColor(INK).text(t(item.label), MARGIN, y, { width: cols.item - 6 });
       doc
         .font('Helvetica-Bold')
-        .fillColor(problem ? DANGER : INK)
-        .text(item.condition ? ITEM_CONDITIONS[item.condition] : 'Não avaliado', MARGIN + cols.item, y, { width: cols.state - 6 });
-      doc.font('Helvetica').fillColor(MUTED).text(notes, MARGIN + cols.item + cols.state, y, { width: cols.notes });
+        .fillColor(color)
+        .text(item.risk ? `${state} · ${RISK_LEVELS[item.risk]}` : state, MARGIN + cols.item, y, { width: cols.state - 6 });
+      doc
+        .font('Helvetica')
+        .fillColor(MUTED)
+        .text(notes, MARGIN + cols.item + cols.state, y, { width: cols.notes });
       doc.y = y + h;
-      doc.moveTo(MARGIN, doc.y - 4).lineTo(MARGIN + width, doc.y - 4).strokeColor('#f0efee').lineWidth(0.5).stroke();
+      doc
+        .moveTo(MARGIN, doc.y - 4)
+        .lineTo(MARGIN + width, doc.y - 4)
+        .strokeColor('#f0efee')
+        .lineWidth(0.5)
+        .stroke();
     }
 
     // Fotos do ambiente, três por linha, com o item na legenda.
@@ -138,7 +224,11 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
         } catch {
           doc.rect(x, rowY, cell, imgH).fill('#f5f5f4');
         }
-        doc.font('Helvetica').fontSize(8).fillColor(MUTED).text(t(photo.caption), x, rowY + imgH + 3, { width: cell, height: 12, ellipsis: true });
+        doc
+          .font('Helvetica')
+          .fontSize(8)
+          .fillColor(MUTED)
+          .text(t(photo.caption), x, rowY + imgH + 3, { width: cell, height: 12, ellipsis: true });
         col++;
         if (col === per) {
           col = 0;
@@ -150,30 +240,75 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
     }
   }
 
+  if (technical) {
+    // Laudo: a assinatura do responsável técnico, com o registro.
+    ensure(120);
+    doc.moveDown(1.5);
+    doc
+      .font('Helvetica')
+      .fontSize(9)
+      .fillColor(MUTED)
+      .text(
+        'A classificação de risco segue o critério de inspeção predial (crítico, médio e mínimo) e é do responsável técnico que assina este laudo.',
+        MARGIN,
+        doc.y,
+        { width },
+      );
+    doc.moveDown(3);
+    const sigW = width / 2;
+    const x = MARGIN + (width - sigW) / 2;
+    const sigY = doc.y;
+    doc
+      .moveTo(x, sigY)
+      .lineTo(x + sigW, sigY)
+      .strokeColor(INK)
+      .lineWidth(0.6)
+      .stroke();
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor(MUTED)
+      .text(t([i.inspectorName ?? 'Responsável técnico', i.technicalRegistry].filter(Boolean).join(' · ')), x, sigY + 4, {
+        width: sigW,
+        align: 'center',
+      });
+  }
+
   // Ciência e assinaturas
-  ensure(150);
-  doc.moveDown(1.5);
-  doc.font('Helvetica-Bold').fontSize(12).fillColor(INK).text('Ciência', MARGIN, doc.y, { width });
-  doc.moveDown(0.3);
-  doc
-    .font('Helvetica')
-    .fontSize(9.5)
-    .fillColor(MUTED)
-    .text(
-      i.tenantAck
-        ? t(
-            `${i.tenantAck.name ?? 'O inquilino'} deu ciência no Zelo em ${brDateTime(new Date(i.tenantAck.at))}.${i.tenantAck.note ? ` Ressalvas: ${i.tenantAck.note}` : ''}`,
-          )
-        : 'O inquilino ainda não deu ciência desta vistoria no Zelo.',
-      { width },
-    );
-  doc.moveDown(2.5);
-  const sigW = (width - 40) / 2;
-  const sigY = doc.y;
-  for (const [idx, label] of ['Proprietário ou representante', 'Inquilino'].entries()) {
-    const x = MARGIN + idx * (sigW + 40);
-    doc.moveTo(x, sigY).lineTo(x + sigW, sigY).strokeColor(INK).lineWidth(0.6).stroke();
-    doc.font('Helvetica').fontSize(8.5).fillColor(MUTED).text(label, x, sigY + 4, { width: sigW, align: 'center' });
+  if (!technical) {
+    ensure(150);
+    doc.moveDown(1.5);
+    doc.font('Helvetica-Bold').fontSize(12).fillColor(INK).text('Ciência', MARGIN, doc.y, { width });
+    doc.moveDown(0.3);
+    doc
+      .font('Helvetica')
+      .fontSize(9.5)
+      .fillColor(MUTED)
+      .text(
+        i.tenantAck
+          ? t(
+              `${i.tenantAck.name ?? 'O inquilino'} deu ciência no Zelo em ${brDateTime(new Date(i.tenantAck.at))}.${i.tenantAck.note ? ` Ressalvas: ${i.tenantAck.note}` : ''}`,
+            )
+          : 'O inquilino ainda não deu ciência desta vistoria no Zelo.',
+        { width },
+      );
+    doc.moveDown(2.5);
+    const sigW = (width - 40) / 2;
+    const sigY = doc.y;
+    for (const [idx, label] of ['Proprietário ou representante', 'Inquilino'].entries()) {
+      const x = MARGIN + idx * (sigW + 40);
+      doc
+        .moveTo(x, sigY)
+        .lineTo(x + sigW, sigY)
+        .strokeColor(INK)
+        .lineWidth(0.6)
+        .stroke();
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .fillColor(MUTED)
+        .text(label, x, sigY + 4, { width: sigW, align: 'center' });
+    }
   }
 
   // Rodapé: impressão digital em todas as páginas.
@@ -187,7 +322,11 @@ export async function renderInspectionPdf(d: InspectionPdfData): Promise<Buffer>
       .fontSize(7.5)
       .fillColor(MUTED)
       .text(
-        i.fingerprint ? `Impressão digital (SHA-256): ${i.fingerprint}` : 'Rascunho: sem impressão digital até a vistoria ser finalizada.',
+        i.fingerprint
+          ? `Impressão digital (SHA-256): ${i.fingerprint}`
+          : technical
+            ? 'Rascunho: sem impressão digital até o laudo ser finalizado.'
+            : 'Rascunho: sem impressão digital até a vistoria ser finalizada.',
         MARGIN,
         y,
         { width: width - 60, lineBreak: false },

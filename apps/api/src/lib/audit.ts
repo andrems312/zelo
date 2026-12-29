@@ -19,6 +19,7 @@ export type AuditAction =
   | 'property_invite_accepted'
   | 'property_member_removed'
   | 'property_left'
+  | 'property_professional_connected'
   | 'property_transfer_started'
   | 'property_transferred'
   | 'property_transfer_canceled'

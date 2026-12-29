@@ -1,8 +1,19 @@
-import { and, desc, eq, inArray, isNull, max, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, max, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
   can,
+  categoryForItem,
+  needsRisk,
+  registryLabel,
+  RISK_LEVELS,
+  RISK_PRIORITY,
+  RISKS_THAT_OPEN_ISSUES,
+  todayIn,
+  type Council,
+  type ItemCondition,
+  type InspectionKind,
+  type RiskLevel,
   inspectionAckInput,
   inspectionInput,
   inspectionItemInput,
@@ -12,12 +23,14 @@ import {
   updateInspectionInput,
   updateInspectionItemInput,
 } from '@zelo/shared';
-import { attachments, inspectionItems, inspections, leases, properties, rooms, type InspectionRow } from '../../db/schema';
+import { attachments, inspectionItems, inspections, issues, leases, professionalProfiles, properties, rooms, type InspectionRow } from '../../db/schema';
 import { requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { readAll } from '../dossiers/routes';
+import { logIssueEvent } from '../issues/routes';
+import { refreshIssueAlerts } from '../notifications/issue-alerts';
 import { propertyIdentity } from '../properties/service';
 import { renderInspectionPdf } from './pdf';
 import { computeFingerprint, initialItems, isReopenable, loadInspectionDetail, loadInspections } from './service';
@@ -86,6 +99,12 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
       throw errors.forbidden(`Limite de ${MAX_INSPECTIONS_PER_PROPERTY} vistorias por imóvel atingido.`);
     }
     const b = req.body;
+    const technical = b.kind === 'technical';
+    // O laudo é do imóvel, não de um contrato.
+    if (technical && b.leaseId) throw new AppError('VALIDATION_ERROR', 'A inspeção técnica não é ligada a um contrato.');
+    // Quem tem perfil profissional assina o laudo: nome e registro vêm do perfil, se não vierem.
+    const profile = technical ? await db.query.professionalProfiles.findFirst({ where: eq(professionalProfiles.userId, user.id) }) : undefined;
+    const registry = profile ? registryLabel({ ...profile, council: profile.council as Council }) : null;
     const lease = b.leaseId
       ? await db.query.leases.findFirst({ where: and(eq(leases.id, b.leaseId), eq(leases.propertyId, propertyId)) })
       : undefined;
@@ -110,7 +129,10 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
       });
       fromId = entry?.id ?? null;
     }
-    const items = (await initialItems(db, propertyId, { roomIds: b.roomIds, fromInspectionId: fromId })).slice(0, MAX_ITEMS_PER_INSPECTION);
+    const items = (await initialItems(db, propertyId, { roomIds: b.roomIds, fromInspectionId: fromId, technical })).slice(
+      0,
+      MAX_ITEMS_PER_INSPECTION,
+    );
 
     const id = await db.transaction(async (tx) => {
       const [row] = await tx
@@ -120,7 +142,9 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
           leaseId: lease?.id ?? null,
           kind: b.kind,
           performedOn: b.performedOn,
-          inspectorName: b.inspectorName ?? null,
+          inspectorName: b.inspectorName ?? (technical ? user.name : null),
+          technicalRegistry: technical ? (b.technicalRegistry ?? registry) : null,
+          artNumber: technical ? (b.artNumber ?? null) : null,
           notes: b.notes ?? null,
           createdById: user.id,
         })
@@ -151,6 +175,10 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
       if (b.performedOn !== undefined) patch.performedOn = b.performedOn;
       if (b.inspectorName !== undefined) patch.inspectorName = b.inspectorName ?? null;
       if (b.notes !== undefined) patch.notes = b.notes ?? null;
+      if (item.kind === 'technical') {
+        if (b.technicalRegistry !== undefined) patch.technicalRegistry = b.technicalRegistry ?? null;
+        if (b.artNumber !== undefined) patch.artNumber = b.artNumber ?? null;
+      }
       if (Object.keys(patch).length) await tx.update(inspections).set(patch).where(eq(inspections.id, item.id));
     });
     return { inspection: await detail(item.id) };
@@ -203,6 +231,18 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
       if (b.label !== undefined) patch.label = b.label;
       if (b.condition !== undefined) patch.condition = b.condition;
       if (b.notes !== undefined) patch.notes = b.notes ?? null;
+      // Risco: só nos problemas da inspeção técnica. Item que deixa de ser problema perde o risco.
+      const kind = inspection.kind as InspectionKind;
+      const condition = (b.condition !== undefined ? b.condition : item.condition) as ItemCondition | null;
+      if (b.risk !== undefined && b.risk !== null && !needsRisk(kind, condition)) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          kind === 'technical' ? 'O risco vale só para itens regulares, danificados ou faltando.' : 'Esta vistoria não classifica risco.',
+          { risk: 'Não se aplica a este item.' },
+        );
+      }
+      if (b.risk !== undefined) patch.risk = b.risk;
+      if (!needsRisk(kind, condition) && item.risk) patch.risk = null;
       if (Object.keys(patch).length) await tx.update(inspectionItems).set(patch).where(eq(inspectionItems.id, item.id));
     });
     const [updated] = (await detail(inspection.id)).items.filter((i) => i.id === item.id);
@@ -236,6 +276,18 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
           missing === 1 ? 'Falta avaliar 1 item. Use "Não se aplica" no que não existe.' : `Faltam avaliar ${missing} itens. Use "Não se aplica" no que não existe.`,
         );
       }
+      if (item.kind === 'technical') {
+        const unrated = await tx.$count(
+          inspectionItems,
+          and(eq(inspectionItems.inspectionId, item.id), inArray(inspectionItems.condition, ['fair', 'damaged', 'missing']), isNull(inspectionItems.risk)),
+        );
+        if (unrated) {
+          throw new AppError(
+            'CONFLICT',
+            unrated === 1 ? 'Falta classificar o risco de 1 problema.' : `Falta classificar o risco de ${unrated} problemas.`,
+          );
+        }
+      }
       const fingerprint = await computeFingerprint(tx, item.id);
       await tx
         .update(inspections)
@@ -251,6 +303,9 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
     const { item } = await requireInspection(user.id, req.params.id, 'edit');
     await db.transaction(async (tx) => {
       const [current] = await tx.select().from(inspections).where(eq(inspections.id, item.id)).for('update');
+      // Do laudo já saíram solicitações: elas apontam para este conteúdo, que não muda mais.
+      const linked = await tx.$count(inspectionItems, and(eq(inspectionItems.inspectionId, item.id), isNotNull(inspectionItems.issueId)));
+      if (linked) throw new AppError('CONFLICT', 'Já foram abertas solicitações a partir deste laudo. Para corrigir, faça uma inspeção nova.');
       if (!current || !isReopenable(current)) {
         throw new AppError(
           'CONFLICT',
@@ -265,6 +320,63 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(eq(inspections.id, item.id));
     });
     return { inspection: await detail(item.id) };
+  });
+
+  /**
+   * Abre uma solicitação para cada problema crítico ou médio do laudo que ainda não tem uma. A
+   * prioridade vem do risco; o mínimo fica no laudo, para acompanhar. Chamar de novo não duplica.
+   */
+  app.post('/inspections/:id/issues', { schema: { params: idParams } }, async (req, reply) => {
+    const { user } = currentAuth(req);
+    const { item } = await requireInspection(user.id, req.params.id, 'edit');
+    await requirePermission(db, user.id, item.propertyId, 'issues.edit');
+    if (item.kind !== 'technical') throw new AppError('CONFLICT', 'Só a inspeção técnica abre solicitações a partir dos problemas.');
+    if (item.status !== 'done') throw new AppError('CONFLICT', 'Finalize o laudo antes de abrir as solicitações.');
+    const today = todayIn(user.timezone);
+    const created = await db.transaction(async (tx) => {
+      await tx.select({ id: inspections.id }).from(inspections).where(eq(inspections.id, item.id)).for('update');
+      const pending = await tx
+        .select()
+        .from(inspectionItems)
+        .where(
+          and(
+            eq(inspectionItems.inspectionId, item.id),
+            inArray(inspectionItems.risk, [...RISKS_THAT_OPEN_ISSUES]),
+            isNull(inspectionItems.issueId),
+          ),
+        )
+        .orderBy(inspectionItems.position);
+      const ids: string[] = [];
+      for (const it of pending) {
+        const risk = it.risk as RiskLevel;
+        const [row] = await tx
+          .insert(issues)
+          .values({
+            propertyId: item.propertyId,
+            title: `${it.label} (${it.roomName})`.slice(0, 120),
+            description: [
+              `Apontado na inspeção técnica de ${item.performedOn.split('-').reverse().join('/')}, risco ${RISK_LEVELS[risk].toLowerCase()}.`,
+              it.notes,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+            category: categoryForItem(`${it.label} ${it.roomName}`),
+            priority: RISK_PRIORITY[risk],
+            requestedOn: today,
+            status: 'open',
+            roomId: it.roomId,
+            kind: 'request',
+            createdById: user.id,
+          })
+          .returning({ id: issues.id });
+        await logIssueEvent(tx, row!.id, user.id, 'created');
+        await tx.update(inspectionItems).set({ issueId: row!.id }).where(eq(inspectionItems.id, it.id));
+        ids.push(row!.id);
+      }
+      return ids;
+    });
+    for (const id of created) await refreshIssueAlerts(db, id);
+    return reply.status(created.length ? 201 : 200).send({ created: created.length, inspection: await detail(item.id) });
   });
 
   /** O inquilino dá ciência, com ressalvas se quiser ("o box já estava trincado"). */
@@ -308,7 +420,7 @@ export const inspectionRoutes: FastifyPluginAsyncZod = async (app) => {
       photos,
       generatedAt: new Date(),
     });
-    const name = `vistoria-${INSPECTION_KINDS[inspection.kind].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')}-${inspection.performedOn}.pdf`;
+    const name = `${inspection.kind === 'technical' ? 'laudo' : 'vistoria'}-${INSPECTION_KINDS[inspection.kind].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '-')}-${inspection.performedOn}.pdf`;
     return reply
       .type('application/pdf')
       .header('content-disposition', `attachment; filename="${name}"`)

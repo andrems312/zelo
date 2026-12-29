@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import {
+  can,
   completeRenovationInput,
   MAX_PAYMENTS_PER_RENOVATION,
   MAX_RENOVATIONS_PER_PROPERTY,
@@ -11,10 +12,11 @@ import {
   todayIn,
   updateRenovationInput,
   type Permission,
+  type Renovation,
   type RenovationDetail,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { attachments, expenses, propertyDocuments, renovationRooms, renovations, rooms, serviceRecords } from '../../db/schema';
+import { attachments, expenses, propertyDocuments, propertyMembers, renovationRooms, renovations, rooms, serviceRecords } from '../../db/schema';
 import { requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
@@ -33,6 +35,18 @@ function future(field: string, label: string): never {
 export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
+
+  /** Orçamento e pagamentos são do financeiro: quem não o vê (o profissional) recebe a reforma sem valores. */
+  async function seesMoney(userId: string, propertyId: string) {
+    const m = await db.query.propertyMembers.findFirst({
+      where: and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, userId)),
+      columns: { role: true },
+    });
+    return Boolean(m && can(m.role, 'finance.view'));
+  }
+  async function present<T extends Renovation>(userId: string, propertyId: string, r: T): Promise<T> {
+    return (await seesMoney(userId, propertyId)) ? r : withoutMoney(r);
+  }
 
   async function requireRenovation(userId: string, id: string, permission: Permission) {
     const row = await db.query.renovations.findFirst({ where: eq(renovations.id, id) });
@@ -102,14 +116,15 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/properties/:id/renovations', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
-    await requirePermission(db, user.id, req.params.id, 'renovations.view');
-    return { renovations: await loadRenovations(db, eq(renovations.propertyId, req.params.id)) };
+    const member = await requirePermission(db, user.id, req.params.id, 'renovations.view');
+    const list = await loadRenovations(db, eq(renovations.propertyId, req.params.id));
+    return { renovations: can(member.role, 'finance.view') ? list : list.map(withoutMoney) };
   });
 
   app.post('/properties/:id/renovations', { schema: { params: idParams, body: renovationInput } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const propertyId = req.params.id;
-    await requirePermission(db, user.id, propertyId, 'renovations.edit');
+    const member = await requirePermission(db, user.id, propertyId, 'renovations.edit');
     if ((await db.$count(renovations, eq(renovations.propertyId, propertyId))) >= MAX_RENOVATIONS_PER_PROPERTY) {
       throw errors.forbidden(`Limite de ${MAX_RENOVATIONS_PER_PROPERTY} reformas por imóvel atingido.`);
     }
@@ -131,7 +146,7 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
           plannedStartOn: b.plannedStartOn ?? null,
           plannedEndOn: b.plannedEndOn ?? null,
           startedOn: b.startedOn ?? (b.status === 'in_progress' ? todayIn(user.timezone) : null),
-          budgetCents: b.budgetCents ?? null,
+          budgetCents: can(member.role, 'finance.edit') ? (b.budgetCents ?? null) : null,
           providerId,
           technicalName: b.technicalName ?? null,
           technicalRegistry: b.technicalRegistry ?? null,
@@ -147,13 +162,13 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
       await setRooms(tx, row!.id, roomIds);
       return row!.id;
     });
-    return reply.status(201).send({ renovation: await byId(id) });
+    return reply.status(201).send({ renovation: await present(user.id, propertyId, await byId(id)) });
   });
 
   app.get('/renovations/:id', { schema: { params: idParams } }, async (req) => {
     const { user } = currentAuth(req);
     const item = await requireRenovation(user.id, req.params.id, 'renovations.view');
-    return { renovation: await detail(item.id, todayIn(user.timezone)) };
+    return { renovation: await present(user.id, item.propertyId, await detail(item.id, todayIn(user.timezone))) };
   });
 
   app.patch('/renovations/:id', { schema: { params: idParams, body: updateRenovationInput } }, async (req) => {
@@ -161,6 +176,8 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
     const item = await requireRenovation(user.id, req.params.id, 'renovations.edit');
     if (item.status === 'canceled') throw new AppError('CONFLICT', 'Esta reforma foi cancelada. Reabra para editar.');
     const { roomIds: rawRooms, status, ...b } = req.body;
+    // O orçamento é do financeiro: quem não lança despesas não o muda.
+    if (b.budgetCents !== undefined && !(await seesMoney(user.id, item.propertyId))) delete b.budgetCents;
     if (status && item.status === 'done') {
       throw new AppError('CONFLICT', 'A reforma já foi concluída. Para reabrir, exclua o serviço dela no Histórico (antes do selo).');
     }
@@ -193,7 +210,7 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(eq(renovations.id, item.id));
       if (roomIds) await setRooms(tx, item.id, roomIds);
     });
-    return { renovation: await byId(item.id) };
+    return { renovation: await present(user.id, item.propertyId, await byId(item.id)) };
   });
 
   /**
@@ -246,6 +263,10 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
           warrantyUntil: b.warrantyUntil ?? null,
           roomId: roomRows.length === 1 ? roomRows[0]!.id : null,
           renovationId: current.id,
+          // O responsável técnico da obra vai para o serviço (e para o selo).
+          technicalName: current.technicalName,
+          technicalRegistry: current.technicalRegistry,
+          artNumber: current.artNumber,
           createdById: user.id,
         })
         .returning({ id: serviceRecords.id });
@@ -266,7 +287,7 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
         .where(eq(renovations.id, current.id));
       return record!.id;
     });
-    return reply.status(201).send({ renovation: await detail(item.id, today), recordId });
+    return reply.status(201).send({ renovation: await present(user.id, item.propertyId, await detail(item.id, today)), recordId });
   });
 
   app.post('/renovations/:id/cancel', { schema: { params: idParams } }, async (req) => {
@@ -274,7 +295,7 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
     const item = await requireRenovation(user.id, req.params.id, 'renovations.edit');
     if (item.status === 'done') throw new AppError('CONFLICT', 'A reforma já foi concluída.');
     await db.update(renovations).set({ status: 'canceled', updatedAt: new Date() }).where(eq(renovations.id, item.id));
-    return { renovation: await byId(item.id) };
+    return { renovation: await present(user.id, item.propertyId, await byId(item.id)) };
   });
 
   app.post('/renovations/:id/reopen', { schema: { params: idParams } }, async (req) => {
@@ -285,7 +306,7 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
       .update(renovations)
       .set({ status: item.startedOn ? 'in_progress' : 'planning', updatedAt: new Date() })
       .where(eq(renovations.id, item.id));
-    return { renovation: await byId(item.id) };
+    return { renovation: await present(user.id, item.propertyId, await byId(item.id)) };
   });
 
   /**
@@ -348,3 +369,9 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
     return { attachment: toAttachment(updated!) };
   });
 };
+
+/** A reforma sem valores (orçamento, pago, pagamentos), para quem não vê o financeiro. */
+export function withoutMoney<T extends Renovation>(r: T): T {
+  const base = { ...r, budgetCents: null, paidCents: 0, pendingCents: 0 };
+  return ('payments' in r ? { ...base, payments: [] } : base) as T;
+}

@@ -15,12 +15,14 @@ import {
   updateMemberInput,
   tenantInviteInput,
   type InvitePreview,
+  type MemberRole,
   type PendingInvite,
   type PropertyMember,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
   notifications,
+  professionalProfiles,
   properties,
   leases,
   propertyInvites,
@@ -43,6 +45,7 @@ import {
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { ownershipHistory } from './ownership';
+import { toProfessionalCard } from '../professionals/service';
 import { handoverCounts, transferAttempts, transferPreparation, usableDossier } from './transfer';
 import { closeFinanceForTransfer } from '../finance/service';
 import { sealRecord } from '../records/seal';
@@ -113,7 +116,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
     data: {
       kind: 'member' | 'transfer';
       email: string;
-      role: 'owner' | 'editor' | 'viewer' | 'tenant';
+      role: MemberRole;
       keepAccess: boolean;
       dossierId?: string | null;
       /** Convite de inquilino: o contrato. */
@@ -176,7 +179,7 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         ? propertyTransferMessage(data.email, inviter.name, row.property.name, url)
         : data.role === 'tenant'
           ? tenantInviteMessage(data.email, inviter.name, row.property.name, url)
-          : propertyInviteMessage(data.email, inviter.name, row.property.name, data.role as 'editor' | 'viewer', url),
+          : propertyInviteMessage(data.email, inviter.name, row.property.name, data.role as 'editor' | 'viewer' | 'professional', url),
     );
     return toPendingInvite({ ...row.invite, invitedByName: inviter.name });
   }
@@ -199,13 +202,20 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           email: users.email,
           role: propertyMembers.role,
           joinedAt: propertyMembers.createdAt,
+          profile: professionalProfiles,
         })
         .from(propertyMembers)
         .innerJoin(users, eq(users.id, propertyMembers.userId))
+        .leftJoin(professionalProfiles, eq(professionalProfiles.userId, propertyMembers.userId))
         .where(eq(propertyMembers.propertyId, req.params.id))
-        .orderBy(sql`case ${propertyMembers.role} when 'owner' then 0 when 'editor' then 1 else 2 end`, asc(users.name));
-      const members: PropertyMember[] = rows.map((r) => ({
+        .orderBy(
+          sql`case ${propertyMembers.role} when 'owner' then 0 when 'professional' then 1 when 'editor' then 2 else 3 end`,
+          asc(users.name),
+        );
+      const members: PropertyMember[] = rows.map(({ profile, ...r }) => ({
         ...r,
+        // O perfil só aparece para quem entrou como profissional (não expõe o de um editor qualquer).
+        professional: r.role === 'professional' && profile ? toProfessionalCard(r.name, profile) : null,
         // Só o proprietário vê os e-mails de quem tem acesso.
         email: can(me.role, 'members.manage') || r.userId === user.id ? r.email : null,
         joinedAt: r.joinedAt.toISOString(),

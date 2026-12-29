@@ -273,6 +273,13 @@ export const recordInput = z.object({
   kind: recordKindEnum.nullable().optional(),
   equipmentId: z.uuid().nullable().optional(),
   roomId: z.uuid().nullable().optional(),
+  /**
+   * Responsável técnico (ART/RRT): o nome, o registro no conselho ("CREA-SP 5061234567") e o
+   * número da ART ou RRT. Entram no selo quando preenchidos.
+   */
+  technicalName: optionalText(120, 'Nome longo demais.'),
+  technicalRegistry: optionalText(40, 'Registro longo demais.'),
+  artNumber: optionalText(60, 'Número longo demais.'),
 });
 export type RecordInput = z.input<typeof recordInput>;
 /** Registrar um serviço avulso que já conta como uma manutenção do plano ("isso foi a revisão do aquecedor"). */
@@ -319,6 +326,9 @@ export interface ServiceRecord {
   equipmentId: string | null;
   equipmentName: string | null;
   room: RoomRef | null;
+  technicalName: string | null;
+  technicalRegistry: string | null;
+  artNumber: string | null;
   createdAt: string;
   createdByName: string | null;
   seal: RecordSeal | null;

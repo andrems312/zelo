@@ -51,6 +51,20 @@ const ROLES: MemberRole[] = ['viewer', 'editor', 'owner'];
 
 const TENANT: Permission[] = ['property.view', 'rooms.view', 'equipment.view', 'files.view', 'files.edit', 'issues.report', 'tenancy.view'];
 
+/** O que o profissional NÃO pode, entre o que o editor pode: o dinheiro, os seguros e a locação do dono. */
+const PROFESSIONAL_DENIED: Permission[] = [
+  'property.edit',
+  'providers.edit',
+  'finance.view',
+  'finance.edit',
+  'insurance.view',
+  'insurance.edit',
+  'leases.view',
+  'leases.edit',
+  'members.view',
+  'ownership.view',
+];
+
 describe('permissões', () => {
   it('reproduzem a escala antiga de papéis, permissão por permissão', () => {
     expect([...PERMISSIONS].sort()).toEqual(Object.keys(MINIMUM).sort());
@@ -68,6 +82,16 @@ describe('permissões', () => {
     }
     expect(rolesWith('tenancy.view')).toEqual(['tenant']);
     expect(rolesWith('finance.edit').sort()).toEqual(['editor', 'owner']);
+  });
+
+  it('dão ao profissional o trabalho técnico, sem o dinheiro, os seguros e a locação', () => {
+    for (const permission of PERMISSIONS) {
+      const expected = can('editor', permission) && !PROFESSIONAL_DENIED.includes(permission);
+      expect(can('professional', permission), `professional → ${permission}`).toBe(expected);
+    }
+    expect(can('professional', 'inspections.edit')).toBe(true);
+    expect(can('professional', 'records.void')).toBe(false);
+    expect(can('professional', 'tenancy.view')).toBe(false);
   });
 
   it('sabem quais ações são só do proprietário', () => {

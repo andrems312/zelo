@@ -250,7 +250,7 @@ async function openIssuesForUser(
       scheduledOn: issues.scheduledOn,
       priority: issues.priority,
       // O inquilino acompanha a solicitação, mas não o valor do orçamento.
-      quoteCents: sql<number | null>`case when ${roleCanSql(propertyMembers.role, 'issues.view')} then ${issueQuotes.amountCents} end`.mapWith(
+      quoteCents: sql<number | null>`case when ${roleCanSql(propertyMembers.role, 'finance.view')} then ${issueQuotes.amountCents} end`.mapWith(
         (v) => (v == null ? null : Number(v)),
       ),
       providerName: providers.name,
