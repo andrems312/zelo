@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Check, ClipboardList, FileText, ListChecks, MapPin, Plus, Users } from 'lucide-react';
@@ -53,6 +53,8 @@ import { useForm } from '@/lib/use-form';
 import { FinanceTab } from '@/features/finance/finance-tab';
 import { InsuranceTab } from '@/features/insurance/insurance-tab';
 import { RenovationsTab } from '@/features/renovations/ui';
+import { LeaseTab } from '@/features/leases/lease-tab';
+import { TenantPropertyPage } from '@/features/leases/tenancy';
 import { LeaveCard, OwnershipCard, PeopleDialog, TransferCard } from '@/features/sharing/people';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -64,6 +66,13 @@ export function PropertyDetailPage() {
   const { aba, abrir } = useSearch({ from: '/app/imoveis/$propertyId' });
   const navigate = useNavigate();
   const property = useQuery(propertyQuery(propertyId));
+  // No celular as abas não cabem: rola a barra até a aba aberta (links diretos, avisos).
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && active) nav.scrollLeft = active.offsetLeft - nav.clientWidth / 2 + active.clientWidth / 2;
+  }, [aba, property.data?.id]);
   usePageTitle(property.data?.name ?? (property.isError ? 'Imóvel não encontrado' : 'Imóvel'));
   const [dialog, setDialogState] = useState<'people' | 'dossier' | 'passport' | null>(
     abrir === 'pessoas' ? 'people' : abrir === 'dossie' ? 'dossier' : abrir === 'passaporte' ? 'passport' : null,
@@ -96,6 +105,7 @@ export function PropertyDetailPage() {
 
   const p = property.data;
   if (p.historyUntil) return <SoldPropertyPage property={p} soldAt={p.historyUntil} />;
+  if (p.role === 'tenant') return <TenantPropertyPage property={p} tab={aba} />;
   const tab = aba ?? 'plano';
 
   return (
@@ -161,6 +171,7 @@ export function PropertyDetailPage() {
       {can(p.role, 'dossiers.manage') && <DossierDialog property={p} open={dialog === 'dossier'} onClose={() => setDialog(null)} />}
 
       <nav
+        ref={navRef}
         className="-mx-4 mb-6 flex gap-1 overflow-x-auto border-b border-stone-200 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0"
         aria-label="Seções do imóvel"
       >
@@ -173,6 +184,7 @@ export function PropertyDetailPage() {
             ['gastos', 'Gastos'],
             ['seguros', 'Seguros'],
             ['reformas', 'Reformas'],
+            ['locacao', 'Locação'],
             ['ambientes', 'Ambientes'],
             ['equipamentos', 'Equipamentos'],
             ['prestadores', 'Prestadores'],
@@ -203,6 +215,7 @@ export function PropertyDetailPage() {
       {tab === 'gastos' && <FinanceTab propertyId={p.id} canEdit={can(p.role, 'finance.edit')} />}
       {tab === 'seguros' && <InsuranceTab propertyId={p.id} canEdit={can(p.role, 'insurance.edit')} />}
       {tab === 'reformas' && <RenovationsTab propertyId={p.id} canEdit={can(p.role, 'renovations.edit')} />}
+      {tab === 'locacao' && <LeaseTab propertyId={p.id} role={p.role} />}
       {tab === 'ambientes' && (
         <RoomsTab propertyId={p.id} kind={p.kind} features={p.features} canEdit={can(p.role, 'rooms.edit')} />
       )}

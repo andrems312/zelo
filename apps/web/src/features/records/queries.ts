@@ -62,6 +62,8 @@ export function useInvalidateProof() {
         'issues',
         // Fotos e serviço de uma reforma.
         'renovations',
+        // Fotos dos itens de uma vistoria.
+        'inspections',
         'tasks',
         'overview',
         'notifications',
@@ -144,7 +146,8 @@ export type UploadTarget =
   | { equipmentId: string }
   | { documentId: string }
   | { issueId: string }
-  | { renovationId: string; stage: 'before' | 'during' | 'after' };
+  | { renovationId: string; stage: 'before' | 'during' | 'after' }
+  | { inspectionItemId: string };
 
 export function uploadAttachment(
   propertyId: string,
@@ -162,7 +165,9 @@ export function uploadAttachment(
           ? `issueId=${target.issueId}`
           : 'renovationId' in target
             ? `renovationId=${target.renovationId}&stage=${target.stage}`
-            : `equipmentId=${target.equipmentId}`;
+            : 'inspectionItemId' in target
+              ? `inspectionItemId=${target.inspectionItemId}`
+              : `equipmentId=${target.equipmentId}`;
   return uploadFile<{ attachment: Attachment }>(`/properties/${propertyId}/attachments?${query}`, blob, name, onProgress).then(
     (r) => r.attachment,
   );

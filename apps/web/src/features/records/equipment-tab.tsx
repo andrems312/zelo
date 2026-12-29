@@ -93,7 +93,7 @@ export function EquipmentTab({ propertyId, canEdit }: { propertyId: string; canE
         <Card>
           <EmptyState
             icon={Refrigerator}
-            title="Guarde garantias e manuais num só lugar"
+            title={canEdit ? 'Guarde garantias e manuais num só lugar' : 'Nenhum equipamento cadastrado'}
             action={
               canEdit && (
                 <Button onClick={() => setOpen('new')}>
@@ -102,8 +102,9 @@ export function EquipmentTab({ propertyId, canEdit }: { propertyId: string; canE
               )
             }
           >
-            Ar-condicionado, aquecedor, bomba, portão, eletrodomésticos. Avisamos 30 dias antes de a garantia acabar,
-            ainda a tempo de acionar o fabricante, e cada serviço feito neles fica na história do equipamento.
+            {canEdit
+              ? 'Ar-condicionado, aquecedor, bomba, portão, eletrodomésticos. Avisamos 30 dias antes de a garantia acabar, ainda a tempo de acionar o fabricante, e cada serviço feito neles fica na história do equipamento.'
+              : 'Quando o proprietário cadastrar os equipamentos do imóvel, os manuais e as garantias aparecem aqui.'}
           </EmptyState>
         </Card>
       ) : (

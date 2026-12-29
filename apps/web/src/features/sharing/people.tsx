@@ -193,7 +193,7 @@ export function PeopleDialog({
                   </span>
                   {m.email && <span className="block truncate text-[13px] text-stone-500">{m.email}</span>}
                 </span>
-                {canManage && m.role !== 'owner' ? (
+                {canManage && m.role !== 'owner' && m.role !== 'tenant' ? (
                   <>
                     <label className="sr-only" htmlFor={`role-${m.userId}`}>
                       Acesso de {m.name}

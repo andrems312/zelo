@@ -9,6 +9,7 @@
  * dados saem coerentes: selos encadeados, plano recalculado, avisos e passaporte. Rodar de
  * novo apaga a conta de demonstração e cria outra do zero. Recusa rodar em produção.
  */
+import { crc32, deflateSync } from 'node:zlib';
 import PDFDocument from 'pdfkit';
 import { eq } from 'drizzle-orm';
 import { addDays, addMonths, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, suggestedRooms, todayIn } from '@zelo/shared';
@@ -23,6 +24,7 @@ export const DEMO_EMAIL = 'demo@zelo.local';
 export const DEMO_PASSWORD = 'casa-azul-2026!';
 /** Segunda pessoa, com quem o apartamento é compartilhado (para ver os avisos de solicitação). */
 const PARTNER_EMAIL = 'carlos@zelo.local';
+const TENANT_EMAIL = 'julia@zelo.local';
 
 const config = loadConfig();
 if (config.isProduction) {
@@ -35,7 +37,7 @@ const mailer = new MemoryMailer();
 const app = await buildApp({ config, db, mailer, rateLimit: false });
 let cookie = '';
 
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function call(method: Method, url: string, body?: unknown): Promise<any> {
   const res = await app.inject({
@@ -68,16 +70,44 @@ function pdf(title: string, lines: string[]): Promise<Uint8Array> {
   });
 }
 
-async function upload(propertyId: string, target: string, filename: string, bytes: Uint8Array) {
+async function upload(propertyId: string, target: string, filename: string, bytes: Uint8Array, type = 'application/pdf') {
   const form = new FormData();
-  form.append('file', new Blob([bytes], { type: 'application/pdf' }), filename);
+  form.append('file', new Blob([bytes], { type }), filename);
   return call('POST', `/properties/${propertyId}/attachments?${target}`, form);
+}
+
+/** Uma "foto" PNG simples (degradê com uma faixa), para a vistoria e o laudo terem imagem. */
+function photo(width: number, height: number, from: [number, number, number], to: [number, number, number]): Uint8Array {
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const t = y / (height - 1);
+    const stripe = Math.abs(y - height * 0.62) < height * 0.04;
+    for (let x = 0; x < width; x++) {
+      const o = y * (width * 3 + 1) + 1 + x * 3;
+      for (let c = 0; c < 3; c++) rows[o + c] = stripe ? 70 : Math.round(from[c]! + (to[c]! - from[c]!) * t - (x / width) * 18);
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(4);
+    head.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([head, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return new Uint8Array(
+    Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]),
+  );
 }
 
 try {
   // Recomeçar do zero: os imóveis próprios vão para a lixeira, e a exclusão da conta os apaga
   // de vez, com os arquivos (a conta só sai sem imóvel próprio ativo).
-  for (const email of [DEMO_EMAIL, PARTNER_EMAIL]) {
+  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL]) {
     const existing = await db.query.users.findFirst({ where: eq(users.email, email) });
     if (existing) {
       await call('POST', '/auth/login', { email, password: DEMO_PASSWORD });
@@ -448,6 +478,90 @@ try {
   });
   cookie = ana;
 
+  // Um segundo imóvel, alugado: contrato com reajuste e caução, aluguéis marcados como
+  // recebidos (o último ainda não), a vistoria de entrada com fotos e a inquilina no Zelo.
+  const { property: studio } = await call('POST', '/properties', {
+    name: 'Studio Vila Madalena',
+    kind: 'apartment',
+    city: 'São Paulo',
+    state: 'SP',
+    builtYear: 2015,
+    features: [...defaultFeatures('apartment'), 'gas_heater'],
+    street: 'Rua Harmonia',
+    streetNumber: '455',
+    complement: 'Apto 32',
+    neighborhood: 'Vila Madalena',
+    postalCode: '05435-000',
+  });
+  const sid = studio.id as string;
+  const { rooms: studioRooms } = await call('POST', `/properties/${sid}/rooms/batch`, {
+    rooms: [
+      { name: 'Sala e quarto', kind: 'living' },
+      { name: 'Cozinha', kind: 'kitchen' },
+      { name: 'Banheiro', kind: 'bathroom' },
+    ],
+  });
+  void studioRooms;
+  const leaseStart = addMonths(today, -8);
+  const { lease } = await call('POST', `/properties/${sid}/leases`, {
+    tenantName: 'Júlia Prado',
+    tenantEmail: TENANT_EMAIL,
+    tenantPhone: '(11) 98888-1234',
+    startsOn: leaseStart,
+    endsOn: addMonths(leaseStart, 30),
+    firstDueOn: addDays(leaseStart, 9),
+    rentCents: 280000,
+    adjustmentIndex: 'igpm',
+    adjustmentNotes: 'Anual, no aniversário do contrato',
+    guaranteeKind: 'deposit',
+    guaranteeCents: 840000,
+    guaranteeNotes: 'Três aluguéis, em conta poupança',
+  });
+  const { lease: detail } = await call('GET', `/leases/${lease.id}`);
+  const late = (detail.months as { month: string; dueOn: string; status: string; expectedCents: number }[]).filter((m) => m.status === 'overdue');
+  // Todos recebidos, menos o mais recente: aparece como "não marcado" e gera o aviso.
+  for (const m of late.slice(1)) {
+    await call('POST', `/leases/${lease.id}/rent`, { month: m.month, amountCents: m.expectedCents, receivedOn: addDays(m.dueOn, 1) });
+  }
+  const { tasks: studioTasks } = await call('GET', `/properties/${sid}/tasks`);
+  const duties = (studioTasks as { id: string; title: string }[]).filter((t) => /filtro|ralo|ar-condicionado|limpe/i.test(t.title)).slice(0, 3);
+  await call('PUT', `/properties/${sid}/tenant-duties`, { tenantTaskIds: duties.map((t) => t.id) });
+
+  const { inspection: entrada } = await call('POST', `/properties/${sid}/inspections`, {
+    kind: 'move_in',
+    leaseId: lease.id,
+    performedOn: leaseStart,
+    inspectorName: 'Ana Ribeiro',
+  });
+  const notes: Record<string, [string, string]> = {
+    'Banheiro|Box': ['fair', 'Pequeno risco no vidro, canto inferior esquerdo.'],
+    'Sala e quarto|Paredes e pintura': ['fair', 'Marca de prego atrás da porta.'],
+    'Cozinha|Pia e bancada': ['new', 'Bancada trocada antes da locação.'],
+  };
+  for (const item of entrada.items as { id: string; roomName: string; label: string }[]) {
+    const [condition, note] = notes[`${item.roomName}|${item.label}`] ?? ['good', null];
+    await call('PATCH', `/inspection-items/${item.id}`, { condition, notes: note });
+  }
+  const box = (entrada.items as { id: string; roomName: string; label: string }[]).find((i) => i.roomName === 'Banheiro' && i.label === 'Box');
+  if (box) await upload(sid, `inspectionItemId=${box.id}`, 'box.png', photo(320, 240, [214, 226, 232], [160, 178, 188]), 'image/png');
+  const bancada = (entrada.items as { id: string; roomName: string; label: string }[]).find((i) => i.roomName === 'Cozinha' && i.label === 'Pia e bancada');
+  if (bancada) await upload(sid, `inspectionItemId=${bancada.id}`, 'bancada.png', photo(320, 240, [236, 232, 226], [196, 188, 176]), 'image/png');
+  await call('POST', `/inspections/${entrada.id}/finalize`);
+
+  await call('POST', `/leases/${lease.id}/invite`, { email: TENANT_EMAIL });
+  const tenantToken = decodeURIComponent(mailer.lastTo(TENANT_EMAIL)!.text.match(/token=([A-Za-z0-9_-]+)/)![1]!);
+  cookie = '';
+  await call('POST', '/auth/register', { name: 'Júlia Prado', email: TENANT_EMAIL, password: DEMO_PASSWORD, acceptTerms: true });
+  await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.email, TENANT_EMAIL));
+  await call('POST', '/invites/accept', { token: tenantToken });
+  await call('POST', `/inspections/${entrada.id}/ack`, { note: 'De acordo. O risco no box já existia quando recebi as chaves.' });
+  await call('POST', `/properties/${sid}/issues`, {
+    title: 'Torneira da cozinha pingando',
+    category: 'hydraulic',
+    description: 'Pinga mesmo bem fechada, desde o fim de semana.',
+  });
+  cookie = ana;
+
   // Os avisos com data (manutenções, garantias, documentos, solicitações) saem do job diário:
   // roda uma vez agora para a central já ter o que mostrar.
   await runReminderScan({ db, mailer, config });
@@ -456,6 +570,7 @@ try {
   console.log(`  Endereço:  ${config.APP_URL}`);
   console.log(`  E-mail:    ${DEMO_EMAIL}`);
   console.log(`  Senha:     ${DEMO_PASSWORD}`);
+  console.log(`  Inquilina: ${TENANT_EMAIL} (mesma senha)`);
   console.log(`  Dossiê:    ${config.APP_URL}/verificar/${dossier.code}\n`);
 } finally {
   await app.close();

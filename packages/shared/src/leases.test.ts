@@ -61,7 +61,8 @@ describe('entrada × saída', () => {
     );
     expect(rows.map((r) => [r.roomName, r.label, r.worse, Boolean(r.before), Boolean(r.after)])).toEqual([
       ['Sala', 'Piso', true, true, true],
-      ['Sala', 'Paredes e pintura', true, true, true],
+      // De novo para bom é desgaste natural.
+      ['Sala', 'Paredes e pintura', false, true, true],
       ['Banheiro', 'Box', false, true, false],
       ['Cozinha', 'Armários', false, false, true],
     ]);

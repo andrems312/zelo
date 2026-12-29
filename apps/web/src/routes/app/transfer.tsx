@@ -86,7 +86,7 @@ interface CheckItem {
   status: CheckStatus;
   title: string;
   detail: ReactNode;
-  tab?: 'documentos' | 'historico' | 'equipamentos' | 'solicitacoes' | 'plano' | 'sobre';
+  tab?: 'documentos' | 'historico' | 'equipamentos' | 'solicitacoes' | 'plano' | 'sobre' | 'locacao';
   action?: ReactNode;
 }
 
@@ -183,6 +183,19 @@ function checklist(p: TransferPreparation, dossierAction: ReactNode): CheckItem[
       ),
       tab: 'solicitacoes',
     },
+    ...(p.lease
+      ? [
+          {
+            key: 'lease',
+            status: 'info' as const,
+            title: 'Imóvel alugado',
+            detail: `A locação de ${p.lease.tenantName}${p.lease.endsOn ? ` (prazo até ${formatIsoDate(p.lease.endsOn)})` : ''} passa para o novo proprietário com as vistorias${
+              p.lease.tenantHasAccess ? ', e o inquilino continua com acesso' : ''
+            }. Os aluguéis já recebidos não aparecem para o comprador: exporte o financeiro antes, se quiser guardar.`,
+            tab: 'locacao' as const,
+          },
+        ]
+      : []),
     {
       key: 'plan',
       status: p.plan.overdue ? 'attention' : 'ok',

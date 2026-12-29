@@ -264,7 +264,7 @@ function Summary({ overview: o }: { overview: FinanceOverview }) {
         value={formatMoney(t.spentCents)}
         detail={
           t.receivedCents > 0
-            ? `${formatMoney(t.receivedCents)} voltou do seguro · líquido ${formatMoney(t.netCents)}`
+            ? `${formatMoney(t.receivedCents)} em entradas · líquido ${formatMoney(t.netCents)}`
             : `${formatMoney(t.servicesCents)} em serviços · ${formatMoney(t.expensesCents)} em despesas`
         }
       />

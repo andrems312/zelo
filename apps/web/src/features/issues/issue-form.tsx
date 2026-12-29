@@ -114,8 +114,8 @@ function IssueForm({
   const toast = useToast();
   const navigate = useNavigate();
   const today = todayIn();
-  const properties = useQuery({ ...propertiesQuery, enabled: !propertyId });
-  const editable = properties.data?.filter((p) => can(p.role, 'issues.edit')) ?? [];
+  const properties = useQuery(propertiesQuery);
+  const editable = properties.data?.filter((p) => can(p.role, 'issues.edit') || can(p.role, 'issues.report')) ?? [];
   const form = useForm({
     schema: issueForm,
     initial: {
@@ -135,7 +135,18 @@ function IssueForm({
       incidentCause: issue?.incidentCause ?? '',
       damages: issue?.damages ?? '',
     },
-    onSubmit: async ({ propertyId: _target, providerId, equipmentId, roomId, scheduledOn, status, occurredLocal, incidentCause, damages, ...data }) => {
+    onSubmit: async ({
+      propertyId: _target,
+      providerId,
+      equipmentId,
+      roomId,
+      scheduledOn,
+      status,
+      occurredLocal,
+      incidentCause,
+      damages,
+      ...data
+    }) => {
       const saved = await save.mutateAsync({
         ...data,
         kind,
@@ -150,13 +161,24 @@ function IssueForm({
         roomId: roomId || null,
         scheduledOn: scheduledOn || null,
       });
-      toast.success(issue ? (incident ? 'Ocorrência atualizada.' : 'Solicitação atualizada.') : incident ? 'Ocorrência registrada.' : 'Solicitação criada.');
+      toast.success(
+        issue
+          ? incident
+            ? 'Ocorrência atualizada.'
+            : 'Solicitação atualizada.'
+          : incident
+            ? 'Ocorrência registrada.'
+            : 'Solicitação criada.',
+      );
       onDone();
       if (!issue) await navigate({ to: '/app/solicitacoes/$issueId', params: { issueId: saved.id } });
     },
   });
   const save = useSaveIssue(form.values.propertyId, issue?.id);
   const chosen = form.values.propertyId;
+  // O inquilino só relata: prestador, situação e data marcada são com o proprietário.
+  const chosenRole = properties.data?.find((p) => p.id === chosen)?.role;
+  const reporter = chosenRole ? !can(chosenRole, 'issues.edit') : false;
   const equipmentRoom = useEquipmentRoom(chosen);
   // Um imóvel só: já vem escolhido.
   const onlyOne = !propertyId && editable.length === 1 ? editable[0]!.id : null;
@@ -237,9 +259,16 @@ function IssueForm({
       </div>
       <div className="grid gap-5 sm:grid-cols-2">
         <Field label={incident ? 'Quando foi anotado' : 'Quando foi notado'} type="date" max={today} {...form.field('requestedOn')} />
-        <Field label="Data marcada (opcional)" type="date" hint="Visita ou serviço combinado. Aparece na Agenda." {...form.field('scheduledOn')} />
+        {!reporter && (
+          <Field
+            label="Data marcada (opcional)"
+            type="date"
+            hint="Visita ou serviço combinado. Aparece na Agenda."
+            {...form.field('scheduledOn')}
+          />
+        )}
       </div>
-      {!issue && (
+      {!issue && !reporter && (
         <SelectField label="Situação" hint="Já pediu orçamento ou o serviço já começou? Ajuste aqui." {...form.field('status')}>
           {ACTIVE_ISSUE_STATUSES.map((s) => (
             <option key={s} value={s}>
@@ -250,14 +279,16 @@ function IssueForm({
       )}
       {chosen && (
         <div className="grid gap-5 sm:grid-cols-2">
-          <ProviderSelect
-            propertyId={chosen}
-            label="Prestador (opcional)"
-            emptyLabel="Ainda não definido"
-            value={form.values.providerId ?? ''}
-            onChange={(id) => form.setValue('providerId', id)}
-            error={form.errors.providerId}
-          />
+          {chosenRole && !reporter && (
+            <ProviderSelect
+              propertyId={chosen}
+              label="Prestador (opcional)"
+              emptyLabel="Ainda não definido"
+              value={form.values.providerId ?? ''}
+              onChange={(id) => form.setValue('providerId', id)}
+              error={form.errors.providerId}
+            />
+          )}
           <EquipmentSelect
             propertyId={chosen}
             value={form.values.equipmentId ?? ''}
@@ -270,9 +301,7 @@ function IssueForm({
           />
         </div>
       )}
-      {chosen && (
-        <RoomSelect propertyId={chosen} value={form.values.roomId ?? ''} onChange={(id) => form.setValue('roomId', id)} />
-      )}
+      {chosen && <RoomSelect propertyId={chosen} value={form.values.roomId ?? ''} onChange={(id) => form.setValue('roomId', id)} />}
       <TextareaField
         label="Detalhes (opcional)"
         rows={3}

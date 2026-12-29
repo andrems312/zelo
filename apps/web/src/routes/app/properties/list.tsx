@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, History, Home, MapPin, Plus, RotateCcw, Trash2, Users } from "lucide-react";
+import { ChevronRight, History, Home, KeyRound, MapPin, Plus, RotateCcw, Trash2, Users } from "lucide-react";
 import {
   PROPERTY_KIND_LABEL,
   todayIn,
@@ -73,9 +73,9 @@ export function PropertiesPage() {
                 params={{ propertyId: p.id }}
                 className="group flex items-center gap-4 rounded-xl bg-white p-5 shadow-card ring-1 ring-stone-200/70 transition-shadow hover:shadow-pop"
               >
-                {p.historyUntil ? (
+                {p.historyUntil || p.role === 'tenant' ? (
                   <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-500">
-                    <History className="size-6" aria-hidden />
+                    {p.role === 'tenant' ? <KeyRound className="size-6" aria-hidden /> : <History className="size-6" aria-hidden />}
                   </span>
                 ) : (
                   <PassportRing value={p.passport.percent} caption />
@@ -170,7 +170,9 @@ function PropertyCardStatus({
       {(p.role !== "owner" || p.memberCount > 1) && (
         <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800">
           <Users className="size-3" aria-hidden />
-          {p.role !== "owner"
+          {p.role === "tenant"
+            ? "Você mora de aluguel"
+            : p.role !== "owner"
             ? "Compartilhado com você"
             : `Compartilhado · ${p.memberCount} pessoas`}
         </p>
@@ -203,7 +205,7 @@ function PropertyCardStatus({
         )}
       </p>
       <p className="mt-2">
-        <UpToDateChip stats={p.stats} />
+        {p.role !== 'tenant' && <UpToDateChip stats={p.stats} />}
       </p>
     </>
   );

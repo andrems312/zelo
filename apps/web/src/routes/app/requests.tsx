@@ -20,7 +20,7 @@ export function RequestsPage() {
   const properties = useQuery(propertiesQuery);
   const list = useQuery(allIssuesQuery(propertyId || undefined));
   const multiple = (properties.data?.length ?? 0) > 1;
-  const canCreate = properties.data?.some((p) => can(p.role, 'issues.edit')) ?? false;
+  const canCreate = properties.data?.some((p) => can(p.role, 'issues.edit') || can(p.role, 'issues.report')) ?? false;
 
   return (
     <>

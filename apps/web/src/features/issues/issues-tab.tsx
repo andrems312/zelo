@@ -9,7 +9,7 @@ import { issuesQuery } from './queries';
 import { IssueList } from './ui';
 
 /** Solicitações do imóvel: as mesmas da área Solicitações, só deste imóvel. */
-export function IssuesTab({ propertyId, canEdit }: { propertyId: string; canEdit: boolean }) {
+export function IssuesTab({ propertyId, canEdit }: { propertyId: string; /** Pode abrir solicitações (o inquilino também). */ canEdit: boolean }) {
   const list = useQuery(issuesQuery(propertyId));
   const [creating, setCreating] = useState<IssueKind | null>(null);
 

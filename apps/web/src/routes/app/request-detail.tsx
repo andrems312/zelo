@@ -93,6 +93,8 @@ export function RequestDetailPage() {
 
   const issue = query.data;
   const canEdit = property.data ? can(property.data.role, 'issues.edit') : false;
+  // Quem abriu (o inquilino) acompanha: anota e junta fotos, sem orçamento nem mudança de situação.
+  const canFollow = canEdit || (property.data ? can(property.data.role, 'issues.report') : false);
   const active = isActiveIssue(issue.status);
   const today = todayIn();
 
@@ -161,7 +163,9 @@ export function RequestDetailPage() {
           </dl>
         </Card>
 
-        <QuotesSection issue={issue} canEdit={canEdit && active} onAdd={() => setDialog('quote')} />
+        {property.data && can(property.data.role, 'issues.view') && (
+          <QuotesSection issue={issue} canEdit={canEdit && active} onAdd={() => setDialog('quote')} />
+        )}
 
         <Card>
           <CardHeader
@@ -169,15 +173,15 @@ export function RequestDetailPage() {
             description="Fotos do problema, orçamentos em PDF, conversas salvas. Ficam só aqui na solicitação."
           />
           <div className="space-y-4 px-5 py-4 sm:px-6">
-            {issue.attachments.length === 0 && !canEdit && <p className="text-sm text-stone-500">Nenhum arquivo.</p>}
+            {issue.attachments.length === 0 && !canFollow && <p className="text-sm text-stone-500">Nenhum arquivo.</p>}
             <AttachmentGallery attachments={issue.attachments} canDelete={canEdit} />
-            {canEdit && (
+            {canFollow && (
               <InstantUpload propertyId={issue.propertyId} target={{ issueId: issue.id }} existingCount={issue.attachments.length} />
             )}
           </div>
         </Card>
 
-        <Timeline issue={issue} canEdit={canEdit} />
+        <Timeline issue={issue} canEdit={canFollow} />
       </div>
 
       <IssueFormDialog open={dialog === 'edit'} onClose={() => setDialog(null)} issue={issue} />

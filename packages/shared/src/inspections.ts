@@ -161,7 +161,10 @@ export interface ComparisonRow {
   label: string;
   before: InspectionItem | null;
   after: InspectionItem | null;
-  /** O estado piorou da entrada para a saída. */
+  /**
+   * O estado piorou da entrada para a saída. De novo para bom é desgaste natural, não piora:
+   * conta quando o item chega a regular ou pior.
+   */
   worse: boolean;
 }
 
@@ -177,7 +180,7 @@ export function compareInspections(before: readonly InspectionItem[], after: rea
       label: (b ?? a)!.label,
       before: b,
       after: a,
-      worse: rb !== null && ra !== null && ra > rb,
+      worse: rb !== null && ra !== null && ra > rb && ra >= CONDITION_RANK.fair!,
     };
   };
   for (const b of [...before].sort((x, y) => x.position - y.position)) {
