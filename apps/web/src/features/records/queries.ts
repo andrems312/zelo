@@ -147,7 +147,8 @@ export type UploadTarget =
   | { documentId: string }
   | { issueId: string }
   | { renovationId: string; stage: 'before' | 'during' | 'after' }
-  | { inspectionItemId: string };
+  | { inspectionItemId: string }
+  | { expenseId: string };
 
 export function uploadAttachment(
   propertyId: string,
@@ -167,7 +168,9 @@ export function uploadAttachment(
             ? `renovationId=${target.renovationId}&stage=${target.stage}`
             : 'inspectionItemId' in target
               ? `inspectionItemId=${target.inspectionItemId}`
-              : `equipmentId=${target.equipmentId}`;
+              : 'expenseId' in target
+                ? `expenseId=${target.expenseId}`
+                : `equipmentId=${target.equipmentId}`;
   return uploadFile<{ attachment: Attachment }>(`/properties/${propertyId}/attachments?${query}`, blob, name, onProgress).then(
     (r) => r.attachment,
   );

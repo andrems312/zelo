@@ -21,7 +21,7 @@ import { requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { currentAuth, requireAuth } from '../../plugins/auth';
-import { currentPeriodExpense, toExpense } from '../finance/service';
+import { currentPeriodExpense, enqueueExpenseFiles, expenseFiles, toExpense } from '../finance/service';
 import { resolveProvider, toAttachment } from '../records/service';
 import { loadRenovations, renovationRecordText } from './service';
 
@@ -111,7 +111,8 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
         )
         .orderBy(asc(attachments.createdAt)),
     ]);
-    return { ...base, payments: payments.map((e) => toExpense(e, today)), attachments: files.map(toAttachment) };
+    const paymentFiles = await expenseFiles(db, payments.map((e) => e.id));
+    return { ...base, payments: payments.map((e) => toExpense(e, today, paymentFiles)), attachments: files.map(toAttachment) };
   }
 
   app.get('/properties/:id/renovations', { schema: { params: idParams } }, async (req) => {
@@ -325,6 +326,7 @@ export const renovationRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     await deleteWithFiles(db, storage, 'renovation_deleted', async (tx) => {
       const files = await tx.select({ key: attachments.storageKey }).from(attachments).where(eq(attachments.renovationId, item.id));
+      await enqueueExpenseFiles(tx, and(eq(expenses.renovationId, item.id), isNull(expenses.paidOn)));
       await tx.delete(expenses).where(and(eq(expenses.renovationId, item.id), isNull(expenses.paidOn)));
       await tx.delete(renovations).where(eq(renovations.id, item.id));
       return { files: fileTargets(files.map((f) => f.key)), result: null };

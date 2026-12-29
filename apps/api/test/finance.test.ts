@@ -4,6 +4,7 @@ import { runReminderScan } from '../src/modules/notifications/reminders';
 import { setupTestApp, tokenFromEmail, validUser } from './helpers';
 
 const t = setupTestApp();
+const PDF = new TextEncoder().encode('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
 const today = todayIn('America/Sao_Paulo');
 const year = Number(today.slice(0, 4));
 type Client = Awaited<ReturnType<typeof t.client>>;
@@ -336,6 +337,38 @@ describe('financeiro: acesso, avisos e venda', () => {
     const csv = (await buyer.get(`/api/properties/${propertyId}/finance/export.csv`)).body;
     expect(csv).toContain('Troca do sifão');
     expect(csv).not.toContain('IPTU');
+  });
+
+  it('comprovante da despesa: entra na lista, só quem mexe no financeiro envia, sai com a despesa e fica com a vendedora', async () => {
+    const { owner, propertyId } = await setup();
+    const viewer = await member(owner, propertyId, 'leitor@exemplo.com', 'viewer');
+    const iptu = await addExpense(owner, propertyId, { title: 'IPTU', category: 'tax', amountCents: 120000, dueOn: today, paidOn: today });
+    const up = (c: Client, id: string) => c.upload(`/api/properties/${propertyId}/attachments?expenseId=${id}`, PDF, 'guia-iptu.pdf');
+
+    const sent = await up(owner, iptu.id);
+    expect(sent.statusCode, sent.body).toBe(201);
+    const fileId = sent.json().attachment.id as string;
+    expect((await up(viewer, iptu.id)).statusCode).toBe(403);
+    const listed = (await expensesOf(viewer, propertyId)).find((e) => e.id === iptu.id)!;
+    expect(listed.attachments.map((a) => a.filename)).toEqual(['guia-iptu.pdf']);
+    expect((await viewer.get(`/api/attachments/${fileId}`)).statusCode).toBe(200);
+
+    // Excluir a despesa leva o comprovante junto (linha e arquivo).
+    const luz = await addExpense(owner, propertyId, { title: 'Luz', category: 'utilities', amountCents: 9000, dueOn: today, paidOn: today });
+    const luzFile = (await up(owner, luz.id)).json().attachment.id as string;
+    const [row] = await t.sql`select storage_key from attachments where id = ${luzFile}`;
+    expect((await owner.delete(`/api/expenses/${luz.id}`)).statusCode).toBe(204);
+    expect((await owner.get(`/api/attachments/${luzFile}`)).statusCode).toBe(404);
+    expect(await t.storage.hash(row!.storage_key)).toBeNull();
+
+    // Na venda, as despesas da vendedora (e os comprovantes) não passam ao comprador.
+    t.mailer.outbox.length = 0;
+    await owner.post(`/api/properties/${propertyId}/transfer`, { email: 'comprador@exemplo.com', keepAccess: false });
+    const token = tokenFromEmail(t.mailer.outbox[0]!.text);
+    const buyer = await account('comprador@exemplo.com');
+    expect((await buyer.post('/api/invites/accept', { token, confirmTransfer: true })).statusCode).toBe(200);
+    expect((await buyer.get(`/api/attachments/${fileId}`)).statusCode).toBe(404);
+    expect((await up(buyer, iptu.id)).statusCode).toBe(403);
   });
 
   it('exporta serviços e despesas numa planilha só, com origem e situação', async () => {

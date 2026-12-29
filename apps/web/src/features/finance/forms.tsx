@@ -6,6 +6,7 @@ import {
   formatMoney,
   isoDateSchema,
   todayIn,
+  type Attachment,
   type Expense,
   type ExpenseCategory,
   type FinanceCategory,
@@ -19,6 +20,7 @@ import { Checkbox, Field, SelectField, TextareaField } from '@/components/ui/fie
 import { Alert } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { formatIsoDate } from '@/features/properties/ui';
+import { AttachmentGallery, InstantUpload } from '@/features/records/attachments';
 import { centsToText, moneyText } from '@/features/records/fields';
 import { errorMessage } from '@/lib/api';
 import { useForm } from '@/lib/use-form';
@@ -84,7 +86,17 @@ const expenseForm = z.object({
   notes: z.string().max(500, 'Observação longa demais.').optional(),
 });
 
-export function ExpenseDialog({ propertyId, expense, onClose }: { propertyId: string; expense?: Expense; onClose: () => void }) {
+export function ExpenseDialog({
+  propertyId,
+  expense,
+  attachments,
+  onClose,
+}: {
+  propertyId: string;
+  expense?: Expense;
+  attachments?: Attachment[];
+  onClose: () => void;
+}) {
   const toast = useToast();
   const today = todayIn();
   const save = useSaveExpense(propertyId, expense?.id);
@@ -144,6 +156,20 @@ export function ExpenseDialog({ propertyId, expense, onClose }: { propertyId: st
           <Field label="Vence em" type="date" hint="Avisamos 3 dias antes e, se atrasar, de novo." {...form.field('dueOn')} />
         )}
         <TextareaField label="Observações (opcional)" rows={2} {...form.field('notes')} />
+        {expense && (
+          <section className="space-y-2" aria-labelledby="expense-files">
+            <h3 id="expense-files" className="text-sm font-medium text-stone-800">
+              Comprovantes
+            </h3>
+            <AttachmentGallery attachments={attachments ?? expense.attachments} canDelete />
+            <InstantUpload
+              propertyId={propertyId}
+              target={{ expenseId: expense.id }}
+              existingCount={(attachments ?? expense.attachments).length}
+              hint="Boleto pago, nota ou recibo: ajuda no imposto de renda."
+            />
+          </section>
+        )}
         <Actions
           onCancel={onClose}
           submitting={form.submitting}

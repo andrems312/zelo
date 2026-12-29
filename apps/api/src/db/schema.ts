@@ -514,6 +514,8 @@ export const attachments = pgTable(
     stage: text(),
     /** Foto de um item de vistoria. */
     inspectionItemId: uuid().references((): AnyPgColumn => inspectionItems.id, { onDelete: 'cascade' }),
+    /** Comprovante de uma despesa (boleto pago, nota, recibo). Fica com o dinheiro: some na venda. */
+    expenseId: uuid().references((): AnyPgColumn => expenses.id, { onDelete: 'cascade' }),
     filename: text().notNull(),
     mimeType: text().notNull(),
     sizeBytes: integer().notNull(),
@@ -536,9 +538,10 @@ export const attachments = pgTable(
     index('attachments_issue_idx').on(t.issueId),
     index('attachments_renovation_idx').on(t.renovationId),
     index('attachments_inspection_item_idx').on(t.inspectionItemId),
+    index('attachments_expense_idx').on(t.expenseId),
     check(
       'attachments_single_owner',
-      sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}, ${t.issueId}, ${t.renovationId}, ${t.inspectionItemId}) = 1`,
+      sql`num_nonnulls(${t.recordId}, ${t.equipmentId}, ${t.documentId}, ${t.issueId}, ${t.renovationId}, ${t.inspectionItemId}, ${t.expenseId}) = 1`,
     ),
   ],
 );

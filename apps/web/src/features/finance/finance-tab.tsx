@@ -170,7 +170,14 @@ export function FinanceTab({ propertyId, canEdit }: { propertyId: string; canEdi
       <ServiceAnalysis propertyId={propertyId} year={year} />
 
       {modal?.kind === 'expense' && (
-        <ExpenseDialog key={modal.expense?.id ?? 'new'} propertyId={propertyId} expense={modal.expense} onClose={() => setModal(null)} />
+        <ExpenseDialog
+          key={modal.expense?.id ?? 'new'}
+          propertyId={propertyId}
+          expense={modal.expense}
+          // Os comprovantes mudam com a janela aberta: lê a versão atual da despesa.
+          attachments={modal.expense && (byId.get(modal.expense.id) ?? o.bills.find((b) => b.id === modal.expense!.id) ?? modal.expense).attachments}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal?.kind === 'pay' && <PayDialog key={modal.expense.id} expense={modal.expense} onClose={() => setModal(null)} />}
       {modal?.kind === 'recurring' && (

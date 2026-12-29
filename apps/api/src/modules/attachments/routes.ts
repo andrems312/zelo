@@ -14,7 +14,8 @@ import {
   type Permission,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { attachments, equipment, inspectionItems, inspections, issues, leases, renovations, serviceRecords } from '../../db/schema';
+import { attachments, equipment, expenses, inspectionItems, inspections, issues, leases, renovations, serviceRecords } from '../../db/schema';
+import { currentPeriodExpense } from '../finance/service';
 import { assertWithinUndoWindow, logDocumentEvent, requireOpenDocument } from '../documents/routes';
 import { requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
@@ -46,12 +47,15 @@ type Target = {
   issueId?: string | null;
   renovationId?: string | null;
   inspectionItemId?: string | null;
+  expenseId?: string | null;
 };
 
 /**
  * O arquivo segue a permissão do item a que pertence: quem não vê os serviços não abre a nota
  * de um serviço, mesmo tendo o id. O inquilino alcança só as fotos das solicitações que abriu,
  * os arquivos dos equipamentos (o manual) e, para ver, as fotos das vistorias do contrato dele.
+ * O comprovante de uma despesa segue o financeiro, e só no período do dono atual: depois de uma
+ * venda, os da vendedora ficam com ela, como as próprias despesas.
  */
 async function canReach(db: Db, role: MemberRole, userId: string, t: Target, mode: 'view' | 'edit'): Promise<boolean> {
   const need = (area: 'records' | 'equipment' | 'documents' | 'renovations') => can(role, `${area}.${mode}` as Permission);
@@ -59,6 +63,10 @@ async function canReach(db: Db, role: MemberRole, userId: string, t: Target, mod
   if (t.equipmentId) return need('equipment');
   if (t.documentId) return need('documents');
   if (t.renovationId) return need('renovations');
+  if (t.expenseId) {
+    if (!can(role, `finance.${mode}` as Permission)) return false;
+    return (await db.$count(expenses, and(eq(expenses.id, t.expenseId), currentPeriodExpense))) > 0;
+  }
   if (t.issueId) {
     if (can(role, `issues.${mode}` as Permission)) return true;
     if (!can(role, 'issues.report')) return false;
@@ -101,11 +109,12 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
             issueId: z.uuid().optional(),
             renovationId: z.uuid().optional(),
             inspectionItemId: z.uuid().optional(),
+            expenseId: z.uuid().optional(),
             /** Etapa da foto de reforma (antes, durante, depois). */
             stage: photoStageSchema.optional(),
           })
-          .refine((q) => [q.recordId, q.equipmentId, q.documentId, q.issueId, q.renovationId, q.inspectionItemId].filter(Boolean).length === 1, {
-            error: 'Informe o registro, o equipamento, o documento, a solicitação, a reforma ou o item da vistoria.',
+          .refine((q) => [q.recordId, q.equipmentId, q.documentId, q.issueId, q.renovationId, q.inspectionItemId, q.expenseId].filter(Boolean).length === 1, {
+            error: 'Informe o registro, o equipamento, o documento, a solicitação, a reforma, o item da vistoria ou a despesa.',
           }),
       },
       config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
@@ -114,7 +123,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
       const { user } = currentAuth(req);
       const propertyId = req.params.id;
       const member = await requirePermission(db, user.id, propertyId, 'files.edit');
-      const { recordId, equipmentId, documentId, issueId, renovationId, inspectionItemId, stage } = req.query;
+      const { recordId, equipmentId, documentId, issueId, renovationId, inspectionItemId, expenseId, stage } = req.query;
       if (!(await canReach(db, member.role, user.id, req.query, 'edit'))) {
         throw errors.forbidden('Você não pode juntar arquivos a este item.');
       }
@@ -143,6 +152,9 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
         if (renovation.status === 'done') {
           throw new AppError('CONFLICT', 'A reforma já foi concluída. Junte o arquivo ao serviço dela no Histórico.');
         }
+      } else if (expenseId) {
+        const found = await db.$count(expenses, and(eq(expenses.id, expenseId), eq(expenses.propertyId, propertyId)));
+        if (!found) throw errors.notFound('Despesa não encontrada.');
       } else if (inspectionItemId) {
         const [found] = await db
           .select({ status: inspections.status })
@@ -169,7 +181,9 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
               ? eq(attachments.renovationId, renovationId)
               : inspectionItemId
                 ? eq(attachments.inspectionItemId, inspectionItemId)
-                : eq(attachments.equipmentId, equipmentId!);
+                : expenseId
+                  ? eq(attachments.expenseId, expenseId)
+                  : eq(attachments.equipmentId, equipmentId!);
       if ((await db.$count(attachments, owner)) >= MAX_ATTACHMENTS_PER_ITEM) {
         throw new AppError('VALIDATION_ERROR', `Cada item aceita até ${MAX_ATTACHMENTS_PER_ITEM} arquivos.`);
       }
@@ -234,6 +248,7 @@ export const attachmentRoutes: FastifyPluginAsyncZod = async (app) => {
               issueId: issueId ?? null,
               renovationId: renovationId ?? null,
               inspectionItemId: inspectionItemId ?? null,
+              expenseId: expenseId ?? null,
               stage: renovationId ? (stage ?? 'during') : null,
               filename: cleanFilename(file.filename, mimeType),
               mimeType,

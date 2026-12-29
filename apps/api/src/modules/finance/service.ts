@@ -9,6 +9,7 @@ import {
   FINANCE_CATEGORIES,
   monthOf,
   recurrenceDates,
+  type Attachment,
   type Category,
   type Expense,
   type ExpenseCategory,
@@ -24,6 +25,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
+  attachments,
   budgets,
   expenses,
   incomes,
@@ -38,9 +40,33 @@ import {
   type RecurringExpenseRow,
 } from '../../db/schema';
 import { fromPreviousOwnerSql } from '../../lib/access';
+import { enqueueStorageDeletion, fileTargets } from '../../lib/storage-deletions';
+import { toAttachment } from '../records/service';
 import { currentIncome } from '../insurance/service';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/**
+ * Antes de apagar despesas: põe na fila de exclusão os comprovantes delas. O banco apaga as
+ * linhas dos anexos em cascata; os arquivos saem do armazenamento pelo job de limpeza.
+ */
+export async function enqueueExpenseFiles(tx: Executor, where: SQL | undefined) {
+  const files = await tx
+    .select({ key: attachments.storageKey })
+    .from(attachments)
+    .innerJoin(expenses, eq(expenses.id, attachments.expenseId))
+    .where(where);
+  await enqueueStorageDeletion(tx, fileTargets(files.map((f) => f.key)), 'expense_deleted');
+}
+
+/** Os comprovantes de cada despesa, para a lista. */
+export async function expenseFiles(db: Executor, ids: string[]): Promise<Map<string, Attachment[]>> {
+  const map = new Map<string, Attachment[]>();
+  if (!ids.length) return map;
+  const rows = await db.select().from(attachments).where(inArray(attachments.expenseId, ids)).orderBy(asc(attachments.createdAt));
+  for (const r of rows) map.set(r.expenseId!, [...(map.get(r.expenseId!) ?? []), toAttachment(r)]);
+  return map;
+}
 
 /**
  * Despesas do proprietário atual. As de um dono anterior (pagas antes da venda) não aparecem
@@ -48,7 +74,7 @@ type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
  */
 export const currentPeriodExpense = not(fromPreviousOwnerSql(expenses.propertyId, expenses.createdAt));
 
-export function toExpense(e: ExpenseRow, today: IsoDate): Expense {
+export function toExpense(e: ExpenseRow, today: IsoDate, files: Map<string, Attachment[]> = new Map()): Expense {
   return {
     id: e.id,
     propertyId: e.propertyId,
@@ -63,6 +89,7 @@ export function toExpense(e: ExpenseRow, today: IsoDate): Expense {
     policyId: e.policyId,
     notes: e.notes,
     origin: e.origin as DataOrigin,
+    attachments: files.get(e.id) ?? [],
     createdAt: e.createdAt.toISOString(),
   };
 }
@@ -136,6 +163,7 @@ export async function materializeBills(db: Executor, today: IsoDate, propertyId?
  * orçamentos saem; as despesas pagas ficam, mas só no período dele (o comprador não as vê).
  */
 export async function closeFinanceForTransfer(tx: Executor, propertyId: string) {
+  await enqueueExpenseFiles(tx, and(eq(expenses.propertyId, propertyId), isNull(expenses.paidOn)));
   await tx.delete(expenses).where(and(eq(expenses.propertyId, propertyId), isNull(expenses.paidOn)));
   await tx.delete(recurringExpenses).where(eq(recurringExpenses.propertyId, propertyId));
   await tx.delete(budgets).where(eq(budgets.propertyId, propertyId));
@@ -240,6 +268,7 @@ export async function financeOverview(db: Db, propertyId: string, year: number, 
     .where(and(visible, isNull(expenses.paidOn), lte(expenses.dueOn, addDays(today, BILL_HORIZON_DAYS))))
     .orderBy(asc(expenses.dueOn), asc(expenses.title))
     .limit(200);
+  const billFiles = await expenseFiles(db, billRows.map((e) => e.id));
 
   // Últimos 12 meses, terminando no mês atual.
   const thisMonth = `${monthOf(today)}-01`;
@@ -372,7 +401,7 @@ export async function financeOverview(db: Db, propertyId: string, year: number, 
       netCents: totalSpent - (received?.cents ?? 0),
     },
     byCategory,
-    bills: billRows.map((e) => toExpense(e, today)),
+    bills: billRows.map((e) => toExpense(e, today, billFiles)),
     history,
     forecast,
     forecastItems: items.slice(0, MAX_FORECAST_ITEMS),

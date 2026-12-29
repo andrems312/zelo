@@ -14,12 +14,22 @@ import {
   updateRecurringInput,
   type Permission,
 } from '@zelo/shared';
-import { budgets, expenses, recurringExpenses } from '../../db/schema';
+import { attachments, budgets, expenses, recurringExpenses } from '../../db/schema';
+import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { ownershipSince, requireItemPermission, requirePermission } from '../../lib/access';
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { dismissNotices } from '../notifications/dismiss';
-import { currentPeriodExpense, financeOverview, materializeBills, nextDueByRule, toExpense, toRecurring } from './service';
+import {
+  currentPeriodExpense,
+  enqueueExpenseFiles,
+  expenseFiles,
+  financeOverview,
+  materializeBills,
+  nextDueByRule,
+  toExpense,
+  toRecurring,
+} from './service';
 
 const idParams = z.object({ id: z.uuid() });
 const yearQuery = z.object({ year: z.coerce.number().int().min(2000).max(2100).optional() });
@@ -40,7 +50,7 @@ function assertEndsAfter(firstDueOn: string, endsOn: string | null | undefined) 
 
 /** Contas, despesas, recorrências, orçamento e o panorama financeiro do imóvel. */
 export const expenseRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { db } = app;
+  const { db, storage } = app;
   app.addHook('onRequest', requireAuth);
 
   /** Uma despesa do período de um dono anterior não existe para quem comprou. */
@@ -115,7 +125,7 @@ export const expenseRoutes: FastifyPluginAsyncZod = async (app) => {
       .where(eq(expenses.id, item.id))
       .returning();
     if (row!.paidOn || row!.dueOn !== item.dueOn) await dismissBill(item.id);
-    return { expense: toExpense(row!, today) };
+    return { expense: toExpense(row!, today, await expenseFiles(db, [row!.id])) };
   });
 
   app.post('/expenses/:id/pay', { schema: { params: idParams, body: payExpenseInput } }, async (req) => {
@@ -131,7 +141,7 @@ export const expenseRoutes: FastifyPluginAsyncZod = async (app) => {
       .returning();
     if (!row) throw new AppError('CONFLICT', 'Esta conta já está paga.');
     await dismissBill(item.id);
-    return { expense: toExpense(row, today) };
+    return { expense: toExpense(row, today, await expenseFiles(db, [row.id])) };
   });
 
   /** Desfaz um pagamento marcado por engano: volta a ser conta a pagar. */
@@ -139,13 +149,17 @@ export const expenseRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const item = await requireExpense(user.id, req.params.id, 'finance.edit');
     const [row] = await db.update(expenses).set({ paidOn: null, updatedAt: new Date() }).where(eq(expenses.id, item.id)).returning();
-    return { expense: toExpense(row!, todayIn(user.timezone)) };
+    return { expense: toExpense(row!, todayIn(user.timezone), await expenseFiles(db, [row!.id])) };
   });
 
   app.delete('/expenses/:id', { schema: { params: idParams } }, async (req, reply) => {
     const { user } = currentAuth(req);
     const item = await requireExpense(user.id, req.params.id, 'finance.edit');
-    await db.delete(expenses).where(eq(expenses.id, item.id));
+    await deleteWithFiles(db, storage, 'expense_deleted', async (tx) => {
+      const files = await tx.select({ key: attachments.storageKey }).from(attachments).where(eq(attachments.expenseId, item.id));
+      await tx.delete(expenses).where(eq(expenses.id, item.id));
+      return { files: fileTargets(files.map((f) => f.key)), result: null };
+    });
     return reply.status(204).send();
   });
 
@@ -221,6 +235,7 @@ export const expenseRoutes: FastifyPluginAsyncZod = async (app) => {
         .set({ ...b, ...(scheduleChanged && { materializedUntil: addDays(today, -1) }), updatedAt: new Date() })
         .where(eq(recurringExpenses.id, rule.id));
       if (scheduleChanged) {
+        await enqueueExpenseFiles(tx, upcoming);
         await tx.delete(expenses).where(upcoming);
       } else if (b.amountCents !== undefined || b.title !== undefined || b.category !== undefined) {
         await tx
@@ -243,6 +258,7 @@ export const expenseRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const rule = await requireRule(user.id, req.params.id, 'finance.edit');
     await db.transaction(async (tx) => {
+      await enqueueExpenseFiles(tx, and(eq(expenses.recurringId, rule.id), isNull(expenses.paidOn)));
       await tx.delete(expenses).where(and(eq(expenses.recurringId, rule.id), isNull(expenses.paidOn)));
       await tx.delete(recurringExpenses).where(eq(recurringExpenses.id, rule.id));
     });
@@ -296,6 +312,7 @@ export const expenseRoutes: FastifyPluginAsyncZod = async (app) => {
       )
       .orderBy(sql`coalesce(${expenses.paidOn}, ${expenses.dueOn}) desc`)
       .limit(2000);
-    return { expenses: rows.map((e) => toExpense(e, today)) };
+    const files = await expenseFiles(db, rows.map((e) => e.id));
+    return { expenses: rows.map((e) => toExpense(e, today, files)) };
   });
 };

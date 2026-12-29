@@ -573,7 +573,19 @@ export const importRoutes: FastifyPluginAsyncZod = async (app) => {
           let removed = 0;
           let reason = '';
           if (target === 'expense') {
-            removed = (await tx.delete(expenses).where(and(eq(expenses.id, id), eq(expenses.importBatchId, batch.id))).returning({ id: expenses.id })).length;
+            // Com comprovante juntado depois, a despesa já não é só o que veio da planilha: fica.
+            removed = (
+              await tx
+                .delete(expenses)
+                .where(
+                  and(
+                    eq(expenses.id, id),
+                    eq(expenses.importBatchId, batch.id),
+                    sql`not exists (select 1 from attachments a where a.expense_id = expenses.id)`,
+                  ),
+                )
+                .returning({ id: expenses.id })
+            ).length;
             reason = 'já foi alterado';
           } else if (target === 'record') {
             removed = (

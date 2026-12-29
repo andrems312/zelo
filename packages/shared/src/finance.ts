@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { addMonths, type IsoDate } from './dates';
 import { costCentsSchema, isoDateSchema, optionalText, patchSchema } from './properties';
 import type { DataOrigin } from './imports';
-import type { RecordKind } from './records';
+import type { Attachment, RecordKind } from './records';
 
 /**
  * Financeiro do imóvel. Uma regra evita contar o mesmo dinheiro duas vezes: manutenção, conserto
@@ -132,6 +132,8 @@ export interface Expense {
   notes: string | null;
   /** De onde veio: cadastrado à mão, importado de nota ou planilha, ou sugerido pela IA. */
   origin: DataOrigin;
+  /** Comprovantes (boleto pago, nota, recibo). Saem com a despesa e não passam ao comprador. */
+  attachments: Attachment[];
   createdAt: string;
 }
 
