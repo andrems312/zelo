@@ -5,10 +5,11 @@ import {
   NOTIFIED_ISSUE_ACTIONS,
   todayIn,
   unitName,
+  RESIDENT_NOTIFIED_ACTIONS,
   type IssueEventAction,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { buildingUnits, issues, notifications, propertyMembers, users } from '../../db/schema';
+import { buildingUnits, issues, notifications, properties, propertyMembers, users } from '../../db/schema';
 import { activeMember, issueVisibleSql, roleCanSql } from '../../lib/access';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -148,8 +149,12 @@ export async function notifyIssueEvent(
   });
   if (!issue) return;
   const unit = issue.buildingUnitId
-    ? await db.query.buildingUnits.findFirst({ where: eq(buildingUnits.id, issue.buildingUnitId), columns: { label: true, block: true } })
+    ? await db.query.buildingUnits.findFirst({
+        where: eq(buildingUnits.id, issue.buildingUnitId),
+        columns: { label: true, block: true, unitPropertyId: true },
+      })
     : undefined;
+  if (unit) await notifyResidentAuthor(db, e, { ...issue, unitPropertyId: unit.unitPropertyId });
   const actor = e.actorId
     ? await db.query.users.findFirst({ where: eq(users.id, e.actorId), columns: { name: true } })
     : undefined;
@@ -193,5 +198,55 @@ export async function notifyIssueEvent(
         data,
       })),
     )
+    .onConflictDoNothing();
+}
+
+/**
+ * O morador que abriu a solicitação pelo painel não é membro do edifício: recebe um aviso
+ * próprio, no imóvel da unidade, quando a gestão inicia, conclui, cancela ou reabre. Sem os
+ * comentários internos, o motivo nem o nome de quem mexeu. Só enquanto a unidade segue ligada,
+ * a pessoa segue vendo o painel e deixou ligadas as novidades do edifício.
+ */
+async function notifyResidentAuthor(
+  db: Executor,
+  e: { issueId: string; eventId: string; actorId: string | null; action: IssueEventAction; data: Record<string, unknown> | null },
+  issue: { propertyId: string; createdById: string | null; unitPropertyId: string | null },
+) {
+  if (!(RESIDENT_NOTIFIED_ACTIONS as readonly string[]).includes(e.action)) return;
+  if (!issue.createdById || !issue.unitPropertyId || issue.createdById === e.actorId) return;
+  const [author] = await db
+    .select({ timezone: users.timezone })
+    .from(propertyMembers)
+    .innerJoin(users, eq(users.id, propertyMembers.userId))
+    .where(
+      and(
+        eq(propertyMembers.propertyId, issue.unitPropertyId),
+        eq(propertyMembers.userId, issue.createdById),
+        activeMember(),
+        roleCanSql(propertyMembers.role, 'building.view'),
+        eq(users.buildingNotices, true),
+        // Quem também é da gestão já recebe o aviso do edifício.
+        sql`not exists (select 1 from ${propertyMembers} g where g.property_id = ${issue.propertyId} and g.user_id = ${issue.createdById})`,
+      ),
+    )
+    .limit(1);
+  if (!author) return;
+  const building = await db.query.properties.findFirst({ where: eq(properties.id, issue.propertyId), columns: { name: true } });
+  await db
+    .insert(notifications)
+    .values({
+      userId: issue.createdById,
+      propertyId: issue.unitPropertyId,
+      subjectId: e.eventId,
+      issueId: e.issueId,
+      kind: 'building_request_update',
+      dueDate: todayIn(author.timezone, new Date()),
+      data: {
+        action: e.action,
+        ...(e.action === 'status_changed' ? { to: e.data?.to } : {}),
+        buildingId: issue.propertyId,
+        buildingName: building?.name ?? null,
+      },
+    })
     .onConflictDoNothing();
 }

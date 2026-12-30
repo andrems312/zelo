@@ -430,7 +430,7 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
         // O aviso do edifício só vale enquanto a ligação e a liberação valem (e com a preferência).
         buildingNoticeVisibleSql(),
         or(
-          sql`${notifications.kind} not in ('building_document_shared', 'building_meeting_shared')`,
+          sql`${notifications.kind} not in ('building_document_shared', 'building_meeting_shared', 'building_request_update')`,
           eq(users.buildingNotices, true),
         ),
         // Documento arquivado antes do e-mail sair: o aviso perdeu o sentido.

@@ -189,12 +189,40 @@ O Zelo guarda o que foi decidido e onde está a ata. Ficam fora, de propósito:
 
 Se síndicos pedirem, o próximo passo natural é ligar uma deliberação a uma reforma ou solicitação, para mostrar o que já foi cumprido. Isso é acompanhamento, não deliberação.
 
+### Terceira etapa (implementada)
+
+- **Unidade nos avisos da gestão.** O aviso de solicitação (central e resumo diário) diz de que unidade veio. A solicitação nova de morador também entra no e-mail diário da gestão, para quem não fica olhando o painel; as outras atualizações de solicitação continuam só na central.
+- **Avisos aos moradores.** Há três tipos de aviso, na categoria "Edifício" da central e no resumo diário:
+  - um documento foi liberado aos moradores;
+  - uma assembleia foi liberada aos moradores;
+  - a solicitação que o morador abriu foi iniciada, concluída, cancelada ou reaberta.
+- **Quem recebe.** Pessoas das unidades ligadas que veem o painel (`building.view`: dono, gestão e leitor da unidade, e o inquilino). O profissional da unidade não recebe, nem quem liberou. O aviso fica no imóvel da unidade, porque é por ele que a central confere o acesso.
+- **Preferência.** "Novidades do edifício", em Configurações, desliga os avisos do edifício na central e no e-mail.
+- **Privacidade.** O aviso de andamento não leva os comentários internos da gestão, o motivo do cancelamento nem o nome de quem mexeu.
+- **Duplicidade.** Há um aviso por pessoa e por item, para sempre: esconder e liberar de novo não avisa outra vez. Enquanto o item está escondido, o aviso sai da central e do e-mail. Quando volta a ser liberado, o aviso volta como lido.
+- **Fim do acesso.** O aviso some quando a unidade é desligada, a pessoa perde o acesso ao painel, o item é arquivado ou o edifício vai para a lixeira. O filtro é `buildingNoticeVisibleSql`.
+- **Histórico da saúde.** A aba Saúde ganhou "Evolução", com uma linha por área e uma coluna por semana (26 semanas).
+  - Um job diário tira um retrato por semana, e a primeira consulta da semana também tira.
+  - O retrato tem chave única (edifício, segunda-feira) e nunca é atualizado.
+  - É calculado com a visão completa e no fuso padrão, para não depender de quem abriu a aba. Guarda a versão das regras (`HEALTH_RULES_VERSION`): mudar a regra não reescreve o passado.
+  - Guarda só situações e contagens, sem títulos, nomes ou unidades.
+  - Na leitura, cada papel vê só as áreas que já veria.
+- **Dossiê do próprio edifício (manifesto 7).**
+  - A saúde na emissão (situação, motivo e contagens de cada área) entra por padrão.
+  - As assembleias liberadas aos moradores (data, tipo, título, deliberações e se a ata está entre os documentos) entram só se a gestão marcar, porque deliberação é texto livre e pode citar pessoas.
+  - Ficam fora a lista de solicitações, a unidade de cada uma e as assembleias não liberadas.
+  - A página pública compara com o estado atual: a assembleia é marcada como alterada ou como retirada, quando foi apagada ou recolhida.
+  - Dossiês das versões anteriores abrem como antes.
+- **Síndico e inquilino.**
+  - Quem começa por um edifício tem primeiros passos de edifício: unidades, documento liberado, primeiro código usado, garantias e gestão convidada.
+  - Quem só mora de aluguel não vê mais os passos de dono.
+  - A tela inicial e a agenda dizem de que unidade veio cada solicitação.
+
 ### Limites que continuam
 
-- O dossiê do próprio edifício não inclui as assembleias nem a saúde. Ele segue o dossiê de qualquer imóvel.
-- Os avisos e e-mails de solicitação para a gestão não dizem a unidade; a tela diz.
-- O morador não é avisado quando a gestão libera um documento ou uma assembleia: ele vê ao abrir o painel.
-- A saúde não tem histórico (como estava no mês passado); é sempre o retrato de hoje.
+- Não há aviso de manutenção programada que afeta os moradores (falta d'água, elevador parado). É o próximo aviso natural.
+- O histórico da saúde começa no dia em que esta versão entrou: não há como reconstruir semanas anteriores com confiança. Na demo, as semanas anteriores são fictícias e só existem lá.
+- O retrato é semanal. Uma piora e uma melhora na mesma semana não aparecem.
 - Na demo, o inquilino (Júlia) mora num imóvel que não está ligado a um edifício: a aba Edifício dele só aparece nos testes.
 
 ## 7. O que precisa de validação
@@ -207,10 +235,11 @@ Se síndicos pedirem, o próximo passo natural é ligar uma deliberação a uma 
 | Se a troca de síndico precisa registrar a ata de eleição no Zelo | Advogado e síndicos profissionais |
 | Se liberar atas e deliberações aos moradores (e ao inquilino) pede cuidado com nomes de condôminos citados na ata | Advogado (LGPD e direito condominial) |
 | As regras de "atenção" e "prioridade" da saúde do edifício fazem sentido para síndicos | Síndicos e administradoras (pesquisa de uso) |
+| Se as deliberações de assembleia podem ir a um dossiê entregue a terceiros (comprador, seguradora, nova administradora) | Advogado (LGPD e direito condominial) |
 | Responsabilidades do síndico e do condômino pela manutenção (NBR 5674 e convenção) | Responsável técnico e convenção de cada condomínio |
 
 ## 8. Próximos passos sugeridos
 
-1. Avisos aos moradores: uma manutenção programada que afeta a unidade (falta d'água, elevador parado).
-2. Painel da administradora com todos os edifícios (hoje são a lista de imóveis).
+1. **Carteira da administradora (maior valor comercial).** Uma tela com todos os edifícios: a saúde de cada um, o que piorou na semana, os AVCB e laudos vencendo, as solicitações urgentes. A partir dela, um relatório mensal por edifício para o conselho, feito do histórico da saúde. Quem paga é quem cuida de dezenas de prédios, e o histórico confiável vira argumento na renovação do contrato.
+2. Avisos aos moradores de manutenção programada que afeta a unidade (falta d'água, elevador parado).
 3. Perguntas de validação com síndicos antes de rateio ou financeiro do condomínio.

@@ -124,10 +124,28 @@ export interface SessionInfo {
   lastSeenAt: string;
 }
 
-export type OnboardingStep = 'property' | 'email' | 'document' | 'record' | 'equipment' | 'share' | 'dossier';
+export type OnboardingStep =
+  | 'property'
+  | 'email'
+  | 'document'
+  | 'record'
+  | 'equipment'
+  | 'share'
+  | 'dossier'
+  | 'units'
+  | 'residentDocs'
+  | 'link'
+  | 'warranty';
 export const ONBOARDING_STEPS: OnboardingStep[] = ['property', 'email', 'document', 'record', 'equipment', 'share', 'dossier'];
+/** Para quem começa por um edifício (síndico ou administradora): o que faz o painel dos moradores funcionar. */
+export const BUILDING_ONBOARDING_STEPS: OnboardingStep[] = ['property', 'email', 'units', 'residentDocs', 'link', 'warranty', 'share'];
+/** `tenant`: só mora de aluguel (sem imóvel próprio); os passos de dono não se aplicam. */
+export type OnboardingTrack = 'home' | 'building' | 'tenant';
+export const onboardingSteps = (track: OnboardingTrack) => (track === 'building' ? BUILDING_ONBOARDING_STEPS : ONBOARDING_STEPS);
 
 export interface OnboardingStatus {
+  /** A trilha segue o primeiro imóvel da pessoa: casa ou apartamento, ou edifício. Ou inquilino sem imóvel próprio. */
+  track: OnboardingTrack;
   done: Record<OnboardingStep, boolean>;
   /** Primeiro imóvel da pessoa, para os atalhos de cada passo. */
   propertyId: string | null;

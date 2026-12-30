@@ -672,6 +672,7 @@ export const notificationKind = pgEnum('notification_kind', [
   'rent_overdue',
   'building_document_shared',
   'building_meeting_shared',
+  'building_request_update',
 ]);
 
 // ---------------------------------------------------------------------------

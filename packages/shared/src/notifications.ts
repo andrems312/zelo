@@ -22,6 +22,7 @@ export const NOTIFICATION_KINDS = [
   'rent_overdue',
   'building_document_shared',
   'building_meeting_shared',
+  'building_request_update',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -50,6 +51,7 @@ export const NOTIFICATION_KIND_CATEGORY: Record<NotificationKind, NotificationCa
   rent_overdue: 'finance',
   building_document_shared: 'building',
   building_meeting_shared: 'building',
+  building_request_update: 'building',
 };
 
 export function kindsOf(category: NotificationCategory): NotificationKind[] {
@@ -70,7 +72,11 @@ export const EMAIL_NOTIFICATION_KINDS = [
   // O edifício liberou algo aos moradores (só para quem deixou ligados os avisos do edifício).
   'building_document_shared',
   'building_meeting_shared',
+  'building_request_update',
 ] as const satisfies readonly NotificationKind[];
+
+/** O que a gestão faz na solicitação de um morador e avisa quem a abriu (sem os comentários). */
+export const RESIDENT_NOTIFIED_ACTIONS = ['status_changed', 'completed', 'canceled', 'reopened'] as const satisfies readonly IssueEventAction[];
 
 /** Antecedência do aviso de visita ou serviço marcado numa solicitação. */
 export const ISSUE_SCHEDULE_NOTICE_DAYS = 3;
@@ -200,6 +206,25 @@ export function describeNotification(
         detail: `${buildingOf(d)} compartilhou as deliberações${typeof d.heldOn === 'string' ? ` da assembleia de ${day(d.heldOn)}` : ''}. Veja na aba Edifício.`,
         urgent: false,
       };
+    case 'building_request_update':
+      return {
+        headline: residentRequestHeadline(d, n.title),
+        detail: `${buildingOf(d)} atualizou a solicitação que você abriu. Acompanhe na aba Edifício.`,
+        urgent: false,
+      };
+  }
+}
+
+function residentRequestHeadline(d: Record<string, unknown>, title: string) {
+  switch (d.action as IssueEventAction) {
+    case 'completed':
+      return `Concluída: "${title}"`;
+    case 'canceled':
+      return `Cancelada: "${title}"`;
+    case 'reopened':
+      return `Reaberta: "${title}"`;
+    default:
+      return `"${title}" está ${(ISSUE_STATUSES[d.to as IssueStatus] ?? 'em andamento').toLowerCase()}`;
   }
 }
 

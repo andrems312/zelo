@@ -300,6 +300,7 @@ function IssueRow({ issue, today, showProperty }: { issue: OpenIssueItem; today:
             )}
             {issue.providerName && <span className="truncate">{issue.providerName}</span>}
             {showProperty && <span className="truncate">{issue.propertyName}</span>}
+            {issue.unitName && <span className="whitespace-nowrap">de {issue.unitName}</span>}
           </span>
         </span>
         <span className="hidden shrink-0 items-center gap-0.5 text-sm font-semibold text-brand-700 sm:inline-flex">

@@ -245,7 +245,8 @@ describe('proteções gerais', () => {
 
     s = (await c.get('/api/onboarding')).json().onboarding;
     expect(s.propertyId).toBe(propertyId);
-    expect(s.done).toEqual({
+    expect(s.track).toBe('home');
+    expect(s.done).toMatchObject({
       property: true,
       email: true,
       document: false,

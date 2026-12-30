@@ -188,6 +188,7 @@ function IssueEntry({ issue, late, showProperty }: { issue: OpenIssueItem; late:
             {showProperty && `${issue.propertyName} · `}
             {late ? 'Solicitação: a data marcada passou' : 'Solicitação com data marcada'}
             {issue.providerName && ` · ${issue.providerName}`}
+            {issue.unitName && ` · de ${issue.unitName}`}
           </p>
         </div>
         <IssueStatusBadge status={issue.status} />

@@ -271,6 +271,8 @@ export interface OpenIssueItem {
   /** Valor do orçamento aprovado, quando há. */
   quoteCents: number | null;
   providerName: string | null;
+  /** Num edifício, a unidade de quem comunicou pelo painel. */
+  unitName: string | null;
 }
 
 export function isActiveIssue(status: IssueStatus): status is ActiveIssueStatus {

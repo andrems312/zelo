@@ -70,7 +70,8 @@ export interface DigestItem {
     | 'rent_overdue'
     | 'resident_request'
     | 'building_document_shared'
-    | 'building_meeting_shared';
+    | 'building_meeting_shared'
+    | 'building_request_update';
   /** Complemento da linha (a unidade de quem abriu, o edifício que liberou). */
   detail?: string;
 }
@@ -93,6 +94,7 @@ const VERB: Record<DigestItem['kind'], string> = {
   resident_request: 'aberta em',
   building_document_shared: 'liberado em',
   building_meeting_shared: 'compartilhada em',
+  building_request_update: 'atualizada em',
 };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -108,6 +110,7 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
   const rents = items.filter((i) => i.kind === 'rent_overdue');
   const requests = items.filter((i) => i.kind === 'resident_request');
   const shared = items.filter((i) => i.kind === 'building_document_shared' || i.kind === 'building_meeting_shared');
+  const mine = items.filter((i) => i.kind === 'building_request_update');
   const subject =
     overdue.length > 0
       ? `${plural(overdue.length, 'manutenção atrasada', 'manutenções atrasadas')} no seu imóvel`
@@ -123,7 +126,9 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
                 ? `${plural(rents.length, 'aluguel a confirmar', 'aluguéis a confirmar')}`
                 : requests.length > 0
                   ? `${plural(requests.length, 'solicitação nova de morador', 'solicitações novas de moradores')}`
-                  : warranties.length > 0
+                  : mine.length > 0
+                    ? `${plural(mine.length, 'solicitação sua ao edifício foi atualizada', 'solicitações suas ao edifício foram atualizadas')}`
+                    : warranties.length > 0
                     ? `${plural(warranties.length, 'garantia está acabando', 'garantias estão acabando')}`
                     : `Novidades do edifício: ${plural(shared.length, 'item liberado', 'itens liberados')} aos moradores`;
 
@@ -142,6 +147,7 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
       ? `Garantias acabando (acione antes do fim, se houver defeito):\n${warranties.map((i) => `- ${line(i)}`).join('\n')}`
       : '',
     requests.length ? `Solicitações de moradores:\n${requests.map((i) => `- ${line(i)}`).join('\n')}` : '',
+    mine.length ? `Suas solicitações ao edifício:\n${mine.map((i) => `- ${line(i)}`).join('\n')}` : '',
     shared.length ? `Liberados pelo edifício aos moradores:\n${shared.map((i) => `- ${line(i)}`).join('\n')}` : '',
   ].filter(Boolean);
 
@@ -173,6 +179,7 @@ ${section('Contas a pagar', bills, '#b45309')}
 ${section('Aluguéis a confirmar', rents, '#b45309')}
 ${section('Garantias acabando', warranties, '#1a5c4c')}
 ${section('Solicitações de moradores', requests, '#1a5c4c')}
+${section('Suas solicitações ao edifício', mine, '#1a5c4c')}
 ${section('Liberados pelo edifício', shared, '#1a5c4c')}
 <tr><td style="padding-top:24px"><a href="${escapeHtml(url)}" style="display:inline-block;background:#1a5c4c;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:8px">Ver no Zelo</a></td></tr>
 <tr><td style="font-size:12px;line-height:1.6;color:#78716c;padding-top:24px">Você recebe este resumo porque os lembretes por e-mail estão ativados. Para desativar, acesse Configurações no Zelo.</td></tr>

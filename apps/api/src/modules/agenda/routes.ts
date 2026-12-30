@@ -8,6 +8,7 @@ import {
   DOCUMENT_SOON_DAYS,
   taskStatus,
   todayIn,
+  unitName,
   WARRANTY_SOON_DAYS,
   WARRANTY_ENDING_DAYS,
   type AgendaItem,
@@ -22,6 +23,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
+  buildingUnits,
   constructionWarranties,
   equipment,
   issueQuotes,
@@ -279,6 +281,8 @@ export async function openIssuesForUser(
         (v) => (v == null ? null : Number(v)),
       ),
       providerName: providers.name,
+      unitLabel: buildingUnits.label,
+      unitBlock: buildingUnits.block,
     })
     .from(issues)
     .innerJoin(
@@ -293,6 +297,7 @@ export async function openIssuesForUser(
     .innerJoin(properties, eq(properties.id, issues.propertyId))
     .leftJoin(providers, eq(providers.id, issues.providerId))
     .leftJoin(issueQuotes, and(eq(issueQuotes.issueId, issues.id), eq(issueQuotes.status, 'approved')))
+    .leftJoin(buildingUnits, eq(buildingUnits.id, issues.buildingUnitId))
     .where(and(isNull(issues.resolvedAt), opts.propertyId ? eq(issues.propertyId, opts.propertyId) : undefined, opts.where))
     .orderBy(
       sql`case when ${issues.priority} = 'high' then 0 else 1 end`,
@@ -300,11 +305,12 @@ export async function openIssuesForUser(
       desc(issues.createdAt),
     )
     .limit(opts.limit ?? 200);
-  return rows.map((r) => ({
+  return rows.map(({ unitLabel, unitBlock, ...r }) => ({
     ...r,
     category: r.category as Category,
     status: r.status as OpenIssueStatus,
     priority: r.priority as IssuePriority,
+    unitName: unitLabel ? unitName({ label: unitLabel, block: unitBlock }) : null,
   }));
 }
 

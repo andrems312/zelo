@@ -1,7 +1,18 @@
 import { and, asc, eq, exists, inArray, notInArray, sql } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { OnboardingStatus } from '@zelo/shared';
-import { dossiers, equipment, propertyDocuments, propertyInvites, propertyMembers, serviceRecords, users } from '../../db/schema';
+import {
+  buildingUnits,
+  constructionWarranties,
+  dossiers,
+  equipment,
+  properties,
+  propertyDocuments,
+  propertyInvites,
+  propertyMembers,
+  serviceRecords,
+  users,
+} from '../../db/schema';
 import { propertyActiveSql } from '../../lib/access';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 
@@ -12,6 +23,13 @@ import { currentAuth, requireAuth } from '../../plugins/auth';
 export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
   const { db } = app;
   app.addHook('onRequest', requireAuth);
+
+  /** Mora de aluguel em algum imóvel do Zelo e não cadastrou um seu. */
+  const rentsOnly = async (userId: string) =>
+    (await db.$count(
+      propertyMembers,
+      and(eq(propertyMembers.userId, userId), eq(propertyMembers.role, 'tenant'), propertyActiveSql(propertyMembers.propertyId)),
+    )) > 0;
 
   app.get('/', async (req): Promise<{ onboarding: OnboardingStatus }> => {
     const { user } = currentAuth(req);
@@ -28,8 +46,9 @@ export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
       );
 
     const [first] = await db
-      .select({ id: propertyMembers.propertyId })
+      .select({ id: propertyMembers.propertyId, kind: properties.kind })
       .from(propertyMembers)
+      .innerJoin(properties, eq(properties.id, propertyMembers.propertyId))
       .where(and(eq(propertyMembers.userId, user.id), notInArray(propertyMembers.role, ['tenant', 'professional']), propertyActiveSql(propertyMembers.propertyId)))
       .orderBy(asc(propertyMembers.createdAt))
       .limit(1);
@@ -47,11 +66,28 @@ export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
         )}`,
         invited: sql<boolean>`${exists(db.select({ x: sql`1` }).from(propertyInvites).where(inArray(propertyInvites.propertyId, owned)))}`,
         dossier: sql<boolean>`${exists(db.select({ x: sql`1` }).from(dossiers).where(inArray(dossiers.propertyId, owned)))}`,
+        units: sql<boolean>`${exists(db.select({ x: sql`1` }).from(buildingUnits).where(inArray(buildingUnits.buildingId, mine)))}`,
+        link: sql<boolean>`${exists(
+          db
+            .select({ x: sql`1` })
+            .from(buildingUnits)
+            .where(and(inArray(buildingUnits.buildingId, mine), sql`${buildingUnits.unitPropertyId} is not null`)),
+        )}`,
+        residentDocs: sql<boolean>`${exists(
+          db
+            .select({ x: sql`1` })
+            .from(propertyDocuments)
+            .where(and(inArray(propertyDocuments.propertyId, mine), eq(propertyDocuments.residentsVisible, true))),
+        )}`,
+        warranty: sql<boolean>`${exists(
+          db.select({ x: sql`1` }).from(constructionWarranties).where(inArray(constructionWarranties.propertyId, mine)),
+        )}`,
       })
       .from(sql`(select 1) as one`);
 
     return {
       onboarding: {
+        track: first?.kind === 'building' ? 'building' : !first && (await rentsOnly(user.id)) ? 'tenant' : 'home',
         done: {
           property: Boolean(first),
           email: user.emailVerifiedAt !== null,
@@ -60,6 +96,10 @@ export const onboardingRoutes: FastifyPluginAsyncZod = async (app) => {
           equipment: row!.equipment,
           share: row!.shared || row!.invited,
           dossier: row!.dossier,
+          units: row!.units,
+          residentDocs: row!.residentDocs,
+          link: row!.link,
+          warranty: row!.warranty,
         },
         propertyId: first?.id ?? null,
         dismissed: user.onboardingDismissedAt !== null,

@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, X } from 'lucide-react';
-import { ONBOARDING_STEPS, type OnboardingStatus, type OnboardingStep } from '@zelo/shared';
+import { onboardingSteps, type OnboardingStatus, type OnboardingStep, type OnboardingTrack } from '@zelo/shared';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
@@ -50,9 +50,41 @@ const STEPS: Record<OnboardingStep, { title: string; description: string; cta: s
     description: 'O PDF com o histórico comprovável, para vender, alugar ou mostrar ao seguro.',
     cta: 'Gerar dossiê',
   },
+  units: {
+    title: 'Cadastre as unidades',
+    description: 'Por andar, de uma vez. Cada unidade ganha o código que liga o apartamento do morador ao edifício.',
+    cta: 'Cadastrar unidades',
+  },
+  residentDocs: {
+    title: 'Libere um documento aos moradores',
+    description: 'Convenção, regulamento, AVCB: os moradores veem no painel do edifício, sem acesso ao resto.',
+    cta: 'Ver documentos',
+  },
+  link: {
+    title: 'Entregue um código a um morador',
+    description: 'Quando a primeira unidade ligar, o morador vê o plano das áreas comuns e comunica problemas por ali.',
+    cta: 'Gerar código',
+  },
+  warranty: {
+    title: 'Cadastre as garantias da construção',
+    description: 'Os prazos do termo da construtora, com as manutenções que mantêm cada garantia valendo.',
+    cta: 'Cadastrar garantia',
+  },
 };
 
-function StepAction({ step, propertyId }: { step: OnboardingStep; propertyId: string | null }) {
+/** O mesmo passo pode dizer coisas diferentes num edifício. */
+const BUILDING_TEXT: Partial<Record<OnboardingStep, { title: string; description: string; cta: string }>> = {
+  property: { title: 'Cadastre o edifício', description: 'Conte o que existe nas áreas comuns e receba o plano de manutenção.', cta: 'Cadastrar' },
+  share: {
+    title: 'Convide a gestão ou o conselho',
+    description: 'Quem ajuda a administrar ou acompanha, cada um com a própria conta e o papel certo.',
+    cta: 'Convidar',
+  },
+};
+
+const textOf = (step: OnboardingStep, track: OnboardingTrack) => (track === 'building' && BUILDING_TEXT[step]) || STEPS[step];
+
+function StepAction({ step, propertyId, track }: { step: OnboardingStep; propertyId: string | null; track: OnboardingTrack }) {
   const toast = useToast();
   const resend = useMutation({ mutationFn: () => api('POST', '/auth/resend-verification') });
   const cls =
@@ -61,7 +93,7 @@ function StepAction({ step, propertyId }: { step: OnboardingStep; propertyId: st
   if (step === 'property') {
     return (
       <Link to="/app/imoveis/novo" className={cls}>
-        {STEPS.property.cta} <ChevronRight className="size-4" aria-hidden />
+        {textOf('property', track).cta} <ChevronRight className="size-4" aria-hidden />
       </Link>
     );
   }
@@ -86,16 +118,18 @@ function StepAction({ step, propertyId }: { step: OnboardingStep; propertyId: st
   }
   if (!propertyId) return null;
   const search =
-    step === 'document'
+    step === 'document' || step === 'residentDocs' || step === 'warranty'
       ? { aba: 'documentos' as const }
       : step === 'record'
         ? { aba: 'historico' as const }
         : step === 'equipment'
           ? { aba: 'equipamentos' as const }
-          : { abrir: step === 'share' ? ('pessoas' as const) : ('dossie' as const) };
+          : step === 'units' || step === 'link'
+            ? { aba: 'unidades' as const }
+            : { abrir: step === 'share' ? ('pessoas' as const) : ('dossie' as const) };
   return (
     <Link to="/app/imoveis/$propertyId" params={{ propertyId }} search={search} className={cls}>
-      {STEPS[step].cta} <ChevronRight className="size-4" aria-hidden />
+      {textOf(step, track).cta} <ChevronRight className="size-4" aria-hidden />
     </Link>
   );
 }
@@ -109,11 +143,14 @@ export function GettingStarted() {
     onSuccess: () => qc.setQueryData(onboardingQuery.queryKey, (s?: OnboardingStatus) => s && { ...s, dismissed: true }),
   });
 
-  if (!status.data || status.data.dismissed) return null;
+  // Quem só mora de aluguel não tem os passos de dono: a tela inicial já mostra o que importa.
+  if (!status.data || status.data.dismissed || status.data.track === 'tenant') return null;
   const { done, propertyId } = status.data;
-  const count = ONBOARDING_STEPS.filter((s) => done[s]).length;
-  if (count === ONBOARDING_STEPS.length) return null;
-  const next = ONBOARDING_STEPS.find((s) => !done[s]);
+  const track = status.data.track ?? 'home';
+  const steps = onboardingSteps(track);
+  const count = steps.filter((s) => done[s]).length;
+  if (count === steps.length) return null;
+  const next = steps.find((s) => !done[s]);
 
   return (
     <Card>
@@ -121,17 +158,18 @@ export function GettingStarted() {
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-semibold text-stone-900">Primeiros passos</h2>
           <p className="mt-0.5 text-sm text-stone-500">
-            {count} de {ONBOARDING_STEPS.length} concluídos. Cada passo completa o passaporte do seu imóvel.
+            {count} de {steps.length} concluídos.{' '}
+            {track === 'building' ? 'Cada passo deixa o painel dos moradores mais útil.' : 'Cada passo completa o passaporte do seu imóvel.'}
           </p>
           <div
             className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-100"
             role="progressbar"
             aria-label="Progresso dos primeiros passos"
             aria-valuemin={0}
-            aria-valuemax={ONBOARDING_STEPS.length}
+            aria-valuemax={steps.length}
             aria-valuenow={count}
           >
-            <div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${(count / ONBOARDING_STEPS.length) * 100}%` }} />
+            <div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${(count / steps.length) * 100}%` }} />
           </div>
         </div>
         <Button
@@ -146,7 +184,7 @@ export function GettingStarted() {
         </Button>
       </div>
       <ol className="divide-y divide-stone-100">
-        {ONBOARDING_STEPS.map((step) => (
+        {steps.map((step) => (
           <li key={step} className={cn('flex items-center gap-3 px-5 py-3.5 sm:px-6', step === next && 'bg-brand-50/40')}>
             <span
               className={cn(
@@ -155,20 +193,20 @@ export function GettingStarted() {
               )}
               aria-hidden
             >
-              {done[step] ? <Check className="size-4" /> : ONBOARDING_STEPS.indexOf(step) + 1}
+              {done[step] ? <Check className="size-4" /> : steps.indexOf(step) + 1}
             </span>
             <span className="min-w-0 flex-1">
               <span className={cn('block text-sm font-medium', done[step] ? 'text-stone-400 line-through' : 'text-stone-900')}>
-                {STEPS[step].title}
+                {textOf(step, track).title}
                 <span className="sr-only">{done[step] ? ' (concluído)' : ''}</span>
               </span>
-              {!done[step] && <span className="mt-0.5 block text-[13px] leading-snug text-stone-500">{STEPS[step].description}</span>}
+              {!done[step] && <span className="mt-0.5 block text-[13px] leading-snug text-stone-500">{textOf(step, track).description}</span>}
             </span>
-            {!done[step] && <StepAction step={step} propertyId={propertyId} />}
+            {!done[step] && <StepAction step={step} propertyId={propertyId} track={track} />}
           </li>
         ))}
       </ol>
-      {propertyId && (
+      {propertyId && track === 'home' && (
         <div className="border-t border-stone-100 px-5 py-3 sm:px-6">
           <Link
             to="/app/imoveis/$propertyId"

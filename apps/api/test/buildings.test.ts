@@ -428,6 +428,31 @@ describe('edifícios: avisos, histórico da saúde e dossiê do edifício', () =
     expect((await notices(ana)).notifications).toEqual([]);
   });
 
+  it('o morador que abriu acompanha a solicitação pelos avisos, sem os comentários da gestão', async () => {
+    const { sindica, ana, unitId, units } = await setup();
+    await linkWithCode(sindica, ana, units[0]!.id, unitId);
+    const issue = (await ana.post(`/api/properties/${unitId}/building/issues`, { title: 'Portão travando' })).json().issue;
+    const mine = async () => (await notices(ana)).notifications.filter((n) => n.kind === 'building_request_update');
+
+    await sindica.post(`/api/issues/${issue.id}/notes`, { text: 'Conversar com o zelador sobre a Ana' });
+    expect(await mine()).toEqual([]);
+    expect((await sindica.patch(`/api/issues/${issue.id}`, { status: 'in_progress' })).statusCode).toBe(200);
+    await sindica.post(`/api/issues/${issue.id}/complete`);
+    const list = await mine();
+    expect(list).toHaveLength(2);
+    expect(list.every((n) => n.propertyId === unitId && n.issueId === issue.id && n.category === 'building')).toBe(true);
+    expect(list.map((n) => n.data!.action).sort()).toEqual(['completed', 'status_changed']);
+    const raw = JSON.stringify(list);
+    for (const leak of ['zelador', 'Sônia']) expect(raw, leak).not.toContain(leak);
+    // Com as novidades do edifício desligadas, o próximo não chega.
+    await ana.patch('/api/account/preferences', { buildingNotices: false });
+    await sindica.post(`/api/issues/${issue.id}/reopen`);
+    expect(await mine()).toHaveLength(2);
+    // Desligada a unidade, os avisos do edifício somem da central dela.
+    await ana.delete(`/api/properties/${unitId}/building/link`);
+    expect(await mine()).toEqual([]);
+  });
+
   it('documento ou assembleia liberados avisam os moradores uma vez, respeitando quem pode ver', async () => {
     const { sindica, ana, buildingId, unitId, units } = await setup();
     const p = `/api/properties/${buildingId}`;
@@ -593,5 +618,42 @@ describe('edifícios: avisos, histórico da saúde e dossiê do edifício', () =
     const res = await (await t.client()).get(`/api/public/dossiers/${d.code}`);
     expect(res.statusCode).toBe(200);
     expect(res.json().dossier.details.content).toMatchObject({ buildingHealth: null, meetings: null });
+  });
+});
+
+describe('edifícios: experiência do síndico e do inquilino', () => {
+  it('quem começa por um edifício tem primeiros passos de edifício; quem só aluga não vê os de dono', async () => {
+    const { sindica, ana, buildingId, unitId, units } = await setup();
+    let s = (await sindica.get('/api/onboarding')).json().onboarding;
+    expect(s).toMatchObject({ track: 'building', propertyId: buildingId, done: { property: true, units: true, link: false, residentDocs: false, warranty: false } });
+    await sindica.post(`/api/properties/${buildingId}/documents`, { type: 'condominium', title: 'Regulamento', residentsVisible: true });
+    await linkWithCode(sindica, ana, units[0]!.id, unitId);
+    s = (await sindica.get('/api/onboarding')).json().onboarding;
+    expect(s.done).toMatchObject({ link: true, residentDocs: true });
+    // A moradora começou pela própria unidade: trilha de casa.
+    expect((await ana.get('/api/onboarding')).json().onboarding.track).toBe('home');
+
+    const lease = (
+      await ana.post(`/api/properties/${unitId}/leases`, {
+        tenantName: 'Lia Costa',
+        tenantEmail: 'lia@exemplo.com',
+        startsOn: today,
+        firstDueOn: addDays(today, 5),
+        rentCents: 250000,
+      })
+    ).json().lease;
+    const lia = await account('lia@exemplo.com', 'Lia Costa');
+    t.mailer.outbox.length = 0;
+    await ana.post(`/api/leases/${lease.id}/invite`, { email: 'lia@exemplo.com' });
+    await lia.post('/api/invites/accept', { token: tokenFromEmail(t.mailer.outbox.at(-1)!.text) });
+    expect((await lia.get('/api/onboarding')).json().onboarding).toMatchObject({ track: 'tenant', propertyId: null });
+  });
+
+  it('a tela inicial do síndico mostra de que unidade veio a solicitação', async () => {
+    const { sindica, ana, unitId, units } = await setup();
+    await linkWithCode(sindica, ana, units[0]!.id, unitId);
+    await ana.post(`/api/properties/${unitId}/building/issues`, { title: 'Interfone mudo' });
+    const overview = (await sindica.get('/api/overview')).json();
+    expect(overview.issues).toEqual([expect.objectContaining({ title: 'Interfone mudo', unitName: 'Apto 11' })]);
   });
 });

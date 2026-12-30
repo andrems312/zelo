@@ -6,7 +6,7 @@ import { activeMember, activeMemberAs, roleCanSql } from '../../lib/access';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
 
-export const BUILDING_NOTICE_KINDS = ['building_document_shared', 'building_meeting_shared'] as const;
+export const BUILDING_NOTICE_KINDS = ['building_document_shared', 'building_meeting_shared', 'building_request_update'] as const;
 
 /**
  * Aviso aos moradores quando a gestão libera um documento ou uma assembleia.
@@ -81,7 +81,7 @@ export async function retractResidentNotices(db: Executor, by: { documentId?: st
  * Os outros tipos de aviso passam direto.
  */
 export function buildingNoticeVisibleSql(): SQL {
-  return sql`(${notifications.kind} not in ('building_document_shared', 'building_meeting_shared') or (
+  return sql`(${notifications.kind} not in ('building_document_shared', 'building_meeting_shared', 'building_request_update') or (
     exists (select 1 from building_units bu join properties b on b.id = bu.building_id and b.deleted_at is null
       where bu.unit_property_id = ${notifications.propertyId} and bu.building_id = (${notifications.data}->>'buildingId')::uuid)
     and exists (select 1 from property_members bm where bm.property_id = ${notifications.propertyId}
