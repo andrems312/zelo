@@ -152,7 +152,7 @@ function NotificationsCard() {
         <PreferenceSwitch
           id="building-notices"
           title="Novidades do edifício"
-          description="Para quem mora num edifício ligado ao Zelo: quando a gestão libera um documento ou registra uma assembleia. Na central e no resumo por e-mail."
+          description="Para quem mora num edifício ligado ao Zelo: quando a gestão libera um documento ou uma assembleia, e quando mexe numa solicitação que você abriu. Na central e no resumo por e-mail."
           on={user.buildingNotices}
           disabled={update.isPending}
           onToggle={() => update.mutate({ buildingNotices: !user.buildingNotices })}
