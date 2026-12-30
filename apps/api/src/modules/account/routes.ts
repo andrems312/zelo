@@ -38,7 +38,10 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
     const { user } = currentAuth(req);
     const [updated] = await db
       .update(users)
-      .set({ emailReminders: req.body.emailReminders })
+      .set({
+        ...(req.body.emailReminders !== undefined && { emailReminders: req.body.emailReminders }),
+        ...(req.body.buildingNotices !== undefined && { buildingNotices: req.body.buildingNotices }),
+      })
       .where(eq(users.id, user.id))
       .returning();
     return { user: toPublicUser(updated!) };

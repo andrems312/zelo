@@ -91,7 +91,13 @@ export type ChangePasswordInput = z.infer<typeof changePasswordInput>;
 export const updateProfileInput = z.object({ name: nameSchema });
 export type UpdateProfileInput = z.infer<typeof updateProfileInput>;
 
-export const updatePreferencesInput = z.object({ emailReminders: z.boolean() });
+export const updatePreferencesInput = z
+  .object({
+    emailReminders: z.boolean().optional(),
+    /** Avisos do edifício ligado (documentos e assembleias liberados), na central e no e-mail. */
+    buildingNotices: z.boolean().optional(),
+  })
+  .refine((v) => v.emailReminders !== undefined || v.buildingNotices !== undefined, { message: 'Nada para mudar.' });
 export type UpdatePreferencesInput = z.infer<typeof updatePreferencesInput>;
 
 export const deleteAccountInput = z.object({
@@ -105,6 +111,7 @@ export interface PublicUser {
   email: string;
   emailVerified: boolean;
   emailReminders: boolean;
+  buildingNotices: boolean;
   createdAt: string;
 }
 

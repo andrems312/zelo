@@ -313,6 +313,10 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
   const [includeIdentity, setIncludeIdentity] = useState(false);
   const [includeOpenRequests, setIncludeOpenRequests] = useState(true);
   const [includeBuilding, setIncludeBuilding] = useState(true);
+  // O dossiê do próprio edifício: a saúde entra por padrão; as assembleias, só se a gestão marcar.
+  const isBuilding = property.kind === 'building';
+  const [includeBuildingHealth, setIncludeBuildingHealth] = useState(true);
+  const [includeMeetings, setIncludeMeetings] = useState(false);
   // A unidade ligada a um edifício pode levar o resumo dele no dossiê.
   const building = useQuery({
     ...unitBuildingQuery(property.id),
@@ -334,6 +338,8 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
         includeIdentity,
         includeOpenRequests,
         includeBuilding: linked && includeBuilding,
+        includeBuildingHealth: isBuilding && includeBuildingHealth,
+        includeMeetings: isBuilding && includeMeetings,
         validDays,
         allowFiles,
       });
@@ -403,6 +409,8 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
                 !includePhotos && 'fotos',
                 !includeOpenRequests && 'solicitações em andamento',
                 linked && !includeBuilding && 'o resumo do edifício',
+                isBuilding && !includeBuildingHealth && 'a saúde do edifício',
+                isBuilding && !includeMeetings && 'as assembleias',
               ]
                 .filter(Boolean)
                 .join(', ')
@@ -473,6 +481,34 @@ export function DossierDialog({ property, open, onClose }: { property: PropertyS
                   checked={includeBuilding}
                   onChange={(e) => setIncludeBuilding(e.target.checked)}
                 />
+              )}
+              {isBuilding && (
+                <>
+                  <Checkbox
+                    label={
+                      <>
+                        <span className="block">Incluir a saúde do edifício</span>
+                        <span className="block text-[13px] text-stone-500">
+                          A situação de cada área na data da emissão, com as contagens. Sem a lista de solicitações nem de que unidade vieram.
+                        </span>
+                      </>
+                    }
+                    checked={includeBuildingHealth}
+                    onChange={(e) => setIncludeBuildingHealth(e.target.checked)}
+                  />
+                  <Checkbox
+                    label={
+                      <>
+                        <span className="block">Incluir as assembleias liberadas aos moradores</span>
+                        <span className="block text-[13px] text-stone-500">
+                          Data, título e deliberações, como estão registrados. Antes, confira se as deliberações citam pessoas ou unidades.
+                        </span>
+                      </>
+                    }
+                    checked={includeMeetings}
+                    onChange={(e) => setIncludeMeetings(e.target.checked)}
+                  />
+                </>
               )}
               <SelectField
                 label="Prazo do código e do link"

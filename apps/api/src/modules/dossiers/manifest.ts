@@ -1,10 +1,17 @@
 import { listWarranties } from '../warranties/service';
-import { manifestBuilding } from '../buildings/service';
+import { buildingHealth, manifestBuilding } from '../buildings/service';
 import { createHash } from 'node:crypto';
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne } from 'drizzle-orm';
 import {
   canonicalJson,
   documentValidity,
+  HEALTH_RULES_VERSION,
+  healthSnapshotOf,
+  healthVerdicts,
+  type HealthArea,
+  type ManifestBuildingHealth,
+  type ManifestMeeting,
+  type MeetingKind,
   DOSSIER_MANIFEST_VERSION,
   EQUIPMENT_FIELD_LABELS,
   PROPERTY_IDENTITY_KEYS,
@@ -33,6 +40,7 @@ import {
 import type { Db } from '../../db/client';
 import {
   attachments,
+  buildingMeetings,
   equipment,
   inspectionItems,
   inspections,
@@ -86,6 +94,9 @@ export async function buildManifest(
     includeOpenRequests: boolean;
     /** A unidade ligada a um edifício leva o resumo dele, se o dono deixar. */
     includeBuilding: boolean;
+    /** O dossiê do próprio edifício: a saúde na emissão e as assembleias liberadas aos moradores. */
+    includeBuildingHealth?: boolean;
+    includeMeetings?: boolean;
   },
 ): Promise<DossierManifest> {
   const [documents, equipmentRows, ownership, property, requestRows, planRows] = await Promise.all([
@@ -213,7 +224,59 @@ export async function buildManifest(
     })),
     ...v4,
     dataConfirmedAt: property!.dataConfirmedAt?.toISOString() ?? null,
+    ...(property!.kind === 'building'
+      ? await buildingOwnParts(db, propertyId, input.issuedAt, {
+          health: input.includeBuildingHealth ?? false,
+          meetings: input.includeMeetings ?? false,
+          docIds: new Set(docIds),
+        })
+      : {}),
   };
+}
+
+/**
+ * Versão 7, só no dossiê de um edifício. A saúde vai como situações e contagens (sem a lista
+ * de solicitações nem de que unidade vieram). Das assembleias, só as já liberadas aos moradores.
+ */
+async function buildingOwnParts(
+  db: Db,
+  propertyId: string,
+  issuedAt: Date,
+  opts: { health: boolean; meetings: boolean; docIds: Set<string> },
+): Promise<Pick<DossierManifest, 'buildingHealth' | 'meetings'>> {
+  const today = todayIn('America/Sao_Paulo', issuedAt);
+  let health: ManifestBuildingHealth | null = null;
+  if (opts.health) {
+    const h = await buildingHealth(db, propertyId, 'owner', today);
+    const verdicts = healthVerdicts(h);
+    health = {
+      asOf: today,
+      rulesVersion: HEALTH_RULES_VERSION,
+      areas: (Object.keys(verdicts) as HealthArea[]).map((area) => ({
+        area,
+        level: verdicts[area]!.level,
+        reason: verdicts[area]!.reason,
+      })),
+      metrics: healthSnapshotOf(h).metrics,
+    };
+  }
+  let meetings: ManifestMeeting[] | null = null;
+  if (opts.meetings) {
+    const rows = await db
+      .select()
+      .from(buildingMeetings)
+      .where(and(eq(buildingMeetings.propertyId, propertyId), eq(buildingMeetings.residentsVisible, true)))
+      .orderBy(asc(buildingMeetings.heldOn), asc(buildingMeetings.id));
+    meetings = rows.map((m) => ({
+      id: m.id,
+      kind: m.kind as MeetingKind,
+      heldOn: m.heldOn,
+      title: m.title,
+      decisions: m.decisions,
+      documentId: m.documentId && opts.docIds.has(m.documentId) ? m.documentId : null,
+    }));
+  }
+  return { buildingHealth: health, meetings };
 }
 
 /** Selo do serviço, se ele está dentro do dossiê (selado até aqui e não anulado). */
@@ -492,8 +555,39 @@ export async function compareManifest(
     ...later,
     dataConfirmedAt: manifest.dataConfirmedAt ?? null,
     building: manifest.building ?? null,
+    buildingHealth: manifest.buildingHealth ?? null,
+    meetings: await compareMeetings(db, propertyId, manifest, visible),
     comparedUntil: input.frozenAt?.toISOString() ?? null,
   };
+}
+
+/** Como estão hoje as assembleias do dossiê: apagada ou recolhida conta como retirada. */
+async function compareMeetings(
+  db: Db,
+  propertyId: string,
+  manifest: DossierManifest,
+  visible: (changedAt: Date) => boolean,
+): Promise<PublicDossierContent['meetings']> {
+  if (!manifest.meetings) return null;
+  const ids = manifest.meetings.map((m) => m.id);
+  const now = ids.length
+    ? await db
+        .select()
+        .from(buildingMeetings)
+        .where(and(eq(buildingMeetings.propertyId, propertyId), inArray(buildingMeetings.id, ids)))
+    : [];
+  const byId = new Map(now.map((m) => [m.id, m]));
+  return manifest.meetings.map(({ id, ...m }) => {
+    const current = byId.get(id);
+    if (current && !visible(current.updatedAt)) return { ...m, change: 'unchanged' as const };
+    const change: ManifestChange =
+      !current || !current.residentsVisible
+        ? 'removed'
+        : current.title !== m.title || current.heldOn !== m.heldOn || canonicalJson(current.decisions) !== canonicalJson(m.decisions)
+          ? 'changed'
+          : 'unchanged';
+    return { ...m, change };
+  });
 }
 
 const POLICY_FIELD_LABELS = { kind: 'Tipo', insurer: 'Seguradora', startsOn: 'Início', endsOn: 'Fim da vigência' } as const;

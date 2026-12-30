@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, ClipboardCheck, FileText, Info, MessageSquareWarning, ShieldCheck, Wrench } from 'lucide-react';
+import { ChevronRight, ClipboardCheck, FileText, History, Info, MessageSquareWarning, ShieldCheck, Wrench } from 'lucide-react';
 import {
   CONSTRUCTION_SYSTEMS,
+  HEALTH_AREA_LABELS,
   HEALTH_LEVELS,
   healthVerdicts,
   inspectionTitle,
@@ -11,6 +12,7 @@ import {
   MEETING_KINDS,
   RISK_LEVELS,
   type HealthArea,
+  type HealthMetrics,
   type HealthLevel,
   type HealthVerdict,
 } from '@zelo/shared';
@@ -19,7 +21,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/format';
-import { healthQuery } from './queries';
+import { healthHistoryQuery, healthQuery } from './queries';
 
 const LEVEL_STYLE: Record<HealthLevel, string> = {
   ok: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
@@ -197,7 +199,106 @@ export function HealthTab({ buildingId }: { buildingId: string }) {
           </Area>
         )}
       </div>
+
+      <HealthHistory buildingId={buildingId} />
     </div>
+  );
+}
+
+const DOT_STYLE: Record<HealthLevel, string> = {
+  ok: 'bg-emerald-500',
+  attention: 'bg-amber-400',
+  urgent: 'bg-red-500',
+  empty: 'bg-stone-300',
+};
+
+/**
+ * A evolução, semana a semana: um retrato tirado pelo Zelo toda semana e nunca editado.
+ * Cada linha é uma área; cada coluna, uma semana (a mais recente à direita).
+ */
+function HealthHistory({ buildingId }: { buildingId: string }) {
+  const history = useQuery(healthHistoryQuery(buildingId));
+  if (history.isPending || history.isError) return null;
+  const weeks = [...history.data].reverse();
+  const areas = (['plan', 'issues', 'inspections', 'warranties', 'documents'] as HealthArea[]).filter((a) =>
+    weeks.some((w) => w.levels[a]),
+  );
+  const first = weeks[0];
+  const last = weeks.at(-1);
+  const trend = (pick: (m: HealthMetrics) => number | null, label: string) => {
+    if (!first || !last || first === last) return null;
+    const a = pick(first.metrics);
+    const b = pick(last.metrics);
+    if (a === null || b === null || a === b) return null;
+    return `${label}: de ${a} para ${b}`;
+  };
+  const changes = [
+    trend((m) => m.planOverdue, 'manutenções atrasadas'),
+    trend((m) => m.issuesOpen, 'solicitações abertas'),
+    trend((m) => m.documentsExpired, 'documentos vencidos'),
+    trend((m) => m.unitsLinked, 'unidades ligadas'),
+  ].filter(Boolean);
+
+  return (
+    <Card>
+      <div className="p-5 sm:p-6">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-stone-900">
+          <History className="size-5 text-stone-500" aria-hidden /> Evolução
+        </h2>
+        <p className="mt-1 text-sm text-stone-600">
+          {weeks.length <= 1
+            ? 'O Zelo tira um retrato da saúde por semana. A evolução aparece a partir da segunda semana.'
+            : `Um retrato por semana, desde ${formatDate(first!.periodStart)}. ${changes.length ? `${changes.join(' · ').replace(/^./, (c) => c.toUpperCase())}.` : 'Sem mudança nos números principais.'}`}
+        </p>
+      </div>
+      {weeks.length > 0 && (
+        <div className="overflow-x-auto border-t border-stone-100 px-5 py-4 sm:px-6">
+          <table className="text-sm">
+            <caption className="sr-only">Situação de cada área por semana</caption>
+            <thead>
+              <tr>
+                <th scope="col" className="pr-4 text-left font-medium text-stone-500">
+                  Área
+                </th>
+                {weeks.map((w) => (
+                  <th key={w.periodStart} scope="col" className="px-1 text-center text-[11px] font-normal text-stone-500">
+                    {w.periodStart.slice(8, 10)}/{w.periodStart.slice(5, 7)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {areas.map((a) => (
+                <tr key={a}>
+                  <th scope="row" className="whitespace-nowrap py-1 pr-4 text-left font-normal text-stone-700">
+                    {HEALTH_AREA_LABELS[a]}
+                  </th>
+                  {weeks.map((w) => {
+                    const level = w.levels[a];
+                    return (
+                      <td key={w.periodStart} className="px-1 text-center">
+                        <span
+                          className={cn('inline-block size-3 rounded-full', level ? DOT_STYLE[level] : 'bg-transparent ring-1 ring-stone-200')}
+                          title={level ? `${formatDate(w.periodStart)}: ${HEALTH_LEVELS[level]}` : 'Sem retrato desta área'}
+                        />
+                        <span className="sr-only">{level ? HEALTH_LEVELS[level] : 'sem dado'}</span>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-stone-500">
+            {(Object.keys(DOT_STYLE) as HealthLevel[]).map((l) => (
+              <span key={l} className="inline-flex items-center gap-1.5">
+                <span className={cn('inline-block size-2.5 rounded-full', DOT_STYLE[l])} aria-hidden /> {HEALTH_LEVELS[l]}
+              </span>
+            ))}
+          </p>
+        </div>
+      )}
+    </Card>
   );
 }
 

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { BellRing, CheckCheck, ClipboardList, FileText, ReceiptText, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
+import { BellRing, Building2, CheckCheck, ClipboardList, FileText, ReceiptText, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
 import {
   NOTIFICATION_CATEGORIES,
   addDays,
@@ -36,6 +36,7 @@ const CATEGORY_ICON: Record<NotificationCategory, LucideIcon> = {
   warranty: ShieldCheck,
   documents: FileText,
   finance: ReceiptText,
+  building: Building2,
 };
 
 const PAGE = 30;
@@ -87,7 +88,9 @@ export function NotificationsPage() {
   /** Abre o que o aviso trata, e o aviso passa a contar como lido. */
   function open(n: AppNotification) {
     if (!n.readAt) void read({ ids: [n.id] });
-    if (n.issueId) void navigate({ to: '/app/solicitacoes/$issueId', params: { issueId: n.issueId } });
+    // Novidade do edifício: abre o painel do edifício na própria unidade.
+    if (n.category === 'building') void navigate({ to: '/app/imoveis/$propertyId', params: { propertyId: n.propertyId }, search: { aba: 'edificio' } });
+    else if (n.issueId) void navigate({ to: '/app/solicitacoes/$issueId', params: { issueId: n.issueId } });
     else if (n.taskId) setOpenTask(n.taskId);
     else if (n.recordId) setOpenRecord(n.recordId);
     else

@@ -20,6 +20,8 @@ export const NOTIFICATION_KINDS = [
   'bill_overdue',
   'policy_expiring',
   'rent_overdue',
+  'building_document_shared',
+  'building_meeting_shared',
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
@@ -29,6 +31,7 @@ export const NOTIFICATION_CATEGORIES = {
   warranty: 'Garantias',
   documents: 'Documentos',
   finance: 'Contas',
+  building: 'Edifício',
 } as const;
 export type NotificationCategory = keyof typeof NOTIFICATION_CATEGORIES;
 
@@ -45,6 +48,8 @@ export const NOTIFICATION_KIND_CATEGORY: Record<NotificationKind, NotificationCa
   bill_overdue: 'finance',
   policy_expiring: 'documents',
   rent_overdue: 'finance',
+  building_document_shared: 'building',
+  building_meeting_shared: 'building',
 };
 
 export function kindsOf(category: NotificationCategory): NotificationKind[] {
@@ -62,6 +67,9 @@ export const EMAIL_NOTIFICATION_KINDS = [
   'bill_overdue',
   'policy_expiring',
   'rent_overdue',
+  // O edifício liberou algo aos moradores (só para quem deixou ligados os avisos do edifício).
+  'building_document_shared',
+  'building_meeting_shared',
 ] as const satisfies readonly NotificationKind[];
 
 /** Antecedência do aviso de visita ou serviço marcado numa solicitação. */
@@ -91,6 +99,8 @@ export interface AppNotification {
   expenseId: string | null;
   policyId: string | null;
   leaseId: string | null;
+  /** Assembleia liberada aos moradores (o painel do edifício a mostra). */
+  meetingId: string | null;
   propertyId: string;
   propertyName: string;
   /** Nome do assunto (a tarefa, o documento, a solicitação...). */
@@ -151,13 +161,13 @@ export function describeNotification(
     case 'issue_awaiting_approval':
       return {
         headline: `Orçamento esperando decisão: ${n.title}`,
-        detail: 'Compare os orçamentos recebidos e aprove um.',
+        detail: withUnit('Compare os orçamentos recebidos e aprove um.', d),
         urgent: highPriority,
       };
     case 'issue_scheduled':
       return {
         headline: `Serviço marcado: ${n.title}`,
-        detail: n.dueDate === today ? 'É hoje.' : n.dueDate === addDays(today, 1) ? 'É amanhã.' : `Marcado para ${day(n.dueDate)}.`,
+        detail: withUnit(n.dueDate === today ? 'É hoje.' : n.dueDate === addDays(today, 1) ? 'É amanhã.' : `Marcado para ${day(n.dueDate)}.`, d),
         urgent: n.dueDate <= addDays(today, 1) || highPriority,
       };
     case 'bill_due_soon':
@@ -173,8 +183,32 @@ export function describeNotification(
         urgent: true,
       };
     case 'issue_update':
-      return { headline: issueUpdateHeadline(who, d, n.title), detail: issueUpdateDetail(d), urgent: highPriority && d.action === 'created' };
+      return {
+        headline: issueUpdateHeadline(who, d, n.title),
+        detail: withUnit(issueUpdateDetail(d), d),
+        urgent: highPriority && d.action === 'created',
+      };
+    case 'building_document_shared':
+      return {
+        headline: `Documento do edifício: ${n.title}`,
+        detail: `${buildingOf(d)} liberou este documento aos moradores. Ele está na aba Edifício.`,
+        urgent: false,
+      };
+    case 'building_meeting_shared':
+      return {
+        headline: `Assembleia registrada: ${n.title}`,
+        detail: `${buildingOf(d)} compartilhou as deliberações${typeof d.heldOn === 'string' ? ` da assembleia de ${day(d.heldOn)}` : ''}. Veja na aba Edifício.`,
+        urgent: false,
+      };
   }
+}
+
+const buildingOf = (d: Record<string, unknown>) => (typeof d.buildingName === 'string' && d.buildingName ? d.buildingName : 'O edifício');
+
+/** Solicitação que veio do painel do morador: a gestão vê de que unidade. */
+function withUnit(detail: string, d: Record<string, unknown>) {
+  if (typeof d.unitName !== 'string' || !d.unitName) return detail;
+  return [`Unidade ${d.unitName}`, detail].filter(Boolean).join(' · ');
 }
 
 function issueUpdateHeadline(who: string, d: Record<string, unknown>, title: string) {

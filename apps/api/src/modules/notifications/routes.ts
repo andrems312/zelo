@@ -10,6 +10,7 @@ import {
   type NotificationKind,
 } from '@zelo/shared';
 import {
+  buildingMeetings,
   equipment,
   expenses,
   insurancePolicies,
@@ -26,6 +27,7 @@ import {
 import { subjectTitle } from './reminders';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { activeMemberAs } from '../../lib/access';
+import { buildingNoticeVisibleSql } from '../buildings/notices';
 
 const categoryEnum = z.enum(Object.keys(NOTIFICATION_CATEGORIES) as [NotificationCategory, ...NotificationCategory[]]);
 const listQuery = z.object({
@@ -55,6 +57,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
     and(
       eq(notifications.userId, userId),
       sql`exists (select 1 from ${propertyMembers} m where m.property_id = ${notifications.propertyId} and m.user_id = ${userId} and ${activeMemberAs('m')})`,
+      buildingNoticeVisibleSql(),
     );
 
   const byCategory = (category: NotificationCategory | undefined): SQL | undefined =>
@@ -75,6 +78,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
         expenseId: notifications.expenseId,
         policyId: notifications.policyId,
         leaseId: notifications.leaseId,
+        meetingId: notifications.meetingId,
         propertyId: notifications.propertyId,
         propertyName: properties.name,
         title: subjectTitle,
@@ -94,6 +98,7 @@ export const notificationRoutes: FastifyPluginAsyncZod = async (app) => {
       .leftJoin(insurancePolicies, eq(insurancePolicies.id, notifications.policyId))
       .leftJoin(leases, eq(leases.id, notifications.leaseId))
       .leftJoin(constructionWarranties, eq(constructionWarranties.id, notifications.warrantyId))
+      .leftJoin(buildingMeetings, eq(buildingMeetings.id, notifications.meetingId))
       .where(
         and(
           visible(user.id),

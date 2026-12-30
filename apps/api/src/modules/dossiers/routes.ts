@@ -241,7 +241,17 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
         const { user } = currentAuth(req);
         const propertyId = req.params.id;
         await requirePermission(db, user.id, propertyId, 'dossiers.manage');
-        const { includeCosts, includePhotos, includeIdentity, includeOpenRequests, includeBuilding, validDays, allowFiles } = req.body;
+        const {
+          includeCosts,
+          includePhotos,
+          includeIdentity,
+          includeOpenRequests,
+          includeBuilding,
+          includeBuildingHealth,
+          includeMeetings,
+          validDays,
+          allowFiles,
+        } = req.body;
 
         const recent = await db.$count(
           dossiers,
@@ -314,6 +324,8 @@ export const dossierRoutes: FastifyPluginAsyncZod = async (app) => {
           identity: includeIdentity ? propertyIdentity(property) : undefined,
           includeOpenRequests,
           includeBuilding,
+          includeBuildingHealth,
+          includeMeetings,
         });
         // Orçamento aprovado: só no PDF, só com os valores liberados, e nunca somado como gasto.
         const requestIds = (manifest.requests ?? []).map((r) => r.id);

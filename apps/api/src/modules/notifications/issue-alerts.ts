@@ -4,10 +4,11 @@ import {
   ISSUE_SCHEDULE_NOTICE_DAYS,
   NOTIFIED_ISSUE_ACTIONS,
   todayIn,
+  unitName,
   type IssueEventAction,
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
-import { issues, notifications, propertyMembers, users } from '../../db/schema';
+import { buildingUnits, issues, notifications, propertyMembers, users } from '../../db/schema';
 import { activeMember, issueVisibleSql, roleCanSql } from '../../lib/access';
 
 type Executor = Db | Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -39,6 +40,8 @@ export async function issueAlertCandidates(db: Executor, now: Date = new Date(),
         propertyId: issues.propertyId,
         priority: issues.priority,
         scheduledOn: issues.scheduledOn,
+        unitLabel: buildingUnits.label,
+        unitBlock: buildingUnits.block,
         // Quando entrou em "aguardando aprovação" (ou, nas antigas, a última mudança).
         since: sql<Date>`coalesce(
           (select max(e.created_at) from issue_events e
@@ -57,7 +60,11 @@ export async function issueAlertCandidates(db: Executor, now: Date = new Date(),
         ),
       )
       .innerJoin(users, eq(users.id, propertyMembers.userId))
+      .leftJoin(buildingUnits, eq(buildingUnits.id, issues.buildingUnitId))
       .where(and(isNull(issues.resolvedAt), only, q));
+  // Num edifício, a unidade de quem comunicou pelo painel (a gestão já vê isso na tela).
+  const unitOf = (r: { unitLabel: string | null; unitBlock: string | null }) =>
+    r.unitLabel ? { unitName: unitName({ label: r.unitLabel, block: r.unitBlock }) } : {};
 
   const awaiting = await members(eq(issues.status, 'awaiting_approval'), 'money');
   // Janela larga em UTC; o corte exato é feito no fuso de cada pessoa.
@@ -75,7 +82,7 @@ export async function issueAlertCandidates(db: Executor, now: Date = new Date(),
       issueId: a.issueId,
       kind: 'issue_awaiting_approval' as const,
       dueDate: todayIn(a.timezone, a.since),
-      data: { priority: a.priority },
+      data: { priority: a.priority, ...unitOf(a) },
     })),
     ...scheduled.flatMap((s) => {
       const today = todayIn(s.timezone, now);
@@ -89,7 +96,7 @@ export async function issueAlertCandidates(db: Executor, now: Date = new Date(),
           issueId: s.issueId,
           kind: 'issue_scheduled' as const,
           dueDate: date,
-          data: { priority: s.priority },
+          data: { priority: s.priority, ...unitOf(s) },
         },
       ];
     }),
@@ -137,9 +144,12 @@ export async function notifyIssueEvent(
 
   const issue = await db.query.issues.findFirst({
     where: eq(issues.id, e.issueId),
-    columns: { propertyId: true, priority: true, kind: true, createdById: true },
+    columns: { propertyId: true, priority: true, kind: true, createdById: true, buildingUnitId: true },
   });
   if (!issue) return;
+  const unit = issue.buildingUnitId
+    ? await db.query.buildingUnits.findFirst({ where: eq(buildingUnits.id, issue.buildingUnitId), columns: { label: true, block: true } })
+    : undefined;
   const actor = e.actorId
     ? await db.query.users.findFirst({ where: eq(users.id, e.actorId), columns: { name: true } })
     : undefined;
@@ -163,6 +173,7 @@ export async function notifyIssueEvent(
 
   const d = e.data ?? {};
   const data: Record<string, unknown> = { action: e.action, actorName: actor?.name ?? null, priority: issue.priority, kind: issue.kind };
+  if (unit) data.unitName = unitName(unit);
   if (e.action === 'status_changed') data.to = d.to;
   if (e.action === 'quote_approved') Object.assign(data, { amountCents: d.amountCents, providerName: d.providerName });
   if (e.action === 'note' && typeof d.text === 'string') data.text = d.text.length > 200 ? `${d.text.slice(0, 199)}…` : d.text;

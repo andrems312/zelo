@@ -25,6 +25,8 @@ import { sendAttachment } from '../../lib/send-file';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { logIssueEvent } from '../issues/routes';
 import { refreshIssueAlerts } from '../notifications/issue-alerts';
+import { notifyResidents, retractResidentNotices } from './notices';
+import { healthHistory, snapshotBuilding } from './history';
 import {
   activeLink,
   buildingHealth,
@@ -89,6 +91,15 @@ export const buildingRoutes: FastifyPluginAsyncZod = async (app) => {
     return { health: await buildingHealth(db, req.params.id, member.role, todayIn(user.timezone)) };
   });
 
+  /** A evolução semanal. Um edifício novo ganha o primeiro retrato na primeira consulta. */
+  app.get('/properties/:id/health/history', { schema: { params: idParams } }, async (req) => {
+    const { user } = currentAuth(req);
+    const member = await requirePermission(db, user.id, req.params.id, 'property.view');
+    await requireBuildingKind(db, req.params.id);
+    await snapshotBuilding(db, req.params.id);
+    return { snapshots: await healthHistory(db, req.params.id, member.role, todayIn(user.timezone)) };
+  });
+
   // Assembleias: o registro do que foi decidido (sem votação, quórum ou rateio).
 
   /** A ata tem de ser um documento deste mesmo edifício. */
@@ -124,10 +135,16 @@ export const buildingRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     if (req.body.heldOn > todayIn(user.timezone)) throw new AppError('VALIDATION_ERROR', 'Registre a assembleia depois que ela acontecer.');
     await assertMeetingDocument(buildingId, req.body.documentId);
-    const [row] = await db
-      .insert(buildingMeetings)
-      .values({ ...req.body, propertyId: buildingId, createdById: user.id })
-      .returning({ id: buildingMeetings.id });
+    const row = await db.transaction(async (tx) => {
+      const [inserted] = await tx
+        .insert(buildingMeetings)
+        .values({ ...req.body, propertyId: buildingId, createdById: user.id })
+        .returning({ id: buildingMeetings.id });
+      if (req.body.residentsVisible) {
+        await notifyResidents(tx, { buildingId, actorId: user.id, meetingId: inserted!.id, heldOn: req.body.heldOn });
+      }
+      return inserted;
+    });
     const [meeting] = await loadMeetings(db, eq(buildingMeetings.id, row!.id));
     return reply.status(201).send({ meeting });
   });
@@ -139,7 +156,14 @@ export const buildingRoutes: FastifyPluginAsyncZod = async (app) => {
       throw new AppError('VALIDATION_ERROR', 'Registre a assembleia depois que ela acontecer.');
     }
     await assertMeetingDocument(item.propertyId, req.body.documentId);
-    await db.update(buildingMeetings).set({ ...req.body, updatedAt: new Date() }).where(eq(buildingMeetings.id, item.id));
+    await db.transaction(async (tx) => {
+      await tx.update(buildingMeetings).set({ ...req.body, updatedAt: new Date() }).where(eq(buildingMeetings.id, item.id));
+      if (req.body.residentsVisible === true && !item.residentsVisible) {
+        await notifyResidents(tx, { buildingId: item.propertyId, actorId: user.id, meetingId: item.id, heldOn: req.body.heldOn ?? item.heldOn });
+      } else if (req.body.residentsVisible === false && item.residentsVisible) {
+        await retractResidentNotices(tx, { meetingId: item.id });
+      }
+    });
     const [meeting] = await loadMeetings(db, eq(buildingMeetings.id, item.id));
     return { meeting };
   });

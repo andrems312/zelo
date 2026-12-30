@@ -7,10 +7,16 @@ import {
   type BuildingHealth,
   type BuildingMeeting,
   type BuildingUnit,
+  type AppNotification,
   type DossierManifest,
+  type HealthSnapshot,
   type Issue,
   type UnitBuildingState,
 } from '@zelo/shared';
+import { eq, sql } from 'drizzle-orm';
+import { buildingHealthSnapshots, users } from '../src/db/schema';
+import { snapshotAllBuildings } from '../src/modules/buildings/history';
+import { runReminderScan } from '../src/modules/notifications/reminders';
 import { setupTestApp, tokenFromEmail, validUser } from './helpers';
 import { pdfPlainText } from './pdf-text';
 
@@ -283,7 +289,10 @@ describe('edifícios: solicitações, inquilino, dossiê, saúde e assembleias',
     };
     // Sem a identificação, o edifício não é nomeado.
     const { d, manifest } = await manifestOf({});
-    expect(manifest.version).toBe(6);
+    expect(manifest.version).toBe(7);
+    // A saúde e as assembleias são do dossiê do próprio edifício: a unidade não as leva.
+    expect(manifest).not.toHaveProperty('buildingHealth');
+    expect(manifest).not.toHaveProperty('meetings');
     expect(manifest.building).toMatchObject({ name: null, unitName: null, warranties: [expect.objectContaining({ title: 'Estrutura' })] });
     expect(manifest.building!.documents.map((x) => x.title)).toEqual(['AVCB']);
     expect(manifest.building!.plan.total).toBeGreaterThan(5);
@@ -391,5 +400,198 @@ describe('edifícios: solicitações, inquilino, dossiê, saúde e assembleias',
     await sindica.delete(`/api/documents/${ata.id}`);
     expect((await sindica.get(`${p}/meetings`)).json().meetings.find((m: BuildingMeeting) => m.id === meeting.id).document).toBeNull();
     expect((await sindica.delete(`/api/meetings/${meeting.id}`)).statusCode).toBe(204);
+  });
+});
+
+describe('edifícios: avisos, histórico da saúde e dossiê do edifício', () => {
+  const scan = async () => runReminderScan({ db: t.db, mailer: t.mailer, config: (await t.appPromise).config });
+  const notices = async (c: Client) => (await c.get('/api/notifications')).json() as { notifications: AppNotification[]; unread: number };
+
+  it('a gestão recebe o aviso com a unidade de origem, na central e no e-mail', async () => {
+    const { sindica, ana, unitId, units } = await setup();
+    await linkWithCode(sindica, ana, units[0]!.id, unitId);
+    await ana.post(`/api/properties/${unitId}/building/issues`, { title: 'Lâmpada queimada na escada' });
+    const [n] = (await notices(sindica)).notifications;
+    expect(n).toMatchObject({ kind: 'issue_update', title: 'Lâmpada queimada na escada', data: { action: 'created', unitName: 'Apto 11' } });
+
+    await t.db.update(users).set({ emailVerifiedAt: new Date() });
+    t.mailer.outbox.length = 0;
+    await scan();
+    const mail = t.mailer.outbox.find((m) => m.to === 'sindica@exemplo.com');
+    expect(mail?.subject).toBe('1 solicitação nova de morador');
+    expect(mail!.text).toContain('Lâmpada queimada na escada · Unidade Apto 11 · Ana Moradora');
+    // Uma vez só: o segundo resumo do dia não repete.
+    t.mailer.outbox.length = 0;
+    await scan();
+    expect(t.mailer.outbox.find((m) => m.to === 'sindica@exemplo.com')).toBeUndefined();
+    // A moradora (que abriu) não recebe nada sobre a própria solicitação.
+    expect((await notices(ana)).notifications).toEqual([]);
+  });
+
+  it('documento ou assembleia liberados avisam os moradores uma vez, respeitando quem pode ver', async () => {
+    const { sindica, ana, buildingId, unitId, units } = await setup();
+    const p = `/api/properties/${buildingId}`;
+    await linkWithCode(sindica, ana, units[0]!.id, unitId);
+    // A unidade 2 é de outra pessoa, que desligou os avisos do edifício.
+    const beto = await account('beto@exemplo.com', 'Beto');
+    const betoUnit = (await beto.post('/api/properties', { name: 'Apê do Beto', kind: 'apartment', features: defaultFeatures('apartment') })).json()
+      .property.id as string;
+    await linkWithCode(sindica, beto, units[1]!.id, betoUnit);
+    expect((await beto.patch('/api/account/preferences', { buildingNotices: false })).json().user.buildingNotices).toBe(false);
+    // O profissional da unidade não vê o painel do edifício, então não é avisado.
+    const pro = await account('pro@exemplo.com', 'Paulo Profissional');
+    await invite(ana, unitId, 'pro@exemplo.com', 'professional', pro);
+
+    const privado = (await sindica.post(`${p}/documents`, { type: 'contract', title: 'Contrato da portaria' })).json().document;
+    expect((await notices(ana)).notifications).toEqual([]);
+    const avcb = (await sindica.post(`${p}/documents`, { type: 'fire_certificate', title: 'AVCB', residentsVisible: true })).json().document;
+    let mine = (await notices(ana)).notifications;
+    expect(mine).toEqual([
+      expect.objectContaining({ kind: 'building_document_shared', category: 'building', documentId: avcb.id, propertyId: unitId, title: 'AVCB' }),
+    ]);
+    expect(mine[0]!.data).toMatchObject({ buildingName: 'Edifício Jardim' });
+    expect((await notices(beto)).notifications).toEqual([]);
+    expect((await notices(pro)).notifications).toEqual([]);
+    // Quem liberou não se avisa.
+    expect((await notices(sindica)).notifications.filter((n) => n.kind.startsWith('building_'))).toEqual([]);
+
+    // Esconder e liberar de novo não repete o aviso; enquanto escondido, ele some da central.
+    await sindica.patch(`/api/documents/${avcb.id}`, { residentsVisible: false });
+    expect((await notices(ana)).notifications).toEqual([]);
+    await sindica.patch(`/api/documents/${avcb.id}`, { residentsVisible: true });
+    mine = (await notices(ana)).notifications;
+    expect(mine).toHaveLength(1);
+    // Ele volta como lido: o recolhimento já o tinha tirado da frente.
+    expect(mine[0]!.readAt).not.toBeNull();
+    // Liberar um documento antes privado avisa normalmente.
+    await sindica.patch(`/api/documents/${privado.id}`, { residentsVisible: true });
+    expect((await notices(ana)).notifications.map((n) => n.title).sort()).toEqual(['AVCB', 'Contrato da portaria']);
+
+    // Assembleia: na criação já liberada, e outra liberada depois.
+    const ago = (
+      await sindica.post(`${p}/meetings`, { heldOn: today, title: 'AGO', decisions: ['Aprovadas as contas'], residentsVisible: true })
+    ).json().meeting;
+    const age = (await sindica.post(`${p}/meetings`, { heldOn: today, title: 'AGE da fachada' })).json().meeting;
+    await sindica.patch(`/api/meetings/${age.id}`, { residentsVisible: true });
+    await sindica.patch(`/api/meetings/${age.id}`, { title: 'AGE da fachada (revisada)' });
+    const meetingNotices = (await notices(ana)).notifications.filter((n) => n.kind === 'building_meeting_shared');
+    expect(meetingNotices.map((n) => n.meetingId).sort()).toEqual([ago.id, age.id].sort());
+    expect(meetingNotices.find((n) => n.meetingId === age.id)!.title).toBe('AGE da fachada (revisada)');
+
+    // O e-mail leva as novidades para quem quer; Beto, sem os avisos, não recebe.
+    await t.db.update(users).set({ emailVerifiedAt: new Date() });
+    t.mailer.outbox.length = 0;
+    await scan();
+    const mail = t.mailer.outbox.find((m) => m.to === 'ana@exemplo.com');
+    expect(mail?.text).toContain('Liberados pelo edifício aos moradores');
+    expect(mail!.text).toContain('AGO · Edifício Jardim');
+    expect(mail!.text).not.toContain('AVCB');
+    expect(t.mailer.outbox.find((m) => m.to === 'beto@exemplo.com')).toBeUndefined();
+
+    // Desligada a unidade, os avisos do edifício saem da central dela.
+    await ana.delete(`/api/properties/${unitId}/building/link`);
+    expect((await notices(ana)).notifications).toEqual([]);
+  });
+
+  it('o histórico guarda um retrato por semana, imutável, e cada papel vê o que já veria', async () => {
+    const { sindica, buildingId } = await setup();
+    const p = `/api/properties/${buildingId}`;
+    await sindica.post(`${p}/issues`, { title: 'Bomba d’água com ruído', category: 'hydraulic', priority: 'high' });
+    const first = (await sindica.get(`${p}/health/history`)).json().snapshots as HealthSnapshot[];
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ rulesVersion: 1, levels: { issues: 'urgent' }, metrics: { issuesOpen: 1, issuesHighPriority: 1, unitsTotal: 2 } });
+    // Um retrato só por semana: o job e uma nova consulta não criam outro nem mexem no primeiro.
+    await sindica.post(`${p}/issues`, { title: 'Portão', category: 'other' });
+    expect(await snapshotAllBuildings(t.db)).toMatchObject({ taken: 0 });
+    const again = (await sindica.get(`${p}/health/history`)).json().snapshots as HealthSnapshot[];
+    expect(again).toEqual(first);
+    // O retrato não guarda títulos.
+    const [row] = await t.db.select().from(buildingHealthSnapshots).where(eq(buildingHealthSnapshots.propertyId, buildingId));
+    expect(JSON.stringify(row)).not.toContain('Bomba');
+    // Uma semana anterior (como o job teria deixado) aparece em ordem, da mais recente à mais antiga.
+    await t.db.insert(buildingHealthSnapshots).values({
+      propertyId: buildingId,
+      periodStart: addDays(first[0]!.periodStart, -7),
+      rulesVersion: 1,
+      levels: { plan: 'ok', issues: 'ok' },
+      metrics: { ...first[0]!.metrics, issuesOpen: 0, issuesHighPriority: 0 },
+    });
+    expect(
+      ((await sindica.get(`${p}/health/history`)).json().snapshots as HealthSnapshot[]).map((s) => s.periodStart),
+    ).toEqual([first[0]!.periodStart, addDays(first[0]!.periodStart, -7)]);
+    // A chave única impede um segundo retrato da mesma semana, mesmo por fora da API.
+    await expect(
+      t.db.execute(
+        sql`insert into building_health_snapshots (property_id, period_start, rules_version, levels, metrics) values (${buildingId}, ${first[0]!.periodStart}, 1, '{}', '{}')`,
+      ),
+    ).rejects.toThrow();
+
+    // Quem não vê solicitações também não as vê no histórico.
+    const tecnico = await account('tecnico@exemplo.com', 'Técnico');
+    await invite(sindica, buildingId, 'tecnico@exemplo.com', 'professional', tecnico);
+    const forPro = (await tecnico.get(`${p}/health/history`)).json().snapshots as HealthSnapshot[];
+    const canIssues = forPro[0]!.metrics.issuesOpen !== null;
+    if (!canIssues) expect(forPro[0]!.levels).not.toHaveProperty('issues');
+    // Morador e estranho não alcançam a rota.
+    const ana = await account('outra@exemplo.com', 'Outra');
+    expect((await ana.get(`${p}/health/history`)).statusCode).toBe(404);
+  });
+
+  it('o dossiê do edifício leva a saúde e, se a gestão marcar, as assembleias liberadas', async () => {
+    const { sindica, buildingId } = await setup();
+    const p = `/api/properties/${buildingId}`;
+    const ata = (await sindica.post(`${p}/documents`, { type: 'minutes', title: 'Ata da AGO', residentsVisible: true })).json().document;
+    await sindica.post(`${p}/issues`, { title: 'Infiltração no apto do Sr. Lima', category: 'hydraulic' });
+    const ago = (
+      await sindica.post(`${p}/meetings`, {
+        heldOn: today,
+        title: 'AGO 2026',
+        decisions: ['Aprovadas as contas de 2025'],
+        documentId: ata.id,
+        residentsVisible: true,
+      })
+    ).json().meeting;
+    await sindica.post(`${p}/meetings`, { heldOn: today, title: 'Reunião reservada do conselho', decisions: ['Assunto interno'] });
+
+    const issue = async (body: object) => {
+      const res = await sindica.post(`${p}/dossiers`, body);
+      expect(res.statusCode, res.body).toBe(201);
+      const d = res.json().dossier;
+      return { d, manifest: (await sindica.get(`/api/dossiers/${d.id}/manifest`)).json().manifest as DossierManifest };
+    };
+    // Padrão: a saúde entra; as assembleias, não.
+    const { manifest: basic } = await issue({});
+    expect(basic.buildingHealth).toMatchObject({ asOf: today, rulesVersion: 1, metrics: { issuesOpen: 1 } });
+    expect(basic.buildingHealth!.areas.map((a) => a.area)).toContain('plan');
+    expect(basic.meetings).toBeNull();
+    expect(basic.building).toBeNull();
+    expect(JSON.stringify(basic.buildingHealth)).not.toContain('Lima');
+
+    const { d, manifest } = await issue({ includeMeetings: true, includeBuildingHealth: false });
+    expect(manifest.buildingHealth).toBeNull();
+    expect(manifest.meetings).toEqual([expect.objectContaining({ id: ago.id, title: 'AGO 2026', documentId: ata.id })]);
+    expect(JSON.stringify(manifest)).not.toContain('Reunião reservada');
+
+    const text = pdfPlainText((await sindica.get(`/api/dossiers/${d.id}/pdf`)).rawPayload);
+    expect(text).toContain('Assembleias');
+    expect(text).toContain('Aprovadas as contas de 2025');
+    const { d: withHealth } = await issue({});
+    expect(pdfPlainText((await sindica.get(`/api/dossiers/${withHealth.id}/pdf`)).rawPayload)).toContain('Saúde do edifício na emissão');
+
+    // A página pública mostra a fotografia e o que mudou depois.
+    const pub = async (code: string) => (await (await t.client()).get(`/api/public/dossiers/${code}`)).json().dossier.details.content;
+    expect((await pub(d.code)).meetings).toEqual([expect.objectContaining({ title: 'AGO 2026', change: 'unchanged' })]);
+    await sindica.patch(`/api/meetings/${ago.id}`, { residentsVisible: false });
+    expect((await pub(d.code)).meetings[0].change).toBe('removed');
+  });
+
+  it('dossiês antigos (sem saúde nem assembleias) continuam abrindo', async () => {
+    const { sindica, buildingId } = await setup();
+    const d = (await sindica.post(`/api/properties/${buildingId}/dossiers`, {})).json().dossier;
+    // Simula um manifesto da versão 6: sem as chaves novas.
+    await t.db.execute(sql`update dossiers set manifest = (manifest - 'buildingHealth' - 'meetings') || '{"version": 6}' where id = ${d.id}`);
+    const res = await (await t.client()).get(`/api/public/dossiers/${d.code}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().dossier.details.content).toMatchObject({ buildingHealth: null, meetings: null });
   });
 });

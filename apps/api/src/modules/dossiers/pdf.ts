@@ -5,6 +5,9 @@ import QRCode from 'qrcode';
 import {
   addDays,
   CATEGORIES,
+  HEALTH_AREA_LABELS,
+  HEALTH_LEVELS,
+  MEETING_KINDS,
   DOCUMENT_TYPES,
   ESSENTIAL_DOCUMENTS,
   FEATURES,
@@ -1067,6 +1070,44 @@ export async function renderDossierPdf(d: DossierData): Promise<Buffer> {
           b.documents.length ? b.documents.map((x) => `${x.title}${x.expiresOn ? ` (vence em ${brDate(x.expiresOn)})` : ''}`).join('\n') : 'Nenhum',
         ],
       ],
+    );
+  }
+
+  if (m.buildingHealth) {
+    const h = m.buildingHealth;
+    sub(
+      'Saúde do edifício na emissão',
+      `Situação de cada área em ${brDate(h.asOf)}, pelas regras do Zelo (versão ${h.rulesVersion}). É um retrato da organização da manutenção, não um laudo técnico.`,
+    );
+    table(
+      [
+        { title: 'Área', width: 0.28 },
+        { title: 'Situação', width: 0.2 },
+        { title: 'Por quê', width: 0.52 },
+      ],
+      h.areas.map((a) => [HEALTH_AREA_LABELS[a.area], HEALTH_LEVELS[a.level], a.reason]),
+    );
+    note(
+      `Unidades no cadastro: ${h.metrics.unitsTotal}, das quais ${h.metrics.unitsLinked} ligadas ao Zelo pelos moradores.`,
+    );
+  }
+
+  if (m.meetings?.length) {
+    sub(
+      'Assembleias',
+      'As deliberações que a gestão registrou e liberou aos moradores, como estavam na emissão. Não substituem a ata assinada.',
+    );
+    table(
+      [
+        { title: 'Data', width: 0.16 },
+        { title: 'Assembleia', width: 0.3 },
+        { title: 'Deliberações', width: 0.54 },
+      ],
+      m.meetings.map((x) => [
+        brDate(x.heldOn),
+        `${x.title}\n${MEETING_KINDS[x.kind]}${x.documentId ? ' · ata entre os documentos' : ''}`,
+        x.decisions.length ? x.decisions.map((t) => `• ${t}`).join('\n') : 'Sem deliberações registradas',
+      ]),
     );
   }
 

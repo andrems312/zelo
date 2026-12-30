@@ -10,6 +10,7 @@ import { runBackup } from '../modules/backup/run';
 import { pruneAuditEvents } from '../lib/audit';
 import { deleteExpiredSessions } from '../modules/auth/sessions';
 import { runReminderScan } from '../modules/notifications/reminders';
+import { snapshotAllBuildings } from '../modules/buildings/history';
 import { sealPendingRecords } from '../modules/records/seal';
 import { backfillDossierPdfHashes, pruneExpiredReceipts } from '../modules/dossiers/receipts';
 import { purgeTrashedProperties } from '../modules/properties/purge';
@@ -35,6 +36,8 @@ export async function startJobs(deps: {
   const jobs: { name: string; cron: string; expireInSeconds?: number; run: () => Promise<unknown> }[] = [
     // 7h55 no horário de Brasília: os lembretes chegam no começo do dia.
     { name: 'reminders-daily', cron: '55 7 * * *', run: () => runReminderScan(deps) },
+    // De madrugada: o retrato semanal da saúde de cada edifício (o primeiro da semana fica).
+    { name: 'building-health-snapshot', cron: '41 4 * * *', run: () => snapshotAllBuildings(deps.db) },
     {
       name: 'sessions-cleanup',
       cron: '17 3 * * *',

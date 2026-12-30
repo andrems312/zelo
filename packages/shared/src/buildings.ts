@@ -309,6 +309,13 @@ export interface BuildingHealth {
 }
 
 export type HealthArea = 'plan' | 'warranties' | 'inspections' | 'issues' | 'documents';
+export const HEALTH_AREA_LABELS: Record<HealthArea, string> = {
+  plan: 'Manutenção',
+  issues: 'Solicitações',
+  inspections: 'Vistorias e inspeções',
+  warranties: 'Garantias da construção',
+  documents: 'Documentos e assembleias',
+};
 export interface HealthVerdict {
   level: HealthLevel;
   /** Uma frase com o motivo, para o síndico saber o que olhar. */
@@ -385,3 +392,92 @@ export function healthVerdicts(h: BuildingHealth): Partial<Record<HealthArea, He
 
 /** O que a aba Edifício da unidade recebe: o painel, ou que ainda não há ligação. */
 export type UnitBuildingState = { linked: false } | ({ linked: true } & BuildingPanel);
+
+// ---------------------------------------------------------------------------
+// Histórico da saúde: um retrato por semana, tirado pelo job diário e nunca editado. Guarda
+// as situações como foram calculadas na época (com a versão das regras), para que uma regra
+// nova não reescreva o passado, e só contagens: nenhum título, nome ou unidade.
+// ---------------------------------------------------------------------------
+
+/** Sobe quando healthVerdicts muda: os retratos antigos continuam com a regra da época. */
+export const HEALTH_RULES_VERSION = 1;
+/** Quantas semanas a aba mostra (o banco guarda todas). */
+export const HEALTH_HISTORY_WEEKS = 26;
+
+export interface HealthMetrics {
+  unitsTotal: number;
+  unitsLinked: number;
+  planTotal: number;
+  planOverdue: number;
+  /** Null quando o retrato não tem a área (o papel de quem vê não a alcança). */
+  issuesOpen: number | null;
+  issuesHighPriority: number | null;
+  issuesFromResidents: number | null;
+  warrantiesActive: number | null;
+  warrantiesMaintenanceOverdue: number | null;
+  inspectionOpenFindings: number | null;
+  documentsExpired: number | null;
+  documentsExpiring: number | null;
+  documentsMissingEssential: number | null;
+}
+
+export interface HealthSnapshot {
+  /** Segunda-feira da semana do retrato. */
+  periodStart: IsoDate;
+  takenAt: string;
+  rulesVersion: number;
+  levels: Partial<Record<HealthArea, HealthLevel>>;
+  metrics: HealthMetrics;
+}
+
+/** Segunda-feira da semana de `date`. */
+export function weekStart(date: IsoDate): IsoDate {
+  const d = new Date(`${date}T12:00:00Z`);
+  const offset = (d.getUTCDay() + 6) % 7;
+  return addDays(date, -offset);
+}
+
+/** O retrato de uma saúde completa (calculada como síndico): situações e contagens. */
+export function healthSnapshotOf(h: BuildingHealth): Pick<HealthSnapshot, 'levels' | 'metrics'> {
+  const v = healthVerdicts(h);
+  const levels = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x!.level])) as HealthSnapshot['levels'];
+  return {
+    levels,
+    metrics: {
+      unitsTotal: h.units.total,
+      unitsLinked: h.units.linked,
+      planTotal: h.plan.total,
+      planOverdue: h.plan.overdue,
+      issuesOpen: h.issues?.open ?? null,
+      issuesHighPriority: h.issues?.highPriority ?? null,
+      issuesFromResidents: h.issues?.fromResidents ?? null,
+      warrantiesActive: h.warranties?.active ?? null,
+      warrantiesMaintenanceOverdue: h.warranties?.maintenanceOverdue ?? null,
+      inspectionOpenFindings: h.inspections ? (h.inspections.lastTechnical?.openFindings ?? 0) : null,
+      documentsExpired: h.documents?.expired.length ?? null,
+      documentsExpiring: h.documents?.expiring.length ?? null,
+      documentsMissingEssential: h.documents?.missingEssential.length ?? null,
+    },
+  };
+}
+
+/** As áreas que um retrato mostra a quem não vê tudo: o resto sai, situação e contagem. */
+export function trimSnapshot(s: HealthSnapshot, show: { issues: boolean; documents: boolean; inspections: boolean }): HealthSnapshot {
+  const levels = { ...s.levels };
+  const m = { ...s.metrics };
+  if (!show.issues) {
+    delete levels.issues;
+    m.issuesOpen = m.issuesHighPriority = m.issuesFromResidents = null;
+  }
+  if (!show.documents) {
+    delete levels.documents;
+    delete levels.warranties;
+    m.documentsExpired = m.documentsExpiring = m.documentsMissingEssential = null;
+    m.warrantiesActive = m.warrantiesMaintenanceOverdue = null;
+  }
+  if (!show.inspections) {
+    delete levels.inspections;
+    m.inspectionOpenFindings = null;
+  }
+  return { ...s, levels, metrics: m };
+}

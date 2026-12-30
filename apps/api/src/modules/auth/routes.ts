@@ -28,6 +28,7 @@ export function toPublicUser(user: User): PublicUser {
     email: user.email,
     emailVerified: user.emailVerifiedAt !== null,
     emailReminders: user.emailReminders,
+    buildingNotices: user.buildingNotices,
     createdAt: user.createdAt.toISOString(),
   };
 }

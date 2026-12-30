@@ -41,6 +41,8 @@ export const users = pgTable(
     /** Fuso usado para decidir o que é "hoje" nos lembretes. */
     timezone: text().notNull().default('America/Sao_Paulo'),
     emailReminders: boolean().notNull().default(true),
+    /** Avisos do edifício ligado (documentos e assembleias liberados aos moradores). */
+    buildingNotices: boolean().notNull().default(true),
     /** Quando a pessoa fechou a lista de primeiros passos. */
     onboardingDismissedAt: timestamp({ withTimezone: true }),
     /**
@@ -668,6 +670,8 @@ export const notificationKind = pgEnum('notification_kind', [
   'bill_overdue',
   'policy_expiring',
   'rent_overdue',
+  'building_document_shared',
+  'building_meeting_shared',
 ]);
 
 // ---------------------------------------------------------------------------
@@ -958,6 +962,8 @@ export const notifications = pgTable(
     leaseId: uuid().references((): AnyPgColumn => leases.id, { onDelete: 'cascade' }),
     /** Garantia da construção que está acabando. */
     warrantyId: uuid().references((): AnyPgColumn => constructionWarranties.id, { onDelete: 'cascade' }),
+    /** Assembleia liberada aos moradores do edifício. */
+    meetingId: uuid().references((): AnyPgColumn => buildingMeetings.id, { onDelete: 'cascade' }),
     kind: notificationKind().notNull(),
     /** Data a que o aviso se refere (vencimento, visita marcada, dia do acontecimento). */
     dueDate: date({ mode: 'string' }).notNull(),
@@ -1475,3 +1481,23 @@ export const buildingMeetings = pgTable(
   (t) => [index('building_meetings_property_idx').on(t.propertyId, t.heldOn)],
 );
 export type BuildingMeetingRow = typeof buildingMeetings.$inferSelect;
+
+/**
+ * Retrato semanal da saúde do edifício, tirado pelo job diário (o primeiro da semana fica) e
+ * nunca editado. Guarda as situações com a versão das regras e só contagens, sem títulos.
+ */
+export const buildingHealthSnapshots = pgTable(
+  'building_health_snapshots',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    propertyId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    periodStart: date({ mode: 'string' }).notNull(),
+    takenAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    rulesVersion: integer().notNull(),
+    levels: jsonb().$type<Record<string, string>>().notNull(),
+    metrics: jsonb().$type<Record<string, number | null>>().notNull(),
+  },
+  (t) => [uniqueIndex('building_health_snapshots_week_uq').on(t.propertyId, t.periodStart)],
+);

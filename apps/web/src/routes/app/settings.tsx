@@ -124,11 +124,15 @@ function NotificationsCard() {
   const qc = useQueryClient();
   const toast = useToast();
   const update = useMutation({
-    mutationFn: (emailReminders: boolean) =>
-      api<{ user: PublicUser }>('PATCH', '/account/preferences', { emailReminders }),
-    onSuccess: ({ user: updated }) => {
+    mutationFn: (prefs: { emailReminders?: boolean; buildingNotices?: boolean }) =>
+      api<{ user: PublicUser }>('PATCH', '/account/preferences', prefs),
+    onSuccess: ({ user: updated }, prefs) => {
       qc.setQueryData(meQuery.queryKey, updated);
-      toast.success(updated.emailReminders ? 'Lembretes por e-mail ativados.' : 'Lembretes por e-mail desativados.');
+      if (prefs.emailReminders !== undefined) {
+        toast.success(updated.emailReminders ? 'Lembretes por e-mail ativados.' : 'Lembretes por e-mail desativados.');
+      } else {
+        toast.success(updated.buildingNotices ? 'Avisos do edifício ativados.' : 'Avisos do edifício desativados.');
+      }
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -136,37 +140,52 @@ function NotificationsCard() {
   return (
     <Card>
       <CardHeader title="Lembretes" description="Avisamos 7 dias antes de cada manutenção e quando ela atrasa." />
-      <div className="flex items-start justify-between gap-4 p-5 sm:p-6">
-        <div>
-          <p id="email-reminders-label" className="font-medium text-stone-900">
-            Resumo por e-mail
-          </p>
-          <p className="mt-0.5 text-sm text-stone-600">
-            No máximo um e-mail por dia, só quando houver algo novo.
-            {!user.emailVerified && ' Confirme seu e-mail para recebê-lo.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={user.emailReminders}
-          aria-labelledby="email-reminders-label"
+      <div className="divide-y divide-stone-100">
+        <PreferenceSwitch
+          id="email-reminders"
+          title="Resumo por e-mail"
+          description={`No máximo um e-mail por dia, só quando houver algo novo.${user.emailVerified ? '' : ' Confirme seu e-mail para recebê-lo.'}`}
+          on={user.emailReminders}
           disabled={update.isPending}
-          onClick={() => update.mutate(!user.emailReminders)}
-          className={cn(
-            'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60',
-            user.emailReminders ? 'bg-brand-600' : 'bg-stone-300',
-          )}
-        >
-          <span
-            className={cn(
-              'inline-block size-5 rounded-full bg-white shadow transition-transform',
-              user.emailReminders ? 'translate-x-6' : 'translate-x-1',
-            )}
-          />
-        </button>
+          onToggle={() => update.mutate({ emailReminders: !user.emailReminders })}
+        />
+        <PreferenceSwitch
+          id="building-notices"
+          title="Novidades do edifício"
+          description="Para quem mora num edifício ligado ao Zelo: quando a gestão libera um documento ou registra uma assembleia. Na central e no resumo por e-mail."
+          on={user.buildingNotices}
+          disabled={update.isPending}
+          onToggle={() => update.mutate({ buildingNotices: !user.buildingNotices })}
+        />
       </div>
     </Card>
+  );
+}
+
+function PreferenceSwitch(props: { id: string; title: string; description: string; on: boolean; disabled: boolean; onToggle: () => void }) {
+  return (
+    <div className="flex items-start justify-between gap-4 p-5 sm:p-6">
+      <div>
+        <p id={`${props.id}-label`} className="font-medium text-stone-900">
+          {props.title}
+        </p>
+        <p className="mt-0.5 text-sm text-stone-600">{props.description}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={props.on}
+        aria-labelledby={`${props.id}-label`}
+        disabled={props.disabled}
+        onClick={props.onToggle}
+        className={cn(
+          'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60',
+          props.on ? 'bg-brand-600' : 'bg-stone-300',
+        )}
+      >
+        <span className={cn('inline-block size-5 rounded-full bg-white shadow transition-transform', props.on ? 'translate-x-6' : 'translate-x-1')} />
+      </button>
+    </div>
   );
 }
 

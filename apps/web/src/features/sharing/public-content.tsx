@@ -3,6 +3,9 @@ import { AlertTriangle, BadgeCheck, Home, KeyRound } from 'lucide-react';
 import {
   CATEGORIES,
   CONDO_APPROVALS,
+  HEALTH_AREA_LABELS,
+  HEALTH_LEVELS,
+  MEETING_KINDS,
   DOCUMENT_TYPES,
   inspectionTitle,
   POLICY_KINDS,
@@ -127,6 +130,8 @@ export function contentChanges(c: PublicDossierContent): string[] {
   push(count(c.insurance ?? [], 'removed'), 'apólice removida', 'apólices removidas');
   push(count(c.inspections ?? [], 'removed'), 'vistoria removida', 'vistorias removidas');
   push(count(c.inspections ?? [], 'changed'), 'vistoria reaberta e alterada', 'vistorias reabertas e alteradas');
+  push(count(c.meetings ?? [], 'changed'), 'assembleia alterada', 'assembleias alteradas');
+  push(count(c.meetings ?? [], 'removed'), 'assembleia retirada', 'assembleias retiradas');
   return out;
 }
 
@@ -610,6 +615,63 @@ export function BuildingSection({ building: b }: { building: NonNullable<PublicD
           </div>
         ))}
       </dl>
+    </Section>
+  );
+}
+
+/** Dossiê do edifício (versão 7): a saúde na emissão, sem listas de pessoas ou de unidades. */
+export function BuildingHealthSection({ health: h }: { health: NonNullable<PublicDossierContent['buildingHealth']> }) {
+  return (
+    <Section
+      title="Saúde do edifício na emissão"
+      description={`Situação de cada área em ${day(h.asOf) ?? '—'}, pelas regras do Zelo. Retrato da organização da manutenção, não laudo técnico.`}
+    >
+      <dl className="divide-y divide-stone-100">
+        {h.areas.map((a) => (
+          <div key={a.area} className="grid gap-1 px-5 py-3 sm:grid-cols-3 sm:px-6">
+            <dt className="text-sm text-stone-500">{HEALTH_AREA_LABELS[a.area]}</dt>
+            <dd className="text-sm text-stone-900 sm:col-span-2">
+              <span className="font-medium">{HEALTH_LEVELS[a.level]}.</span> {a.reason}
+            </dd>
+          </div>
+        ))}
+        <div className="grid gap-1 px-5 py-3 sm:grid-cols-3 sm:px-6">
+          <dt className="text-sm text-stone-500">Unidades</dt>
+          <dd className="text-sm text-stone-900 sm:col-span-2">
+            {h.metrics.unitsTotal} no cadastro, {h.metrics.unitsLinked} ligadas ao Zelo pelos moradores
+          </dd>
+        </div>
+      </dl>
+    </Section>
+  );
+}
+
+export function MeetingsSection({ meetings }: { meetings: NonNullable<PublicDossierContent['meetings']> }) {
+  if (!meetings.length) return null;
+  return (
+    <Section
+      title="Assembleias"
+      description="As deliberações que a gestão registrou e liberou aos moradores, como estavam na emissão. Não substituem a ata assinada."
+    >
+      <ul className="divide-y divide-stone-100">
+        {meetings.map((m) => (
+          <li key={`${m.heldOn}-${m.title}`} className="px-5 py-3 sm:px-6">
+            <p className="text-sm font-medium text-stone-900">{m.title}</p>
+            <p className="text-[13px] text-stone-500">
+              {MEETING_KINDS[m.kind]} · {day(m.heldOn) ?? '—'}
+              {m.documentId ? ' · ata entre os documentos' : ''}
+            </p>
+            <ChangeBadge change={m.change} fields={[]} filesChanged={0} />
+            {m.decisions.length > 0 && (
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-sm text-stone-700">
+                {m.decisions.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
     </Section>
   );
 }

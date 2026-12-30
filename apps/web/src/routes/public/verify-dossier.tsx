@@ -7,7 +7,14 @@ import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Alert, Card, Logo } from '@/components/ui/misc';
 import { Spinner } from '@/components/ui/spinner';
-import { BuildingSection, DossierContent, PlanSection, RequestsSection } from '@/features/sharing/public-content';
+import {
+  BuildingHealthSection,
+  BuildingSection,
+  DossierContent,
+  MeetingsSection,
+  PlanSection,
+  RequestsSection,
+} from '@/features/sharing/public-content';
 import { publicDossierFileUrl, publicDossierQuery } from '@/features/sharing/queries';
 import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
@@ -512,6 +519,8 @@ export function VerifyDossierPage() {
       )}
       {d.content?.plan && <PlanSection plan={d.content.plan} />}
       {d.content?.building && <BuildingSection building={d.content.building} />}
+      {d.content?.buildingHealth && <BuildingHealthSection health={d.content.buildingHealth} />}
+      {d.content?.meetings && <MeetingsSection meetings={d.content.meetings} />}
 
       {d.files.length > 0 && <FilesCard code={d.code} files={d.files} />}
 

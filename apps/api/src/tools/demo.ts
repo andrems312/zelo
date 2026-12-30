@@ -16,9 +16,10 @@ import { addDays, addMonths, CSRF_HEADER, CSRF_HEADER_VALUE, defaultFeatures, su
 import { buildApp } from '../app';
 import { loadConfig } from '../config';
 import { createDb } from '../db/client';
-import { users } from '../db/schema';
+import { buildingHealthSnapshots, users } from '../db/schema';
 import { MemoryMailer } from '../lib/mailer';
 import { runReminderScan } from '../modules/notifications/reminders';
+import { snapshotBuilding } from '../modules/buildings/history';
 
 export const DEMO_EMAIL = 'demo@zelo.local';
 export const DEMO_PASSWORD = 'casa-azul-2026!';
@@ -740,7 +741,37 @@ try {
   // Um código entregue e ainda não usado, para a lista mostrar a situação.
   cookie = roberto;
   await call('POST', `/building-units/${(predioUnits as { id: string }[])[0]!.id}/code`);
+  // Depois de a Ana ligar a unidade, o síndico libera o regulamento: ela recebe o aviso.
+  const regulamento = await bdoc({ type: 'condominium', title: 'Regulamento interno', issuedOn: ago(30), residentsVisible: true });
+  await upload(bid, `documentId=${regulamento}`, 'regulamento.pdf', await pdf('Regulamento interno', ['Documento fictício, apenas para demonstração.']));
   cookie = ana;
+
+  // A evolução da saúde: o retrato desta semana é o real; as semanas anteriores são
+  // fictícias (só na demonstração), com o plano saindo de atrasos para em dia.
+  await snapshotBuilding(db, bid);
+  const [current] = await db.select().from(buildingHealthSnapshots).where(eq(buildingHealthSnapshots.propertyId, bid));
+  if (current) {
+    const past = [
+      { weeks: 5, overdue: 4, plan: 'attention', issues: 'attention', linked: 0 },
+      { weeks: 4, overdue: 3, plan: 'attention', issues: 'attention', linked: 0 },
+      { weeks: 3, overdue: 2, plan: 'attention', issues: 'ok', linked: 1 },
+      { weeks: 2, overdue: 1, plan: 'attention', issues: 'ok', linked: 1 },
+      { weeks: 1, overdue: 0, plan: 'ok', issues: 'ok', linked: 1 },
+    ];
+    await db
+      .insert(buildingHealthSnapshots)
+      .values(
+        past.map((w) => ({
+          propertyId: bid,
+          periodStart: addDays(current.periodStart, -7 * w.weeks),
+          takenAt: new Date(Date.now() - w.weeks * 7 * 86_400_000),
+          rulesVersion: current.rulesVersion,
+          levels: { ...current.levels, plan: w.plan, issues: w.issues },
+          metrics: { ...current.metrics, planOverdue: w.overdue, unitsLinked: w.linked },
+        })),
+      )
+      .onConflictDoNothing();
+  }
 
   // Os avisos com data (manutenções, garantias, documentos, solicitações) saem do job diário:
   // roda uma vez agora para a central já ter o que mostrar.

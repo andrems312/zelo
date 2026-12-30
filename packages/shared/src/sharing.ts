@@ -3,6 +3,7 @@ import { emailSchema } from './auth';
 import type { Category, PropertyKind } from './catalog';
 import type { IntervalUnit, IsoDate } from './dates';
 import type { InspectionKind, RiskLevel } from './inspections';
+import type { HealthArea, HealthLevel, HealthMetrics, MeetingKind } from './buildings';
 import type { PolicyKind } from './insurance';
 import type { IssueStatus } from './issues';
 import type { CondoApproval, RenovationStatus } from './renovations';
@@ -266,6 +267,10 @@ export const createDossierInput = z.object({
   includeOpenRequests: z.boolean().default(true),
   /** Só vale para a unidade ligada a um edifício: o resumo do edifício no dossiê. */
   includeBuilding: z.boolean().default(true),
+  /** Só vale para o dossiê de um edifício: a saúde e as assembleias liberadas aos moradores. */
+  includeBuildingHealth: z.boolean().default(true),
+  // As deliberações são texto livre da gestão: entram só se ela marcar, depois de revisar.
+  includeMeetings: z.boolean().default(false),
   /** Por quantos dias o código e o link funcionam, contando da emissão; null = o máximo de 5 anos. */
   validDays: validDaysSchema.default(DEFAULT_DOSSIER_VALIDITY),
   /** Quem tem o link pode abrir os documentos, notas e manuais fotografados na emissão. */
@@ -322,7 +327,7 @@ export interface OwnershipEvent {
  * 4: ambientes, reformas em obra ou concluídas, seguros vigentes, vistorias finalizadas (fora as
  * de entrada e saída do inquilino) e a data em que o dono conferiu os dados. Sem valores.
  */
-export const DOSSIER_MANIFEST_VERSION = 6;
+export const DOSSIER_MANIFEST_VERSION = 7;
 
 /** Um arquivo como estava na emissão: a impressão digital (SHA-256) prova se mudou depois. */
 export interface ManifestFile {
@@ -489,6 +494,28 @@ export interface DossierManifest {
   warranties?: ManifestWarranty[];
   /** Versão 6 em diante: o edifício a que a unidade está ligada (null se não está ou se o dono tirou). */
   building?: ManifestBuilding | null;
+  /** Versão 7 em diante, só no dossiê de um edifício: a saúde na emissão (situações e contagens). */
+  buildingHealth?: ManifestBuildingHealth | null;
+  /** Versão 7 em diante, só no dossiê de um edifício: as assembleias liberadas aos moradores. */
+  meetings?: ManifestMeeting[] | null;
+}
+
+export interface ManifestBuildingHealth {
+  asOf: IsoDate;
+  rulesVersion: number;
+  areas: { area: HealthArea; level: HealthLevel; reason: string }[];
+  metrics: HealthMetrics;
+}
+
+/** Só as liberadas aos moradores: o que a gestão já tornou público para o condomínio. */
+export interface ManifestMeeting {
+  id: string;
+  kind: MeetingKind;
+  heldOn: IsoDate;
+  title: string;
+  decisions: string[];
+  /** A ata, se ela está entre os documentos deste dossiê. */
+  documentId: string | null;
 }
 
 /**
@@ -675,6 +702,9 @@ export interface PublicDossierContent {
   dataConfirmedAt: string | null;
   /** Versão 6 em diante: o edifício como estava na emissão (null se não entrou). */
   building: ManifestBuilding | null;
+  /** Versão 7 em diante, nos dossiês de edifício (null nos outros e nos antigos). */
+  buildingHealth: ManifestBuildingHealth | null;
+  meetings: (Omit<ManifestMeeting, 'id'> & { change: ManifestChange })[] | null;
   /**
    * O imóvel mudou de proprietário depois da emissão: a comparação com o estado atual para
    * nessa data. O que o novo proprietário fez depois não aparece para quem tem o link antigo.

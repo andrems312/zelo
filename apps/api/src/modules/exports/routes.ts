@@ -45,6 +45,7 @@ const SECTIONS: [file: string, path: string, detail?: string][] = [
   ['edificio', '/building'],
   ['assembleias', '/meetings'],
   ['saude-do-edificio', '/health'],
+  ['saude-do-edificio-historico', '/health/history'],
 ];
 
 /** Objetos de arquivo (Attachment) em qualquer ponto de uma resposta. */

@@ -20,6 +20,7 @@ import { periodName, requireItemPermission, requirePermission } from '../../lib/
 import { AppError, errors } from '../../lib/errors';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { isBuildingProperty } from '../buildings/service';
+import { notifyResidents, retractResidentNotices } from '../buildings/notices';
 import { toAttachment } from '../records/service';
 import { deleteWithFiles, fileTargets } from '../../lib/storage-deletions';
 import { dismissNotices } from '../notifications/dismiss';
@@ -188,8 +189,9 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
           residentsVisible: Boolean(b.residentsVisible) && (await isBuildingProperty(db, req.params.id)),
           createdById: user.id,
         })
-        .returning({ id: propertyDocuments.id });
+        .returning({ id: propertyDocuments.id, residentsVisible: propertyDocuments.residentsVisible });
       await logDocumentEvent(tx, inserted!.id, user.id, 'created');
+      if (inserted!.residentsVisible) await notifyResidents(tx, { buildingId: req.params.id, actorId: user.id, documentId: inserted!.id });
       return inserted;
     });
     return reply.status(201).send({ document: await one(row!.id, user.timezone) });
@@ -214,6 +216,12 @@ export const documentRoutes: FastifyPluginAsyncZod = async (app) => {
       await db.transaction(async (tx) => {
         await tx.update(propertyDocuments).set(b).where(eq(propertyDocuments.id, item.id));
         await logDocumentEvent(tx, item.id, user.id, 'updated', changes);
+        // Liberar aos moradores avisa uma vez; esconder de novo tira o aviso da frente.
+        if (changes.residentsVisible?.to === true && !item.archivedAt) {
+          await notifyResidents(tx, { buildingId: item.propertyId, actorId: user.id, documentId: item.id });
+        } else if (changes.residentsVisible?.to === false) {
+          await retractResidentNotices(tx, { documentId: item.id });
+        }
       });
     }
     return { document: await one(item.id, user.timezone) };

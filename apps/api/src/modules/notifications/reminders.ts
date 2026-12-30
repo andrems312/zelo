@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import {
   addDays,
   DOCUMENT_EXPIRED_NOTICE_DAYS,
@@ -17,6 +17,7 @@ import {
 import type { Config } from '../../config';
 import type { Db } from '../../db/client';
 import {
+  buildingMeetings,
   equipment,
   expenses,
   incomes,
@@ -36,6 +37,7 @@ import {
 import { remindersDigestMessage, type DigestItem } from '../../lib/email-templates';
 import type { Mailer } from '../../lib/mailer';
 import { issueAlertCandidates } from './issue-alerts';
+import { buildingNoticeVisibleSql } from '../buildings/notices';
 import { activeMember, roleCanSql, taskVisibleSql } from '../../lib/access';
 import { currentPeriodExpense, materializeBills } from '../finance/service';
 import { currentPolicy } from '../insurance/service';
@@ -118,7 +120,7 @@ export async function runReminderScan(deps: { db: Db; mailer: Mailer; config: Co
 type NewNotification = typeof notifications.$inferInsert;
 
 /** Nome do assunto do aviso; usado com os leftJoins de tarefa, equipamento, serviço, documento e solicitação. */
-export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title}, ${insurancePolicies.insurer}, ${leases.tenantName}, ${constructionWarranties.title})`;
+export const subjectTitle = sql<string>`coalesce(${maintenanceTasks.title}, ${equipment.name}, ${serviceRecords.title}, ${propertyDocuments.title}, ${issues.title}, ${expenses.title}, ${insurancePolicies.insurer}, ${leases.tenantName}, ${constructionWarranties.title}, ${buildingMeetings.title})`;
 
 /** Garantias (de equipamentos e de serviços não anulados) que acabam nos próximos 30 dias. */
 async function warrantyCandidates(db: Db, now: Date): Promise<NewNotification[]> {
@@ -397,6 +399,7 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
       dueDate: notifications.dueDate,
       title: subjectTitle,
       propertyName: properties.name,
+      data: notifications.data,
     })
     .from(notifications)
     .innerJoin(users, eq(users.id, notifications.userId))
@@ -409,12 +412,27 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
     .leftJoin(insurancePolicies, eq(insurancePolicies.id, notifications.policyId))
     .leftJoin(leases, eq(leases.id, notifications.leaseId))
       .leftJoin(constructionWarranties, eq(constructionWarranties.id, notifications.warrantyId))
+    .leftJoin(buildingMeetings, eq(buildingMeetings.id, notifications.meetingId))
     .innerJoin(properties, eq(properties.id, notifications.propertyId))
     .where(
       and(
         isNull(notifications.emailedAt),
-        // O e-mail diário continua só com os avisos de antes; os de solicitação ficam na central.
-        inArray(notifications.kind, [...EMAIL_NOTIFICATION_KINDS]),
+        // Das solicitações, o e-mail leva só as que um morador abriu pelo painel do edifício:
+        // a gestão não acompanha o painel o dia todo. As demais ficam na central.
+        or(
+          inArray(notifications.kind, [...EMAIL_NOTIFICATION_KINDS]),
+          and(
+            eq(notifications.kind, 'issue_update'),
+            sql`${notifications.data}->>'action' = 'created'`,
+            sql`${notifications.data}->>'unitName' is not null`,
+          ),
+        ),
+        // O aviso do edifício só vale enquanto a ligação e a liberação valem (e com a preferência).
+        buildingNoticeVisibleSql(),
+        or(
+          sql`${notifications.kind} not in ('building_document_shared', 'building_meeting_shared')`,
+          eq(users.buildingNotices, true),
+        ),
         // Documento arquivado antes do e-mail sair: o aviso perdeu o sentido.
         isNull(propertyDocuments.archivedAt),
         // Conta paga antes do e-mail sair: o aviso perdeu o sentido.
@@ -430,11 +448,18 @@ async function sendDigests({ db, mailer, config }: { db: Db; mailer: Mailer; con
   for (const p of pending) {
     const entry = byUser.get(p.userId) ?? { email: p.email, name: p.name, ids: [], items: [] };
     entry.ids.push(p.notificationId);
+    const d = (p.data ?? {}) as Record<string, unknown>;
     entry.items.push({
       title: p.title,
       propertyName: p.propertyName,
       dueDate: p.dueDate,
-      kind: p.kind as DigestItem['kind'],
+      kind: (p.kind === 'issue_update' ? 'resident_request' : p.kind) as DigestItem['kind'],
+      detail:
+        p.kind === 'issue_update'
+          ? `Unidade ${String(d.unitName)}${typeof d.actorName === 'string' ? ` · ${d.actorName}` : ''}`
+          : typeof d.buildingName === 'string'
+            ? d.buildingName
+            : undefined,
     });
     byUser.set(p.userId, entry);
   }

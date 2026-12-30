@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { FEATURES, featuresFor, templatesFor, defaultFeatures, UNIT_KINDS } from './catalog';
-import { formatUnitCode, healthVerdicts, linkUnitInput, normalizeUnitCode, unitName, unitsByFloor, type BuildingHealth } from './buildings';
+import {
+  formatUnitCode,
+  healthVerdicts,
+  healthSnapshotOf,
+  linkUnitInput,
+  normalizeUnitCode,
+  trimSnapshot,
+  unitName,
+  unitsByFloor,
+  weekStart,
+  type BuildingHealth,
+} from './buildings';
+import { describeNotification } from './notifications';
 import { suggestedRooms } from './rooms';
 
 describe('edifícios', () => {
@@ -90,5 +102,50 @@ describe('saúde do edifício', () => {
   it('a área que o papel não vê não tem veredito', () => {
     const v = healthVerdicts({ ...base, warranties: null, documents: null, issues: null, inspections: null });
     expect(Object.keys(v)).toEqual(['plan']);
+  });
+});
+
+describe('histórico da saúde e avisos do edifício', () => {
+  it('a semana começa na segunda-feira', () => {
+    expect(weekStart('2026-12-28')).toBe('2026-12-28'); // segunda
+    expect(weekStart('2026-12-29')).toBe('2026-12-28');
+    expect(weekStart('2027-01-03')).toBe('2026-12-28'); // domingo
+    expect(weekStart('2027-01-04')).toBe('2027-01-04');
+  });
+
+  it('o retrato guarda só situações e contagens, e quem não vê uma área não a recebe', () => {
+    const h: BuildingHealth = {
+      today: '2026-12-29',
+      units: { total: 10, linked: 4 },
+      plan: { total: 8, overdue: 1, dueSoon: 0, doneLast12Months: 3, toConfirm: 0, overdueTasks: [] },
+      warranties: { active: 2, maintenanceOverdue: 0, ending: [] },
+      inspections: { last: null, lastTechnical: null, drafts: 0 },
+      issues: { open: 2, highPriority: 1, fromResidents: 1, oldestOpenOn: '2026-12-20', doneLast90Days: 0, openList: [] },
+      documents: { expired: [], expiring: [], missingEssential: ['AVCB'], lastMeeting: null },
+    };
+    const snap = healthSnapshotOf(h);
+    expect(snap.levels).toEqual({ plan: 'attention', warranties: 'ok', inspections: 'empty', issues: 'urgent', documents: 'attention' });
+    expect(snap.metrics).toMatchObject({ unitsLinked: 4, planOverdue: 1, issuesOpen: 2, documentsMissingEssential: 1, inspectionOpenFindings: 0 });
+    const trimmed = trimSnapshot(
+      { periodStart: '2026-12-28', takenAt: '', rulesVersion: 1, ...snap },
+      { issues: false, documents: false, inspections: true },
+    );
+    expect(Object.keys(trimmed.levels).sort()).toEqual(['inspections', 'plan']);
+    expect(trimmed.metrics).toMatchObject({ issuesOpen: null, warrantiesActive: null, documentsExpired: null, planOverdue: 1 });
+  });
+
+  it('o aviso de solicitação diz de que unidade veio', () => {
+    const base = { kind: 'issue_update' as const, title: 'Portão', dueDate: '2026-12-29' };
+    expect(describeNotification({ ...base, data: { action: 'created', actorName: 'Ana', unitName: 'Apto 11' } }, '2026-12-29')).toMatchObject({
+      headline: 'Ana abriu a solicitação "Portão"',
+      detail: 'Unidade Apto 11',
+    });
+    expect(describeNotification({ ...base, data: { action: 'note', actorName: 'Ana', text: 'Ainda travando' } }, '2026-12-29').detail).toBe(
+      'Ainda travando',
+    );
+    expect(
+      describeNotification({ kind: 'building_meeting_shared', title: 'AGO', dueDate: '2026-12-29', data: { buildingName: 'Jardim', heldOn: '2026-12-20' } }, '2026-12-29')
+        .detail,
+    ).toBe('Jardim compartilhou as deliberações da assembleia de 20 dez 2026. Veja na aba Edifício.');
   });
 });

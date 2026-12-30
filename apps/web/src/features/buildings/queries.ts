@@ -1,6 +1,7 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
   BuildingHealth,
+  HealthSnapshot,
   BuildingMeeting,
   BuildingPanelIssue,
   BuildingUnit,
@@ -102,6 +103,13 @@ export const healthQuery = (buildingId: string) =>
   queryOptions({
     queryKey: ['properties', buildingId, 'health'],
     queryFn: () => api<{ health: BuildingHealth }>('GET', `/properties/${buildingId}/health`).then((r) => r.health),
+  });
+
+export const healthHistoryQuery = (buildingId: string) =>
+  queryOptions({
+    queryKey: ['properties', buildingId, 'health', 'history'],
+    queryFn: () =>
+      api<{ snapshots: HealthSnapshot[] }>('GET', `/properties/${buildingId}/health/history`).then((r) => r.snapshots),
   });
 
 export const meetingsQuery = (buildingId: string) =>

@@ -58,7 +58,21 @@ export interface DigestItem {
   title: string;
   propertyName: string;
   dueDate: string;
-  kind: 'overdue' | 'due_soon' | 'warranty_expiring' | 'document_expiring' | 'document_expired' | 'bill_due_soon' | 'bill_overdue' | 'policy_expiring' | 'rent_overdue';
+  kind:
+    | 'overdue'
+    | 'due_soon'
+    | 'warranty_expiring'
+    | 'document_expiring'
+    | 'document_expired'
+    | 'bill_due_soon'
+    | 'bill_overdue'
+    | 'policy_expiring'
+    | 'rent_overdue'
+    | 'resident_request'
+    | 'building_document_shared'
+    | 'building_meeting_shared';
+  /** Complemento da linha (a unidade de quem abriu, o edifício que liberou). */
+  detail?: string;
 }
 
 function formatBrDate(iso: string) {
@@ -76,6 +90,9 @@ const VERB: Record<DigestItem['kind'], string> = {
   bill_overdue: 'venceu em',
   policy_expiring: 'vigência termina em',
   rent_overdue: 'venceu em',
+  resident_request: 'aberta em',
+  building_document_shared: 'liberado em',
+  building_meeting_shared: 'compartilhada em',
 };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -89,6 +106,8 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
   const expiring = items.filter((i) => i.kind === 'document_expiring' || i.kind === 'policy_expiring');
   const bills = items.filter((i) => i.kind === 'bill_due_soon' || i.kind === 'bill_overdue');
   const rents = items.filter((i) => i.kind === 'rent_overdue');
+  const requests = items.filter((i) => i.kind === 'resident_request');
+  const shared = items.filter((i) => i.kind === 'building_document_shared' || i.kind === 'building_meeting_shared');
   const subject =
     overdue.length > 0
       ? `${plural(overdue.length, 'manutenção atrasada', 'manutenções atrasadas')} no seu imóvel`
@@ -102,9 +121,14 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
               ? `${plural(bills.length, 'conta do imóvel vence', 'contas do imóvel vencem')} em breve`
               : rents.length > 0
                 ? `${plural(rents.length, 'aluguel a confirmar', 'aluguéis a confirmar')}`
-                : `${plural(warranties.length, 'garantia está acabando', 'garantias estão acabando')}`;
+                : requests.length > 0
+                  ? `${plural(requests.length, 'solicitação nova de morador', 'solicitações novas de moradores')}`
+                  : warranties.length > 0
+                    ? `${plural(warranties.length, 'garantia está acabando', 'garantias estão acabando')}`
+                    : `Novidades do edifício: ${plural(shared.length, 'item liberado', 'itens liberados')} aos moradores`;
 
-  const line = (i: DigestItem) => `${i.title} · ${i.propertyName} · ${VERB[i.kind]} ${formatBrDate(i.dueDate)}`;
+  const line = (i: DigestItem) =>
+    [i.title, i.detail, i.propertyName, `${VERB[i.kind]} ${formatBrDate(i.dueDate)}`].filter(Boolean).join(' · ');
   const textBlocks = [
     overdue.length ? `Atrasadas:\n${overdue.map((i) => `- ${line(i)}`).join('\n')}` : '',
     expired.length ? `Documentos vencidos (providencie a renovação):\n${expired.map((i) => `- ${line(i)}`).join('\n')}` : '',
@@ -117,6 +141,8 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
     warranties.length
       ? `Garantias acabando (acione antes do fim, se houver defeito):\n${warranties.map((i) => `- ${line(i)}`).join('\n')}`
       : '',
+    requests.length ? `Solicitações de moradores:\n${requests.map((i) => `- ${line(i)}`).join('\n')}` : '',
+    shared.length ? `Liberados pelo edifício aos moradores:\n${shared.map((i) => `- ${line(i)}`).join('\n')}` : '',
   ].filter(Boolean);
 
   const rows = (list: DigestItem[], color: string) =>
@@ -124,7 +150,7 @@ export function remindersDigestMessage(to: string, name: string, items: DigestIt
       .map(
         (i) => `<tr><td style="padding:10px 0;border-bottom:1px solid #e7e5e4">
 <div style="font-size:15px;font-weight:bold;color:#1c1917">${escapeHtml(i.title)}</div>
-<div style="font-size:13px;color:#57534e">${escapeHtml(i.propertyName)} · <span style="color:${color}">${VERB[i.kind]} ${formatBrDate(i.dueDate)}</span></div>
+<div style="font-size:13px;color:#57534e">${i.detail ? `${escapeHtml(i.detail)} · ` : ''}${escapeHtml(i.propertyName)} · <span style="color:${color}">${VERB[i.kind]} ${formatBrDate(i.dueDate)}</span></div>
 </td></tr>`,
       )
       .join('');
@@ -146,6 +172,8 @@ ${section('Documentos vencendo', expiring, '#b45309')}
 ${section('Contas a pagar', bills, '#b45309')}
 ${section('Aluguéis a confirmar', rents, '#b45309')}
 ${section('Garantias acabando', warranties, '#1a5c4c')}
+${section('Solicitações de moradores', requests, '#1a5c4c')}
+${section('Liberados pelo edifício', shared, '#1a5c4c')}
 <tr><td style="padding-top:24px"><a href="${escapeHtml(url)}" style="display:inline-block;background:#1a5c4c;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:8px">Ver no Zelo</a></td></tr>
 <tr><td style="font-size:12px;line-height:1.6;color:#78716c;padding-top:24px">Você recebe este resumo porque os lembretes por e-mail estão ativados. Para desativar, acesse Configurações no Zelo.</td></tr>
 </table></td></tr></table></body></html>`;
