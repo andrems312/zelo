@@ -18,7 +18,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { CsvMapping, DossierManifest, ImportIssue, ImportRowData, ImportRowSource, RentStep, TransferHandover } from '@zelo/shared';
+import type { BuildingDraftData, CsvMapping, DossierManifest, ImportIssue, ImportRowData, ImportRowSource, RentStep, TransferHandover } from '@zelo/shared';
 
 const timestamps = {
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
@@ -1586,6 +1586,8 @@ export const buildingManagements = pgTable(
     endedById: uuid().references(() => users.id, { onDelete: 'set null' }),
     /** revoked (o síndico encerrou), replaced (veio outra), left (a administradora saiu). */
     endReason: text(),
+    /** O vínculo nasceu de um pré-cadastro aceito pelo síndico. */
+    draftId: uuid().references((): AnyPgColumn => buildingDrafts.id, { onDelete: 'set null' }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1609,3 +1611,48 @@ export const managementAssignments = pgTable(
   },
   (t) => [primaryKey({ columns: [t.managementId, t.userId] })],
 );
+
+/**
+ * Pré-cadastro de edifício pela administradora (docs/ADMINISTRADORAS.md §8). Não é um imóvel:
+ * guarda só o que a administradora informou e o convite ao síndico. O edifício só nasce quando
+ * o síndico aceita, com ele como dono; até lá a administradora não tem acesso a nada do condomínio.
+ */
+export const buildingDrafts = pgTable(
+  'building_drafts',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    /** Dados básicos informados pela administradora (não confirmados). */
+    data: jsonb().$type<BuildingDraftData>().notNull(),
+    /** Para achar duplicidade na própria carteira: nome e endereço normalizados. */
+    dedupeKey: text().notNull(),
+    /** Contato do síndico: some quando o convite termina sem aceite. */
+    managerName: text(),
+    managerEmail: text(),
+    /** Nível que a administradora pede; o síndico decide no aceite. */
+    proposedAccess: memberRole().notNull().default('editor'),
+    message: text(),
+    tokenHash: text().unique(),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    sentCount: integer().notNull().default(1),
+    /** pending | accepted | declined | canceled (expirado = pending com prazo vencido). */
+    status: text().notNull().default('pending'),
+    declineReason: text(),
+    endedAt: timestamp({ withTimezone: true }),
+    acceptedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    canceledById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /** O edifício que o aceite criou ou ligou. */
+    buildingId: uuid().references(() => properties.id, { onDelete: 'set null' }),
+    /** Se o síndico usou um edifício que já existia no Zelo (o histórico dele foi preservado). */
+    linkedExisting: boolean().notNull().default(false),
+    createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    ...timestamps,
+  },
+  (t) => [
+    index('building_drafts_org_idx').on(t.organizationId, t.status),
+    uniqueIndex('building_drafts_pending_dedupe').on(t.organizationId, t.dedupeKey).where(sql`${t.status} = 'pending'`),
+  ],
+);
+export type BuildingDraftRow = typeof buildingDrafts.$inferSelect;

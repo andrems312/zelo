@@ -351,3 +351,36 @@ export function managementChangedMessage(
     html: layout({ title: started ? 'Novo edifício na carteira' : 'Edifício saiu da carteira', intro, cta: 'Abrir a carteira', url, outro }),
   };
 }
+
+/** A administradora pré-cadastrou o edifício e convida o síndico a conferir e assumir. */
+export function buildingDraftInviteMessage(
+  to: string,
+  managerName: string,
+  inviterName: string,
+  organizationName: string,
+  buildingName: string,
+  message: string | null,
+  url: string,
+): MailMessage {
+  const intro = `Olá, ${managerName}. ${inviterName}, da administradora "${organizationName}", pré-cadastrou o edifício "${buildingName}" no Zelo e convida você, como síndico, a conferir os dados e assumir a gestão.${message ? ` Mensagem da administradora: "${message}"` : ''}`;
+  const outro = `Nada fica ativo sem você: o edifício só passa a existir no Zelo se você aceitar, com você como responsável, e você escolhe o que a administradora pode fazer. Se não é o síndico ou não reconhece o pedido, recuse pelo link. O convite vale por 14 dias e só pode ser aceito com uma conta no Zelo usando este e-mail (${to}).`;
+  return {
+    to,
+    subject: `Confirme o edifício "${buildingName}" no Zelo`,
+    text: `${intro}\n\nConferir e responder: ${url}\n\n${outro}`,
+    html: layout({ title: 'Confirme o edifício do seu condomínio', intro, cta: 'Conferir os dados', url, outro }),
+  };
+}
+
+/** O síndico respondeu ao pré-cadastro. */
+export function buildingDraftAnsweredMessage(to: string, buildingName: string, accepted: boolean, detail: string, url: string): MailMessage {
+  const intro = accepted
+    ? `O síndico aceitou o pré-cadastro de "${buildingName}" no Zelo: o edifício entrou na carteira (${detail}).`
+    : `O síndico recusou o pré-cadastro de "${buildingName}" no Zelo. Motivo indicado: ${detail}. O pré-cadastro foi encerrado e os dados de contato do síndico foram apagados.`;
+  return {
+    to,
+    subject: accepted ? `"${buildingName}" foi confirmado pelo síndico` : `O síndico recusou o pré-cadastro de "${buildingName}"`,
+    text: `${intro}\n\nAbrir a carteira: ${url}`,
+    html: layout({ title: accepted ? 'Edifício confirmado' : 'Pré-cadastro recusado', intro, cta: 'Abrir a carteira', url, outro: 'Você recebe este aviso por administrar a administradora no Zelo.' }),
+  };
+}

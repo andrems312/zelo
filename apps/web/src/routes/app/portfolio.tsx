@@ -54,6 +54,7 @@ import {
   useUpdateOrgMember,
   type ManagementWithAssigned,
 } from '@/features/organizations/queries';
+import { DraftsCard, PendingDraftsNotice } from '@/features/organizations/drafts-panel';
 import { DOT, ReportButton } from '@/features/organizations/report-dialog';
 import { EmptyState, formatIsoDate } from '@/features/properties/ui';
 import { ApiError, errorMessage } from '@/lib/api';
@@ -200,7 +201,14 @@ function Dashboard({ org }: { org: Organization }) {
   }
   if (portfolio.isError) return <Alert tone="error">{errorMessage(portfolio.error)}</Alert>;
   const p = portfolio.data;
-  if (!p.buildings.length) return <NoBuildings org={org} scope={p.scope} />;
+  if (!p.buildings.length) {
+    return (
+      <div className="space-y-4">
+        <PendingDraftsNotice org={org} count={p.totals.pendingDrafts} />
+        <NoBuildings org={org} scope={p.scope} />
+      </div>
+    );
+  }
   const shown = p.buildings
     .filter((b) => !onlyMine || b.mine)
     .filter((b) => filter === 'all' || (filter === 'urgent' ? Object.values(b.levels).includes('urgent') : b.trend === 'worse'));
@@ -208,6 +216,7 @@ function Dashboard({ org }: { org: Organization }) {
 
   return (
     <div className="space-y-6">
+      <PendingDraftsNotice org={org} count={p.totals.pendingDrafts} />
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Kpi label="Edifícios" value={p.totals.buildings} hint={`${p.totals.unitsLinked} de ${plural(p.totals.unitsTotal, 'unidade ligada', 'unidades ligadas')}`} />
         <Kpi label="Com prioridade" value={p.totals.urgent} tone={p.totals.urgent ? 'red' : undefined} hint={p.totals.attention === 1 ? '1 pede atenção' : `${p.totals.attention} pedem atenção`} />
@@ -328,7 +337,7 @@ function NoBuildings({ org, scope }: { org: Organization; scope: Portfolio['scop
         action={scope === 'all' && org.connectCode ? <CodeBox code={org.connectCode} orgId={org.id} className="text-left" /> : undefined}
       >
         {scope === 'all'
-          ? 'Passe o código da administradora ao síndico. Ele abre o edifício no Zelo, vai na aba Administradora e digita o código.'
+          ? 'Passe o código da administradora ao síndico (ele abre o edifício no Zelo, vai na aba Administradora e digita o código), ou pré-cadastre o edifício em "Edifícios e equipe" para convidar o síndico por e-mail.'
           : 'Peça a quem administra a administradora no Zelo para atribuir edifícios a você.'}
       </EmptyState>
     </Card>
@@ -439,6 +448,7 @@ function Managements({ org }: { org: Organization }) {
 
   return (
     <div className="space-y-6">
+      <DraftsCard org={org} />
       {org.connectCode && (
         <Card className="p-5">
           <p className="text-sm text-stone-600">

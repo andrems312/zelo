@@ -37,3 +37,29 @@ describe('administradoras', () => {
     expect(createOrganizationInput.safeParse({ name: 'Adm', taxId: '123' }).success).toBe(false);
   });
 });
+
+describe('pré-cadastro: duplicidade e unidades', () => {
+  it('reconhece o mesmo prédio pelo nome (sem "Edifício/Condomínio") ou pelo endereço', async () => {
+    const { buildingsMatch, draftUnitsCount, draftUnitsSchema } = await import('./organizations');
+    expect(buildingsMatch({ name: 'Edifício Aroeira', city: 'São Paulo' }, { name: 'Condomínio  aroeira', city: 'sao paulo' })).toBe(true);
+    expect(buildingsMatch({ name: 'Aroeira', city: 'Santos' }, { name: 'Aroeira', city: 'São Paulo' })).toBe(false);
+    expect(
+      buildingsMatch(
+        { name: 'Ed. Flores', street: 'Rua das Flores', streetNumber: '100', city: 'Santos' },
+        { name: 'Residencial Primavera', street: 'R. das flores', streetNumber: '100', city: 'Santos' },
+      ),
+    ).toBe(false);
+    expect(
+      buildingsMatch(
+        { name: 'A', street: 'Rua das Flores', streetNumber: '100', city: 'Santos' },
+        { name: 'B', street: 'rua das flores', streetNumber: '100', city: 'SANTOS' },
+      ),
+    ).toBe(true);
+    // Sem rua e número, o endereço não serve de critério.
+    expect(buildingsMatch({ name: 'A', city: 'Santos' }, { name: 'B', city: 'Santos' })).toBe(false);
+    expect(draftUnitsCount({ fromFloor: 1, toFloor: 8, perFloor: 4 })).toBe(32);
+    expect(draftUnitsCount(null)).toBe(0);
+    expect(draftUnitsSchema.safeParse({ fromFloor: 5, toFloor: 2, perFloor: 4 }).success).toBe(false);
+    expect(draftUnitsSchema.safeParse({ fromFloor: 1, toFloor: 200, perFloor: 40 }).success).toBe(false);
+  });
+});

@@ -37,7 +37,7 @@ export function AdministrationTab({ buildingId, canManage }: { buildingId: strin
         <Card>
           <CardHeader
             title={current.organization.name}
-            description={`Administradora desde ${formatDate(current.startedAt)}${current.grantedByName ? `, liberada por ${current.grantedByName}` : ''}.`}
+            description={`Administradora desde ${formatDate(current.startedAt)}${current.grantedByName ? `, liberada por ${current.grantedByName}` : ''}.${current.fromDraft ? ` Veio de um pré-cadastro feito pela administradora em ${formatDate(current.fromDraft.createdAt)}; os dados foram conferidos no aceite${current.fromDraft.linkedExisting ? ', usando o edifício que já existia no Zelo' : ''}.` : ''}`}
           />
           <div className="space-y-4 px-5 pb-5">
             {canManage ? (

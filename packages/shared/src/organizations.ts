@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { IsoDate } from './dates';
 import type { HealthArea, HealthLevel } from './buildings';
 import type { IssuePriority, IssueStatus } from './issues';
+import { MAX_UNITS_PER_BUILDING } from './buildings';
+import { BR_STATES, optionalText, postalCodeSchema } from './properties';
 
 /**
  * Administradoras (docs/ADMINISTRADORAS.md). Uma administradora é uma empresa com equipe
@@ -149,6 +151,8 @@ export interface BuildingManagement {
   endReason: 'revoked' | 'replaced' | 'left' | null;
   /** A equipe com acesso agora (vazia no vínculo encerrado). */
   team: ManagementTeamMember[];
+  /** O vínculo nasceu de um pré-cadastro da administradora, conferido pelo síndico no aceite. */
+  fromDraft: { createdAt: string; acceptedAt: string | null; linkedExisting: boolean } | null;
 }
 
 export const END_REASONS = {
@@ -234,6 +238,8 @@ export interface Portfolio {
     planOverdue: number;
     unitsTotal: number;
     unitsLinked: number;
+    /** Pré-cadastros esperando o síndico (sem dados do condomínio). */
+    pendingDrafts: number;
   };
   buildings: PortfolioBuilding[];
   issues: PortfolioIssue[];
@@ -293,4 +299,183 @@ export function monthRange(month: string): { from: IsoDate; to: IsoDate } {
   const [y, m] = month.split('-').map(Number) as [number, number];
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   return { from: `${month}-01`, to: `${month}-${String(last).padStart(2, '0')}` };
+}
+
+// ---------------------------------------------------------------------------
+// Pré-cadastro de edifício pela administradora, com convite ao síndico
+// (docs/ADMINISTRADORAS.md §8). Até o aceite, não existe edifício: só o que a
+// administradora informou. O síndico confere, corrige, escolhe criar um edifício
+// novo ou usar um que já tem no Zelo, e autoriza o nível de acesso.
+// ---------------------------------------------------------------------------
+
+export const BUILDING_DRAFT_DAYS = 14;
+export const MAX_PENDING_DRAFTS = 200;
+export const MAX_DRAFTS_PER_DAY = 30;
+/** Depois de expirado sem reenvio, o contato do síndico é apagado. */
+export const DRAFT_CONTACT_RETENTION_DAYS = 30;
+
+const draftName = z
+  .string({ error: 'Dê o nome do edifício.' })
+  .trim()
+  .min(2, 'Dê um nome com pelo menos 2 caracteres.')
+  .max(60, 'O nome pode ter no máximo 60 caracteres.');
+const floor = (label: string) => z.number({ error: `Informe ${label}.` }).int(`Informe ${label}.`).min(0, `Informe ${label}.`).max(200, `Informe ${label}.`);
+
+export const draftUnitsSchema = z
+  .object({
+    fromFloor: floor('o primeiro andar'),
+    toFloor: floor('o último andar'),
+    perFloor: z.number({ error: 'Informe quantas por andar.' }).int().min(1, 'Ao menos 1 por andar.').max(40, 'No máximo 40 por andar.'),
+  })
+  .refine((u) => u.toFloor >= u.fromFloor, { message: 'O último andar vem depois do primeiro.', path: ['toFloor'] })
+  .refine((u) => (u.toFloor - u.fromFloor + 1) * u.perFloor <= MAX_UNITS_PER_BUILDING, {
+    message: `No máximo ${MAX_UNITS_PER_BUILDING} unidades.`,
+    path: ['perFloor'],
+  });
+
+/** Só dados básicos, públicos por natureza (como numa fachada ou num cadastro de condomínio). */
+export const buildingDraftDataSchema = z.object({
+  name: draftName,
+  street: optionalText(120, 'Endereço longo demais.'),
+  streetNumber: optionalText(12, 'Número longo demais.'),
+  neighborhood: optionalText(80, 'Bairro longo demais.'),
+  postalCode: postalCodeSchema,
+  city: optionalText(80, 'Cidade longa demais.'),
+  state: z.enum(BR_STATES, { error: 'Escolha um estado válido.' }).nullable().optional(),
+  builtYear: z.number().int().min(1800, 'Informe um ano válido.').max(new Date().getFullYear() + 5, 'Informe um ano válido.').nullable().optional(),
+  units: draftUnitsSchema.nullable().optional(),
+});
+export type BuildingDraftData = z.output<typeof buildingDraftDataSchema>;
+
+const managerEmail = z.email({ error: 'Informe o e-mail do síndico.' }).trim().toLowerCase();
+const managerName = z.string({ error: 'Informe o nome do síndico.' }).trim().min(2, 'Informe o nome do síndico.').max(80, 'Nome longo demais.');
+const draftMessage = z.string().trim().max(500, 'Use no máximo 500 caracteres.').nullish();
+
+export const createBuildingDraftInput = z.object({
+  data: buildingDraftDataSchema,
+  managerName,
+  managerEmail,
+  proposedAccess: z.enum(['editor', 'viewer']).default('editor'),
+  message: draftMessage,
+});
+export type CreateBuildingDraftInput = z.input<typeof createBuildingDraftInput>;
+export const updateBuildingDraftInput = z.object({
+  data: buildingDraftDataSchema.optional(),
+  managerName: managerName.optional(),
+  managerEmail: managerEmail.optional(),
+  proposedAccess: z.enum(['editor', 'viewer']).optional(),
+  message: draftMessage,
+});
+
+export const buildingInviteTokenInput = z.object({ token: z.string().min(10).max(200) });
+export const acceptBuildingDraftInput = z.object({
+  token: z.string().min(10).max(200),
+  access: z.enum(['editor', 'viewer']),
+  /** Criar o edifício com os dados conferidos, ou usar um edifício que a pessoa já tem no Zelo. */
+  target: z.discriminatedUnion('mode', [
+    z.object({ mode: z.literal('new'), data: buildingDraftDataSchema }),
+    z.object({ mode: z.literal('existing'), buildingId: z.uuid() }),
+  ]),
+  /** A declaração de quem aceita. Fica registrada, mas não prova representação legal. */
+  declaration: z.literal(true, { error: 'Confirme que você é o síndico ou está autorizado pelo condomínio.' }),
+});
+export type AcceptBuildingDraftInput = z.input<typeof acceptBuildingDraftInput>;
+
+export const DECLINE_REASONS = {
+  not_manager: 'Não sou o síndico deste condomínio',
+  no_relationship: 'O condomínio não trabalha com esta administradora',
+  wrong_building: 'Não reconheço este edifício',
+  other: 'Outro motivo',
+} as const;
+export type DeclineReason = keyof typeof DECLINE_REASONS;
+export const declineBuildingDraftInput = z.object({
+  token: z.string().min(10).max(200),
+  reason: z.enum(Object.keys(DECLINE_REASONS) as [DeclineReason, ...DeclineReason[]], { error: 'Escolha o motivo.' }),
+});
+
+export type BuildingDraftStatus = 'pending' | 'expired' | 'accepted' | 'declined' | 'canceled';
+export const DRAFT_STATUS: Record<BuildingDraftStatus, string> = {
+  pending: 'Aguardando o síndico',
+  expired: 'Convite expirado',
+  accepted: 'Aceito pelo síndico',
+  declined: 'Recusado pelo síndico',
+  canceled: 'Cancelado',
+};
+
+export interface BuildingDraft {
+  id: string;
+  data: BuildingDraftData;
+  unitsCount: number;
+  status: BuildingDraftStatus;
+  /** Só para quem administra a administradora; some quando o convite termina sem aceite. */
+  managerName: string | null;
+  managerEmail: string | null;
+  proposedAccess: ManagementAccess;
+  message: string | null;
+  expiresAt: string;
+  sentCount: number;
+  createdAt: string;
+  createdByName: string | null;
+  endedAt: string | null;
+  declineReason: DeclineReason | null;
+  /** Depois do aceite: o edifício (o acesso vem do vínculo, como em qualquer outro). */
+  buildingId: string | null;
+  linkedExisting: boolean;
+}
+
+export interface OwnBuildingOption {
+  id: string;
+  name: string;
+  city: string | null;
+  state: string | null;
+  /** Nome ou endereço batem com o pré-cadastro. */
+  match: boolean;
+  /** A administradora atual, se houver (o aceite a substitui). */
+  currentOrganization: string | null;
+}
+
+export interface BuildingInvitePreview {
+  organizationName: string;
+  organizationTaxId: string | null;
+  invitedByName: string | null;
+  email: string;
+  data: BuildingDraftData;
+  unitsCount: number;
+  proposedAccess: ManagementAccess;
+  message: string | null;
+  expiresAt: string;
+  /** Só para quem entrou com o e-mail convidado: os edifícios de que já é síndico no Zelo. */
+  ownBuildings: OwnBuildingOption[] | null;
+}
+
+export function draftUnitsCount(units: BuildingDraftData['units']): number {
+  return units ? (units.toFloor - units.fromFloor + 1) * units.perFloor : 0;
+}
+
+const NOISE = /\b(edificio|condominio|residencial|predio|ed|cond|res)\b/g;
+function norm(v: string | null | undefined) {
+  return (v ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(NOISE, ' ')
+    .replace(/[^a-z0-9]+/g, '');
+}
+/** Chave para achar o mesmo prédio: nome sem "Edifício/Condomínio", cidade. */
+export function buildingNameKey(name: string, city: string | null | undefined) {
+  return `${norm(name)}|${norm(city)}`;
+}
+/** Chave de endereço (rua e número na cidade), ou null sem rua e número. */
+export function buildingAddressKey(street: string | null | undefined, number: string | null | undefined, city: string | null | undefined) {
+  const s = norm(street);
+  const n = norm(number);
+  return s && n ? `${s}|${n}|${norm(city)}` : null;
+}
+export function buildingsMatch(
+  a: { name: string; city?: string | null; street?: string | null; streetNumber?: string | null },
+  b: { name: string; city?: string | null; street?: string | null; streetNumber?: string | null },
+) {
+  if (buildingNameKey(a.name, a.city) === buildingNameKey(b.name, b.city)) return true;
+  const ka = buildingAddressKey(a.street, a.streetNumber, a.city);
+  return ka !== null && ka === buildingAddressKey(b.street, b.streetNumber, b.city);
 }

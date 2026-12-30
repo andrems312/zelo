@@ -124,12 +124,16 @@ Primeira versão implementada; o modelo e as regras estão em [ADMINISTRADORAS.m
 
 Em ordem de impacto:
 
-1. **Entrada em escala.** Hoje cada síndico precisa ter conta e digitar o código, prédio por prédio.
-   - Muitos condomínios administrados não têm síndico ativo no Zelo.
-   - Falta um fluxo em que a administradora cadastra o edifício e convida o síndico a assumir. É uma
-     **decisão de produto com impacto em consentimento e LGPD**: quem é o controlador até o síndico
-     aceitar? Precisa de validação jurídica.
-   - Falta também a importação de uma lista de prédios.
+1. **Entrada em escala.** O pré-cadastro com convite ao síndico já existe
+   ([ADMINISTRADORAS.md §8](ADMINISTRADORAS.md#8-pré-cadastro-de-edifício-com-convite-ao-síndico)).
+   Ainda falta, para uso comercial:
+   - **validação jurídica** do aceite como autorização. A declaração registrada não prova
+     representação do condomínio: falta decidir se é preciso pedir a ata e o contrato;
+   - termos de uso e política de privacidade cobrindo o pré-cadastro e os papéis de controlador;
+   - um fluxo de contestação, para quando quem aceitou não era o síndico;
+   - importação de uma lista de prédios (CSV) em vez de um por um;
+   - envio de e-mail com domínio e reputação próprios: convites para quem não conhece o Zelo caem
+     fácil no spam, e hoje não há métrica de entrega.
 2. **Desempenho com carteiras grandes.** A carteira calcula a saúde de cada edifício a cada
    abertura.
    - Funciona bem até algumas dezenas de prédios.

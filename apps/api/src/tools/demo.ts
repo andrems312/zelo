@@ -32,6 +32,8 @@ const PROFESSIONAL_EMAIL = 'marina@zelo.local';
 const MANAGER_EMAIL = 'roberto@zelo.local';
 /** A administradora que cuida dos dois prédios do Roberto, e o gerente predial da equipe. */
 const ORG_ADMIN_EMAIL = 'paula@zelo.local';
+/** Síndica convidada pelo pré-cadastro: ainda sem conta, para mostrar o fluxo do convite. */
+const DRAFT_MANAGER_EMAIL = 'carla@zelo.local';
 const ORG_MANAGER_EMAIL = 'bruno@zelo.local';
 
 const config = loadConfig();
@@ -116,7 +118,7 @@ try {
   // Recomeçar do zero: os imóveis próprios vão para a lixeira, e a exclusão da conta os apaga
   // de vez, com os arquivos (a conta só sai sem imóvel próprio ativo).
   // O gerente sai antes da administradora: a última pessoa leva a administradora junto.
-  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL, PROFESSIONAL_EMAIL, MANAGER_EMAIL, ORG_MANAGER_EMAIL, ORG_ADMIN_EMAIL]) {
+  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL, PROFESSIONAL_EMAIL, MANAGER_EMAIL, DRAFT_MANAGER_EMAIL, ORG_MANAGER_EMAIL, ORG_ADMIN_EMAIL]) {
     const existing = await db.query.users.findFirst({ where: eq(users.email, email) });
     if (existing) {
       await call('POST', '/auth/login', { email, password: DEMO_PASSWORD });
@@ -826,6 +828,25 @@ try {
   await call('POST', `/properties/${ipe.id}/administration`, { code: adm.connectCode, access: 'editor' });
   cookie = paula;
   await call('PUT', `/building-managements/${jardim}/team`, { userIds: [bruno] });
+  // Um edifício que a administradora pré-cadastrou e que espera a síndica conferir e aceitar.
+  mailer.outbox.length = 0;
+  await call('POST', `/organizations/${adm.id}/building-drafts`, {
+    data: {
+      name: 'Edifício Jacarandá',
+      street: 'Rua dos Ipês',
+      streetNumber: '250',
+      neighborhood: 'Centro',
+      city: 'Curitiba',
+      state: 'PR',
+      builtYear: 2008,
+      units: { fromFloor: 1, toFloor: 8, perFloor: 4 },
+    },
+    managerName: 'Carla Nogueira',
+    managerEmail: DRAFT_MANAGER_EMAIL,
+    proposedAccess: 'editor',
+    message: 'Conforme combinamos na assembleia, este é o convite para o condomínio entrar no Zelo.',
+  });
+  const draftLink = /(http\S+convite-edificio\?token=\S+)/.exec(mailer.outbox.at(-1)!.text)![1]!;
   cookie = ana;
 
   // Os avisos com data (manutenções, garantias, documentos, solicitações) saem do job diário:
@@ -840,6 +861,7 @@ try {
   console.log(`  Engenheira: ${PROFESSIONAL_EMAIL} (mesma senha)`);
   console.log(`  Síndico:   ${MANAGER_EMAIL} (mesma senha)`);
   console.log(`  Administradora: ${ORG_ADMIN_EMAIL}; gerente: ${ORG_MANAGER_EMAIL} (mesma senha)`);
+  console.log(`  Pré-cadastro: convite para ${DRAFT_MANAGER_EMAIL} em ${draftLink}`);
   console.log(`  Dossiê:    ${config.APP_URL}/verificar/${dossier.code}\n`);
 } finally {
   await app.close();

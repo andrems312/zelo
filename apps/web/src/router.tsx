@@ -44,6 +44,7 @@ const ImportNewPage = lazyRouteComponent(() => import('@/routes/app/import-new')
 const ImportReviewPage = lazyRouteComponent(() => import('@/routes/app/import-review'), 'ImportReviewPage');
 const InvitePage = lazyRouteComponent(() => import('@/routes/public/invite'), 'InvitePage');
 const OrgInvitePage = lazyRouteComponent(() => import('@/routes/public/org-invite'), 'OrgInvitePage');
+const BuildingInvitePage = lazyRouteComponent(() => import('@/routes/public/building-invite'), 'BuildingInvitePage');
 const PortfolioPage = lazyRouteComponent(() => import('@/routes/app/portfolio'), 'PortfolioPage');
 const VerifyDossierPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierPage');
 const VerifyDossierFormPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierFormPage');
@@ -126,6 +127,14 @@ const orgInviteRoute = createRoute({
   path: '/convite-administradora',
   validateSearch: z.object({ token: z.string().optional() }),
   component: OrgInvitePage,
+});
+
+/** Link do pré-cadastro: o síndico confere os dados e assume o edifício (ou recusa). */
+const buildingInviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/convite-edificio',
+  validateSearch: z.object({ token: z.string().optional() }),
+  component: BuildingInvitePage,
 });
 
 /** Página pública para quem recebeu um dossiê conferir a autenticidade. */
@@ -257,6 +266,7 @@ const routeTree = rootRoute.addChildren([
   verifyRoute,
   inviteRoute,
   orgInviteRoute,
+  buildingInviteRoute,
   verifyDossierFormRoute,
   verifyDossierRoute,
   termsRoute,

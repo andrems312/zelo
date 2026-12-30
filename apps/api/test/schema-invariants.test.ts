@@ -44,6 +44,7 @@ const TABLE_SCOPE: Record<string, 'property' | 'user' | 'organization' | 'system
   organizations: 'organization',
   organization_members: 'organization',
   organization_invites: 'organization',
+  building_drafts: 'organization',
   document_events: 'property',
   issues: 'property',
   issue_events: 'property',

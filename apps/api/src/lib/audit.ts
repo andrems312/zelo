@@ -49,7 +49,13 @@ export type AuditAction =
   | 'building_management_granted'
   | 'building_management_changed'
   | 'building_management_ended'
-  | 'building_management_team_changed';
+  | 'building_management_team_changed'
+  | 'building_draft_created'
+  | 'building_draft_updated'
+  | 'building_draft_resent'
+  | 'building_draft_canceled'
+  | 'building_draft_declined'
+  | 'building_draft_accepted';
 
 export async function audit(
   db: Db,

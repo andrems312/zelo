@@ -1,6 +1,11 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  AcceptBuildingDraftInput,
   BuildingAdministration,
+  BuildingDraft,
+  BuildingInvitePreview,
+  CreateBuildingDraftInput,
+  DeclineReason,
   BuildingManagement,
   ManagementAccess,
   MonthlyReport,
@@ -182,5 +187,61 @@ export function useEndManagement(buildingId: string) {
   return useMutation({
     mutationFn: (id: string) => api('DELETE', `/building-managements/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['properties', buildingId] }),
+  });
+}
+
+// Pré-cadastro de edifício pela administradora
+
+export const buildingDraftsQuery = (orgId: string) =>
+  queryOptions({
+    queryKey: ['organizations', orgId, 'building-drafts'],
+    queryFn: () => api<{ drafts: BuildingDraft[] }>('GET', `/organizations/${orgId}/building-drafts`).then((r) => r.drafts),
+  });
+
+export function useCreateBuildingDraft(orgId: string) {
+  const invalidate = useInvalidateOrg(orgId);
+  return useMutation({
+    mutationFn: (input: CreateBuildingDraftInput) => api<{ draft: BuildingDraft }>('POST', `/organizations/${orgId}/building-drafts`, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateBuildingDraft(orgId: string) {
+  const invalidate = useInvalidateOrg(orgId);
+  return useMutation({
+    mutationFn: ({ id, ...input }: Partial<CreateBuildingDraftInput> & { id: string }) => api('PATCH', `/building-drafts/${id}`, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useResendBuildingDraft(orgId: string) {
+  const invalidate = useInvalidateOrg(orgId);
+  return useMutation({ mutationFn: (id: string) => api('POST', `/building-drafts/${id}/resend`), onSuccess: invalidate });
+}
+
+export function useCancelBuildingDraft(orgId: string) {
+  const invalidate = useInvalidateOrg(orgId);
+  return useMutation({ mutationFn: (id: string) => api('DELETE', `/building-drafts/${id}`), onSuccess: invalidate });
+}
+
+export const buildingInvitePreviewQuery = (token: string, userId: string | null) =>
+  queryOptions({
+    queryKey: ['building-invite', token, userId],
+    queryFn: () =>
+      api<{ invite: BuildingInvitePreview }>('GET', `/building-invites/preview?token=${encodeURIComponent(token)}`).then((r) => r.invite),
+    retry: false,
+  });
+
+export function useAcceptBuildingDraft() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AcceptBuildingDraftInput) => api<{ buildingId: string }>('POST', '/building-invites/accept', input),
+    onSuccess: () => qc.invalidateQueries(),
+  });
+}
+
+export function useDeclineBuildingDraft() {
+  return useMutation({
+    mutationFn: (input: { token: string; reason: DeclineReason }) => api('POST', '/building-invites/decline', input),
   });
 }

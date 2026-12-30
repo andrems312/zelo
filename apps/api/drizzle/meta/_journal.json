@@ -316,6 +316,13 @@
       "when": 1798590938768,
       "tag": "0044_organizations",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1798592921705,
+      "tag": "0045_building_drafts",
+      "breakpoints": true
     }
   ]
 }

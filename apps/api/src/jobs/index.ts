@@ -11,6 +11,7 @@ import { pruneAuditEvents } from '../lib/audit';
 import { deleteExpiredSessions } from '../modules/auth/sessions';
 import { runReminderScan } from '../modules/notifications/reminders';
 import { snapshotAllBuildings } from '../modules/buildings/history';
+import { closeExpiredDrafts } from '../modules/organizations/drafts';
 import { sealPendingRecords } from '../modules/records/seal';
 import { backfillDossierPdfHashes, pruneExpiredReceipts } from '../modules/dossiers/receipts';
 import { purgeTrashedProperties } from '../modules/properties/purge';
@@ -38,6 +39,8 @@ export async function startJobs(deps: {
     { name: 'reminders-daily', cron: '55 7 * * *', run: () => runReminderScan(deps) },
     // De madrugada: o retrato semanal da saúde de cada edifício (o primeiro da semana fica).
     { name: 'building-health-snapshot', cron: '41 4 * * *', run: () => snapshotAllBuildings(deps.db) },
+    // Pré-cadastros vencidos há 30 dias fecham e perdem o contato do síndico (docs/ADMINISTRADORAS.md §8).
+    { name: 'building-drafts-cleanup', cron: '29 4 * * *', run: () => closeExpiredDrafts(deps.db) },
     {
       name: 'sessions-cleanup',
       cron: '17 3 * * *',

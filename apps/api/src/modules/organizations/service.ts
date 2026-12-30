@@ -34,6 +34,7 @@ import {
 } from '@zelo/shared';
 import type { Db } from '../../db/client';
 import {
+  buildingDrafts,
   buildingHealthSnapshots,
   buildingManagements,
   managementAssignments,
@@ -171,6 +172,14 @@ export async function loadManagements(db: Executor, rows: BuildingManagementRow[
   if (!rows.length) return [];
   const buildingIds = [...new Set(rows.map((r) => r.buildingId))];
   const userIds = [...new Set(rows.flatMap((r) => [r.grantedById, r.endedById]).filter((x): x is string => Boolean(x)))];
+  const draftIds = rows.map((r) => r.draftId).filter((x): x is string => Boolean(x));
+  const drafts = draftIds.length
+    ? await db
+        .select({ id: buildingDrafts.id, createdAt: buildingDrafts.createdAt, endedAt: buildingDrafts.endedAt, linkedExisting: buildingDrafts.linkedExisting })
+        .from(buildingDrafts)
+        .where(inArray(buildingDrafts.id, draftIds))
+    : [];
+  const draftById = new Map(drafts.map((d) => [d.id, d]));
   const [buildings, names, team] = await Promise.all([
     db
       .select({ id: properties.id, name: properties.name, city: properties.city, state: properties.state })
@@ -207,6 +216,10 @@ export async function loadManagements(db: Executor, rows: BuildingManagementRow[
     endedAt: r.endedAt?.toISOString() ?? null,
     endedByName: r.endedById ? (nameById.get(r.endedById) ?? null) : null,
     endReason: (r.endReason as BuildingManagement['endReason']) ?? null,
+    fromDraft: (() => {
+      const d = r.draftId ? draftById.get(r.draftId) : undefined;
+      return d ? { createdAt: d.createdAt.toISOString(), acceptedAt: d.endedAt?.toISOString() ?? null, linkedExisting: d.linkedExisting } : null;
+    })(),
     team: r.endedAt
       ? []
       : team
@@ -372,6 +385,7 @@ export async function portfolio(db: Db, organizationId: string, userId: string, 
   issues.sort((a, b) => Number(b.reason === 'urgent') - Number(a.reason === 'urgent') || a.requestedOn.localeCompare(b.requestedOn));
   deadlines.sort((a, b) => a.date.localeCompare(b.date));
 
+  const pendingDrafts = await db.$count(buildingDrafts, and(eq(buildingDrafts.organizationId, organizationId), eq(buildingDrafts.status, 'pending')));
   const any = (b: PortfolioBuilding, l: HealthLevel) => Object.values(b.levels).includes(l);
   return {
     organization: { id: organizationId, name: org?.name ?? '', myRole: orgRole },
@@ -389,6 +403,7 @@ export async function portfolio(db: Db, organizationId: string, userId: string, 
       planOverdue: buildings.reduce((s, b) => s + b.planOverdue, 0),
       unitsTotal: buildings.reduce((s, b) => s + b.units.total, 0),
       unitsLinked: buildings.reduce((s, b) => s + b.units.linked, 0),
+      pendingDrafts,
     },
     buildings,
     issues: issues.slice(0, 50),

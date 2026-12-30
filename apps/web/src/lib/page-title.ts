@@ -15,6 +15,8 @@ const TITLES: [RegExp, string | null][] = [
   [/^\/redefinir-senha$/, 'Nova senha'],
   [/^\/verificar-email$/, 'Confirmar e-mail'],
   [/^\/convite$/, 'Convite'],
+  [/^\/convite-administradora$/, 'Convite da administradora'],
+  [/^\/convite-edificio$/, 'Confirmar edifício'],
   [/^\/verificar(\/[^/]+)?$/, 'Verificar dossiê'],
   [/^\/termos$/, 'Termos de uso'],
   [/^\/privacidade$/, 'Política de privacidade'],
