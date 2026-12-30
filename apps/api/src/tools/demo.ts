@@ -30,6 +30,9 @@ const TENANT_EMAIL = 'julia@zelo.local';
 const PROFESSIONAL_EMAIL = 'marina@zelo.local';
 /** O síndico do prédio da Ana: o edifício tem as áreas comuns, e o apartamento dela está ligado. */
 const MANAGER_EMAIL = 'roberto@zelo.local';
+/** A administradora que cuida dos dois prédios do Roberto, e o gerente predial da equipe. */
+const ORG_ADMIN_EMAIL = 'paula@zelo.local';
+const ORG_MANAGER_EMAIL = 'bruno@zelo.local';
 
 const config = loadConfig();
 if (config.isProduction) {
@@ -112,7 +115,8 @@ function photo(width: number, height: number, from: [number, number, number], to
 try {
   // Recomeçar do zero: os imóveis próprios vão para a lixeira, e a exclusão da conta os apaga
   // de vez, com os arquivos (a conta só sai sem imóvel próprio ativo).
-  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL, PROFESSIONAL_EMAIL, MANAGER_EMAIL]) {
+  // O gerente sai antes da administradora: a última pessoa leva a administradora junto.
+  for (const email of [DEMO_EMAIL, PARTNER_EMAIL, TENANT_EMAIL, PROFESSIONAL_EMAIL, MANAGER_EMAIL, ORG_MANAGER_EMAIL, ORG_ADMIN_EMAIL]) {
     const existing = await db.query.users.findFirst({ where: eq(users.email, email) });
     if (existing) {
       await call('POST', '/auth/login', { email, password: DEMO_PASSWORD });
@@ -773,6 +777,57 @@ try {
       .onConflictDoNothing();
   }
 
+  // A administradora: a Paula cadastra, convida o Bruno como gerente predial, e o Roberto liga os
+  // dois prédios dele pelo código. O segundo prédio piorou (um retrato antigo em dia e, agora,
+  // uma urgência e o AVCB vencido), para a carteira ter o que mostrar.
+  cookie = roberto;
+  const { property: ipe } = await call('POST', '/properties', {
+    name: 'Condomínio Residencial Ipê',
+    kind: 'building',
+    city: 'São Paulo',
+    state: 'SP',
+    builtYear: 2008,
+    features: defaultFeatures('building'),
+  });
+  await call('POST', `/properties/${ipe.id}/units`, { units: unitsByFloor(1, 6, 2) });
+  await call('POST', `/properties/${ipe.id}/documents`, { type: 'fire_certificate', title: 'AVCB', issuedOn: ago(1100), expiresOn: ago(12) });
+  await call('POST', `/properties/${ipe.id}/issues`, { title: 'Bomba de recalque desarmando', priority: 'high', category: 'hydraulic', requestedOn: ago(3) });
+  await call('POST', `/properties/${ipe.id}/issues`, { title: 'Lâmpadas queimadas na garagem', category: 'electrical', requestedOn: ago(40) });
+  await snapshotBuilding(db, ipe.id);
+  const [ipeNow] = await db.select().from(buildingHealthSnapshots).where(eq(buildingHealthSnapshots.propertyId, ipe.id));
+  if (ipeNow) {
+    await db
+      .insert(buildingHealthSnapshots)
+      .values({
+        propertyId: ipe.id,
+        periodStart: addDays(ipeNow.periodStart, -28),
+        takenAt: new Date(Date.now() - 28 * 86_400_000),
+        rulesVersion: ipeNow.rulesVersion,
+        levels: { ...ipeNow.levels, issues: 'ok', documents: 'ok' },
+        metrics: { ...ipeNow.metrics, issuesOpen: 0, issuesHighPriority: 0, documentsExpired: 0 },
+      })
+      .onConflictDoNothing();
+  }
+
+  await call('POST', '/auth/register', { name: 'Paula Mendes', email: ORG_ADMIN_EMAIL, password: DEMO_PASSWORD, acceptTerms: true });
+  await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.email, ORG_ADMIN_EMAIL));
+  const paula = cookie;
+  const { organization: adm } = await call('POST', '/organizations', { name: 'Administradora Exemplo' });
+  mailer.outbox.length = 0;
+  await call('POST', `/organizations/${adm.id}/invites`, { email: ORG_MANAGER_EMAIL, role: 'manager' });
+  const orgToken = /token=([A-Za-z0-9_-]+)/.exec(mailer.outbox.at(-1)!.text)![1]!;
+  await call('POST', '/auth/register', { name: 'Bruno Tavares', email: ORG_MANAGER_EMAIL, password: DEMO_PASSWORD, acceptTerms: true });
+  await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.email, ORG_MANAGER_EMAIL));
+  await call('POST', '/organization-invites/accept', { token: decodeURIComponent(orgToken) });
+  const bruno = (await call('GET', '/auth/me')).user.id as string;
+
+  cookie = roberto;
+  const jardim = (await call('POST', `/properties/${bid}/administration`, { code: adm.connectCode, access: 'editor' })).administration.current.id;
+  await call('POST', `/properties/${ipe.id}/administration`, { code: adm.connectCode, access: 'editor' });
+  cookie = paula;
+  await call('PUT', `/building-managements/${jardim}/team`, { userIds: [bruno] });
+  cookie = ana;
+
   // Os avisos com data (manutenções, garantias, documentos, solicitações) saem do job diário:
   // roda uma vez agora para a central já ter o que mostrar.
   await runReminderScan({ db, mailer, config });
@@ -784,6 +839,7 @@ try {
   console.log(`  Inquilina: ${TENANT_EMAIL} (mesma senha)`);
   console.log(`  Engenheira: ${PROFESSIONAL_EMAIL} (mesma senha)`);
   console.log(`  Síndico:   ${MANAGER_EMAIL} (mesma senha)`);
+  console.log(`  Administradora: ${ORG_ADMIN_EMAIL}; gerente: ${ORG_MANAGER_EMAIL} (mesma senha)`);
   console.log(`  Dossiê:    ${config.APP_URL}/verificar/${dossier.code}\n`);
 } finally {
   await app.close();

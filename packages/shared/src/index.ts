@@ -13,6 +13,7 @@ export * from './leases';
 export * from './inspections';
 export * from './issues';
 export * from './notifications';
+export * from './organizations';
 export * from './passport';
 export * from './permissions';
 export * from './plan';

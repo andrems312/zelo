@@ -215,6 +215,11 @@ export const propertyMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     role: memberRole().notNull(),
+    /**
+     * Acesso que vem da administradora (docs/ADMINISTRADORAS.md): a linha é mantida pela
+     * sincronização do vínculo, não pela lista de pessoas. Null = acesso direto.
+     */
+    organizationId: uuid().references((): AnyPgColumn => organizations.id, { onDelete: 'cascade' }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1501,4 +1506,106 @@ export const buildingHealthSnapshots = pgTable(
     metrics: jsonb().$type<Record<string, number | null>>().notNull(),
   },
   (t) => [uniqueIndex('building_health_snapshots_week_uq').on(t.propertyId, t.periodStart)],
+);
+
+// ---------------------------------------------------------------------------
+// Administradoras (docs/ADMINISTRADORAS.md): uma empresa com equipe própria que recebe, do
+// síndico, acesso a edifícios. O acesso vira linhas em property_members marcadas com a
+// administradora; as unidades nunca entram.
+// ---------------------------------------------------------------------------
+
+export const organizationRole = pgEnum('organization_role', ['admin', 'manager', 'assistant']);
+
+export const organizations = pgTable('organizations', {
+  id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+  name: text().notNull(),
+  /** CNPJ, só para identificação (não é conferido em cadastro externo). */
+  taxId: text(),
+  /** O código que a administradora passa ao síndico para receber acesso. */
+  connectCode: text().notNull().unique(),
+  createdById: uuid().references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+export type OrganizationRow = typeof organizations.$inferSelect;
+
+export const organizationMembers = pgTable(
+  'organization_members',
+  {
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: organizationRole().notNull(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.userId] }), index('organization_members_user_idx').on(t.userId)],
+);
+
+export const organizationInvites = pgTable(
+  'organization_invites',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: uuid()
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    email: text().notNull(),
+    role: organizationRole().notNull(),
+    tokenHash: text().notNull().unique(),
+    invitedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: timestamp({ withTimezone: true }).notNull(),
+    acceptedAt: timestamp({ withTimezone: true }),
+    acceptedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    revokedAt: timestamp({ withTimezone: true }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('organization_invites_org_idx').on(t.organizationId)],
+);
+
+/**
+ * O vínculo de um edifício com uma administradora, do início ao fim. Fica com o edifício: trocar
+ * de administradora encerra uma linha e abre outra, e o histórico guarda o nome de cada uma.
+ */
+export const buildingManagements = pgTable(
+  'building_managements',
+  {
+    id: uuid().primaryKey().default(sql`gen_random_uuid()`),
+    buildingId: uuid()
+      .notNull()
+      .references(() => properties.id, { onDelete: 'cascade' }),
+    organizationId: uuid().references(() => organizations.id, { onDelete: 'set null' }),
+    /** O nome na data do vínculo: o histórico continua legível se a administradora sumir. */
+    organizationName: text().notNull(),
+    /** O teto do acesso da equipe: editor (gestão) ou viewer (consulta). */
+    access: memberRole().notNull(),
+    startedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    grantedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    endedAt: timestamp({ withTimezone: true }),
+    endedById: uuid().references(() => users.id, { onDelete: 'set null' }),
+    /** revoked (o síndico encerrou), replaced (veio outra), left (a administradora saiu). */
+    endReason: text(),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('building_managements_one_active').on(t.buildingId).where(sql`${t.endedAt} is null`),
+    index('building_managements_org_idx').on(t.organizationId),
+  ],
+);
+export type BuildingManagementRow = typeof buildingManagements.$inferSelect;
+
+/** Quem da equipe (além dos administradores, que veem todos) cuida de cada edifício. */
+export const managementAssignments = pgTable(
+  'management_assignments',
+  {
+    managementId: uuid()
+      .notNull()
+      .references(() => buildingManagements.id, { onDelete: 'cascade' }),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.managementId, t.userId] })],
 );

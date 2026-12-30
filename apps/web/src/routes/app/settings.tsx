@@ -22,6 +22,7 @@ import { useToast } from '@/components/ui/toast';
 import { meQuery, useCurrentUser } from '@/features/auth/queries';
 import { aiStatusQuery, useSetAiConsent } from '@/features/imports/queries';
 import { myProfessionalProfileQuery } from '@/features/professionals/queries';
+import { organizationsQuery } from '@/features/organizations/queries';
 import { ProfileDialog } from '@/features/professionals/ui';
 import { CalendarCard } from '@/features/auth/calendar-card';
 import { propertiesQuery, trashQuery } from '@/features/properties/queries';
@@ -37,6 +38,7 @@ export function SettingsPage() {
       <div className="space-y-6">
         <ProfileCard />
         <ProfessionalCard />
+        <OrganizationCard />
         <NotificationsCard />
         <CalendarCard />
         <AiCard />
@@ -45,6 +47,30 @@ export function SettingsPage() {
         <DangerZone />
       </div>
     </>
+  );
+}
+
+/** Administradora de condomínios: a carteira reúne os edifícios que os síndicos liberaram. */
+function OrganizationCard() {
+  const orgs = useQuery(organizationsQuery);
+  if (orgs.isPending) return null;
+  const list = orgs.data ?? [];
+  return (
+    <Card>
+      <CardHeader
+        title="Administradora"
+        description={
+          list.length
+            ? list.map((o) => o.name).join(', ')
+            : 'Administra vários condomínios? Cadastre a administradora para acompanhar todos os edifícios numa carteira, com a sua equipe.'
+        }
+        action={
+          <Link to="/app/carteira" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+            {list.length ? 'Abrir carteira' : 'Cadastrar'}
+          </Link>
+        }
+      />
+    </Card>
   );
 }
 

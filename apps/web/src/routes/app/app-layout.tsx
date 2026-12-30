@@ -1,11 +1,12 @@
 import { Link, Outlet, useNavigate } from '@tanstack/react-router';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
-import { Bell, Briefcase, Building2, CalendarDays, ChevronsUpDown, ClipboardList, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
+import { Bell, Briefcase, BriefcaseBusiness, Building2, CalendarDays, ChevronsUpDown, ClipboardList, Home, LogOut, Settings, type LucideIcon } from 'lucide-react';
 import { NotificationBell, UnreadBadge, useUnreadNotifications } from '@/features/properties/notification-bell';
 import { Avatar, Logo } from '@/components/ui/misc';
 import { useToast } from '@/components/ui/toast';
 import { useCurrentUser, useLogout } from '@/features/auth/queries';
 import { useIsProfessional } from '@/features/professionals/queries';
+import { useHasOrganization } from '@/features/organizations/queries';
 import { errorMessage } from '@/lib/api';
 
 interface NavItem {
@@ -36,10 +37,14 @@ const NAV: NavItem[] = [
  */
 function useNav(): NavItem[] {
   const professional = useIsProfessional();
-  if (!professional) return NAV;
+  // Quem é de uma administradora tem a carteira logo no começo do menu.
+  const organization = useHasOrganization();
+  if (!professional && !organization) return NAV;
   return NAV.flatMap((item) => {
     if (item.to === '/app/configuracoes') return [{ ...item, desktopOnly: true }];
-    if (item.to === '/app/imoveis') return [item, { to: '/app/profissional', label: 'Clientes', icon: Briefcase }];
+    if (item.to === '/app' && organization) return [item, { to: '/app/carteira', label: 'Carteira', icon: BriefcaseBusiness }];
+    if (item.to === '/app/imoveis' && professional) return [item, { to: '/app/profissional', label: 'Clientes', icon: Briefcase }];
+    if (item.to === '/app/agenda' && organization && professional) return [{ ...item, desktopOnly: true }];
     return [item];
   });
 }

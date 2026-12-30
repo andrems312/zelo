@@ -199,7 +199,7 @@ export function PeopleDialog({
                   </span>
                   {m.email && <span className="block truncate text-[13px] text-stone-500">{m.email}</span>}
                 </span>
-                {canManage && m.role !== 'owner' && m.role !== 'tenant' ? (
+                {canManage && m.role !== 'owner' && m.role !== 'tenant' && !m.organization ? (
                   <>
                     <label className="sr-only" htmlFor={`role-${m.userId}`}>
                       Acesso de {m.name}
@@ -240,6 +240,11 @@ export function PeopleDialog({
                     )}
                   >
                     {roleLabel(m.role, property.kind)}
+                  </span>
+                )}
+                {m.organization && (
+                  <span className="basis-full pl-12 text-[13px] text-stone-500">
+                    Pela administradora {m.organization.name}: muda na aba Administradora.
                   </span>
                 )}
                 {/* Em linha própria, alinhada ao nome: no celular não cabe ao lado do seletor. */}

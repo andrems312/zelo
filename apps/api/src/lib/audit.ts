@@ -41,7 +41,15 @@ export type AuditAction =
   | 'import_undone'
   | 'building_unit_linked'
   | 'building_unit_unlinked'
-  | 'building_manager_changed';
+  | 'building_manager_changed'
+  | 'organization_created'
+  | 'organization_member_changed'
+  | 'organization_member_removed'
+  | 'organization_invite_accepted'
+  | 'building_management_granted'
+  | 'building_management_changed'
+  | 'building_management_ended'
+  | 'building_management_team_changed';
 
 export async function audit(
   db: Db,

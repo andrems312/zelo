@@ -298,6 +298,10 @@ export const buildingRoutes: FastifyPluginAsyncZod = async (app) => {
       where: and(eq(propertyMembers.propertyId, buildingId), eq(propertyMembers.userId, req.body.userId)),
     });
     if (!target || target.role === 'owner') throw errors.notFound('Essa pessoa não tem acesso a este edifício.');
+    // A equipe da administradora trabalha para o condomínio, mas o síndico é sempre alguém do condomínio.
+    if (target.organizationId) {
+      throw new AppError('CONFLICT', 'Quem tem acesso pela administradora não pode virar síndico. Convide a pessoa diretamente antes.');
+    }
     await db.transaction(async (tx) => {
       // Primeiro sai o síndico atual: o edifício tem sempre um só.
       await tx

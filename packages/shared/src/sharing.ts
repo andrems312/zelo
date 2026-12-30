@@ -156,6 +156,8 @@ export interface PropertyMember {
   isYou: boolean;
   /** O perfil profissional de quem entrou como profissional (se a pessoa já criou o perfil). */
   professional: ProfessionalCard | null;
+  /** O acesso vem da administradora do edifício: muda pela aba Administradora, não por aqui. */
+  organization: { id: string; name: string } | null;
 }
 
 export interface PendingInvite {

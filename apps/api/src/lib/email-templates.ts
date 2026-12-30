@@ -308,3 +308,46 @@ export function accessEndedMessage(to: string, name: string, propertyName: strin
     html: layout({ title: 'Acesso encerrado', intro, cta: 'Abrir o Zelo', url, outro }),
   };
 }
+
+const ORG_ROLE_TEXT = { admin: 'administrar', manager: 'trabalhar como gerente predial', assistant: 'trabalhar como assistente' } as const;
+
+/** Convite para a equipe de uma administradora. */
+export function organizationInviteMessage(
+  to: string,
+  inviterName: string,
+  organizationName: string,
+  role: keyof typeof ORG_ROLE_TEXT,
+  url: string,
+): MailMessage {
+  const intro = `${inviterName} convidou você para ${ORG_ROLE_TEXT[role]} na equipe da administradora "${organizationName}" no Zelo.`;
+  const outro = `Você só verá os edifícios que os síndicos liberarem para a administradora, nunca as unidades dos moradores. O convite vale por 7 dias e só pode ser aceito com uma conta no Zelo usando este e-mail (${to}). Se você não esperava este convite, ignore esta mensagem.`;
+  return {
+    to,
+    subject: `Convite para a equipe de "${organizationName}" no Zelo`,
+    text: `${intro}\n\nAceite aqui: ${url}\n\n${outro}`,
+    html: layout({ title: 'Você recebeu um convite', intro, cta: 'Ver convite', url, outro }),
+  };
+}
+
+/** O síndico deu (ou encerrou) acesso do edifício à administradora. */
+export function managementChangedMessage(
+  to: string,
+  managerName: string,
+  buildingName: string,
+  organizationName: string,
+  started: boolean,
+  url: string,
+): MailMessage {
+  const intro = started
+    ? `${managerName} deu à administradora "${organizationName}" acesso ao edifício "${buildingName}" no Zelo. O edifício já aparece na carteira.`
+    : `${managerName} encerrou o acesso da administradora "${organizationName}" ao edifício "${buildingName}" no Zelo. A equipe não vê mais o edifício.`;
+  const outro = started
+    ? 'O acesso é só ao edifício e às áreas comuns: as unidades e os dados dos moradores continuam privados.'
+    : 'O histórico do edifício continua com o condomínio. Os relatórios que você já baixou continuam com você.';
+  return {
+    to,
+    subject: started ? `"${buildingName}" entrou na carteira de "${organizationName}"` : `"${buildingName}" saiu da carteira de "${organizationName}"`,
+    text: `${intro}\n\nAbrir a carteira: ${url}\n\n${outro}`,
+    html: layout({ title: started ? 'Novo edifício na carteira' : 'Edifício saiu da carteira', intro, cta: 'Abrir a carteira', url, outro }),
+  };
+}

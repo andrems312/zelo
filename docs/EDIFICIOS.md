@@ -240,6 +240,6 @@ Se síndicos pedirem, o próximo passo natural é ligar uma deliberação a uma 
 
 ## 8. Próximos passos sugeridos
 
-1. **Carteira da administradora (maior valor comercial).** Uma tela com todos os edifícios: a saúde de cada um, o que piorou na semana, os AVCB e laudos vencendo, as solicitações urgentes. A partir dela, um relatório mensal por edifício para o conselho, feito do histórico da saúde. Quem paga é quem cuida de dezenas de prédios, e o histórico confiável vira argumento na renovação do contrato.
+1. ~~Carteira da administradora~~: primeira versão implementada, ver [ADMINISTRADORAS.md](ADMINISTRADORAS.md).
 2. Avisos aos moradores de manutenção programada que afeta a unidade (falta d'água, elevador parado).
 3. Perguntas de validação com síndicos antes de rateio ou financeiro do condomínio.

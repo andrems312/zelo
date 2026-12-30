@@ -24,6 +24,7 @@ import {
   importBatches,
   notifications,
   professionalProfiles,
+  organizations,
   properties,
   leases,
   propertyInvites,
@@ -103,11 +104,13 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
 
   async function memberEmails(propertyId: string) {
     return db
-      .select({ userId: users.id, email: users.email })
+      .select({ userId: users.id, email: users.email, organizationId: propertyMembers.organizationId })
       .from(propertyMembers)
       .innerJoin(users, eq(users.id, propertyMembers.userId))
       .where(eq(propertyMembers.propertyId, propertyId));
   }
+  /** A equipe da administradora tem limite próprio e pode ser convidada diretamente. */
+  const direct = <T extends { organizationId: string | null }>(rows: T[]) => rows.filter((m) => !m.organizationId);
 
   /**
    * Cria o convite (ou transferência), substituindo um convite pendente igual para o mesmo e-mail,
@@ -206,17 +209,21 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
           role: propertyMembers.role,
           joinedAt: propertyMembers.createdAt,
           profile: professionalProfiles,
+          organizationId: organizations.id,
+          organizationName: organizations.name,
         })
         .from(propertyMembers)
         .innerJoin(users, eq(users.id, propertyMembers.userId))
         .leftJoin(professionalProfiles, eq(professionalProfiles.userId, propertyMembers.userId))
+        .leftJoin(organizations, eq(organizations.id, propertyMembers.organizationId))
         .where(eq(propertyMembers.propertyId, req.params.id))
         .orderBy(
           sql`case ${propertyMembers.role} when 'owner' then 0 when 'professional' then 1 when 'editor' then 2 else 3 end`,
           asc(users.name),
         );
-      const members: PropertyMember[] = rows.map(({ profile, ...r }) => ({
+      const members: PropertyMember[] = rows.map(({ profile, organizationId, organizationName, ...r }) => ({
         ...r,
+        organization: organizationId ? { id: organizationId, name: organizationName ?? '' } : null,
         // O perfil só aparece para quem entrou como profissional (não expõe o de um editor qualquer).
         professional: r.role === 'professional' && profile ? toProfessionalCard(r.name, profile) : null,
         // Só o proprietário vê os e-mails de quem tem acesso.
@@ -285,10 +292,10 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         const { email, role } = req.body;
 
         const current = await memberEmails(propertyId);
-        if (current.some((m) => m.email === email)) {
+        if (direct(current).some((m) => m.email === email)) {
           throw new AppError('CONFLICT', 'Essa pessoa já tem acesso a este imóvel.', { email: 'Já tem acesso.' });
         }
-        if (current.length >= MAX_MEMBERS_PER_PROPERTY) {
+        if (direct(current).length >= MAX_MEMBERS_PER_PROPERTY) {
           throw errors.forbidden(`Um imóvel pode ter até ${MAX_MEMBERS_PER_PROPERTY} pessoas com acesso.`);
         }
         const invite = await createInvite(propertyId, user, { kind: 'member', email, role, keepAccess: false });
@@ -317,13 +324,13 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         if (lease.status !== 'active') throw new AppError('CONFLICT', 'O contrato foi encerrado.');
         const { email } = req.body;
         const current = await memberEmails(lease.propertyId);
-        if (current.some((m) => m.email === email)) {
+        if (direct(current).some((m) => m.email === email)) {
           throw new AppError('CONFLICT', 'Essa pessoa já tem acesso a este imóvel.', { email: 'Já tem acesso.' });
         }
         if (lease.tenantUserId && current.some((m) => m.userId === lease.tenantUserId)) {
           throw new AppError('CONFLICT', 'O inquilino deste contrato já tem acesso. Remova-o antes de convidar outra pessoa.');
         }
-        if (current.length >= MAX_MEMBERS_PER_PROPERTY) {
+        if (direct(current).length >= MAX_MEMBERS_PER_PROPERTY) {
           throw errors.forbidden(`Um imóvel pode ter até ${MAX_MEMBERS_PER_PROPERTY} pessoas com acesso.`);
         }
         const invite = await createInvite(lease.propertyId, user, { kind: 'member', email, role: 'tenant', keepAccess: false, leaseId: lease.id });
@@ -409,6 +416,9 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
       const target = await db.query.propertyMembers.findFirst({
         where: and(eq(propertyMembers.propertyId, req.params.id), eq(propertyMembers.userId, req.params.userId)),
       });
+      if (target?.organizationId) {
+        throw new AppError('CONFLICT', 'Este acesso vem da administradora. Mude o nível na aba Administradora do edifício.');
+      }
       // O acesso do inquilino vem do contrato: não vira editor nem leitor por aqui.
       if (target?.role === 'tenant') {
         throw new AppError('CONFLICT', 'O acesso do inquilino segue o contrato. Para mudar, remova o acesso e convide de novo.');
@@ -444,6 +454,15 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         where: and(eq(propertyMembers.propertyId, propertyId), eq(propertyMembers.userId, req.params.userId)),
       });
       if (!target) throw errors.notFound('Essa pessoa não tem acesso a este imóvel.');
+      // A equipe da administradora sai pela atribuição (ou o vínculo inteiro), senão voltaria na próxima sincronização.
+      if (target.organizationId) {
+        throw new AppError(
+          'CONFLICT',
+          self
+            ? 'Seu acesso vem da administradora. Peça ao administrador dela para tirar você deste edifício.'
+            : 'Este acesso vem da administradora. Encerre o vínculo na aba Administradora ou peça a ela para mudar a equipe.',
+        );
+      }
       await db.transaction(async (tx) => {
         await removeMembers(tx, propertyId, [target.userId]);
         // Inquilino que sai: o contrato continua, sem a conta ligada.
@@ -568,8 +587,16 @@ export const sharingRoutes: FastifyPluginAsyncZod = async (app) => {
         const existing = members.find((m) => m.userId === user.id);
 
         if (invite.kind === 'member') {
+          // Quem tinha acesso pela administradora passa a ter acesso direto, com o papel do convite.
+          if (existing?.organizationId && invite.role !== 'tenant') {
+            await tx
+              .update(propertyMembers)
+              .set({ role: invite.role, organizationId: null })
+              .where(and(eq(propertyMembers.propertyId, invite.propertyId), eq(propertyMembers.userId, user.id), ne(propertyMembers.role, 'owner')));
+            return { kind: 'member' as const, property: property!, alreadyMember: false };
+          }
           if (existing) return { kind: 'member' as const, property: property!, alreadyMember: true };
-          if (members.length >= MAX_MEMBERS_PER_PROPERTY) {
+          if (direct(members).length >= MAX_MEMBERS_PER_PROPERTY) {
             throw errors.forbidden(`Este imóvel já tem ${MAX_MEMBERS_PER_PROPERTY} pessoas com acesso.`);
           }
           if (invite.role === 'tenant') {

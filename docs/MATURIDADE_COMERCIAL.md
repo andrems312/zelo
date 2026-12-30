@@ -104,6 +104,65 @@ Para cada manutenção exigida, o Zelo mostra quantos serviços foram registrado
 
 **Impactos.** Nenhum em permissões e transferências: é uma camada sobre o selo. No dossiê, ganha uma linha de prova temporal. Em privacidade, só hashes saem do Zelo.
 
+## Carteira da administradora
+
+Primeira versão implementada; o modelo e as regras estão em [ADMINISTRADORAS.md](ADMINISTRADORAS.md).
+
+### O que já sustenta uma venda
+
+- **Uma tela para a manhã do gerente.** Mostra o que tem prioridade, o que piorou no mês, as
+  urgências e os vencimentos de AVCB, laudos e garantias em todos os prédios.
+- **Relatório mensal pronto para o conselho.** Sai do histórico da saúde, que não é editado depois.
+  Ajuda a defender a renovação do contrato de administração.
+- **Consentimento claro.** O síndico liga pelo código, define o nível e encerra quando quiser.
+- **Histórico que fica com o condomínio.** A troca de administradora não apaga nada. Isso diferencia
+  o Zelo das planilhas e dos sistemas que somem com o contrato.
+- **Privacidade das unidades garantida pelo modelo.** Não depende de um filtro de tela. Há testes de
+  isolamento.
+
+### O que falta para clientes reais
+
+Em ordem de impacto:
+
+1. **Entrada em escala.** Hoje cada síndico precisa ter conta e digitar o código, prédio por prédio.
+   - Muitos condomínios administrados não têm síndico ativo no Zelo.
+   - Falta um fluxo em que a administradora cadastra o edifício e convida o síndico a assumir. É uma
+     **decisão de produto com impacto em consentimento e LGPD**: quem é o controlador até o síndico
+     aceitar? Precisa de validação jurídica.
+   - Falta também a importação de uma lista de prédios.
+2. **Desempenho com carteiras grandes.** A carteira calcula a saúde de cada edifício a cada
+   abertura.
+   - Funciona bem até algumas dezenas de prédios.
+   - Para centenas, é preciso guardar os indicadores no job diário e paginar.
+3. **Rotina da equipe.** Faltam:
+   - responsável e prazo por solicitação;
+   - comentários com o síndico;
+   - agenda de todos os prédios;
+   - resumo semanal por e-mail com o que piorou.
+4. **Relatório com a marca da administradora** e envio direto ao conselho. Mais exportação em CSV da
+   carteira.
+5. **Transparência para o síndico.** A trilha de auditoria (o que cada pessoa da administradora fez)
+   já é gravada, mas não aparece para ele.
+6. **Segurança de contas corporativas.** Faltam:
+   - verificação em duas etapas obrigatória para a equipe;
+   - política de sessão;
+   - saída rápida de quem deixou a empresa (hoje é manual, pela tela Pessoas).
+7. **Base contratual.**
+   - Termos B2B.
+   - Acordo de tratamento de dados entre o condomínio (controlador) e a administradora (operadora).
+   - Suporte e nível de serviço.
+   - Precisa de **profissional jurídico**.
+8. **Cobrança por edifício ou por carteira.** Não implementada, como combinado. O modelo
+   (`building_managements` ativos por administradora) já dá a base para medir o uso.
+
+### Validar com administradoras antes de investir mais
+
+- Quais indicadores elas usam no dia a dia.
+- Qual formato de relatório os conselhos aceitam.
+- Se o código digitado pelo síndico é aceitável, ou se elas precisam do fluxo de cadastro pela
+  administradora.
+- Quanto pagariam por edifício.
+
 ## O que precisa de validação
 
 | Ponto | Com quem ou onde |

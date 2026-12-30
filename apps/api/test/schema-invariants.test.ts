@@ -8,7 +8,8 @@ import { setupTestApp } from './helpers';
 const t = setupTestApp();
 
 /** De quem é cada tabela: some com o imóvel, some com a conta, ou é do sistema. */
-const TABLE_SCOPE: Record<string, 'property' | 'user' | 'system'> = {
+/** `organization`: da administradora, some com ela (docs/ADMINISTRADORAS.md). */
+const TABLE_SCOPE: Record<string, 'property' | 'user' | 'organization' | 'system'> = {
   properties: 'property',
   property_members: 'property',
   property_invites: 'property',
@@ -38,6 +39,11 @@ const TABLE_SCOPE: Record<string, 'property' | 'user' | 'system'> = {
   building_units: 'property',
   building_meetings: 'property',
   building_health_snapshots: 'property',
+  building_managements: 'property',
+  management_assignments: 'property',
+  organizations: 'organization',
+  organization_members: 'organization',
+  organization_invites: 'organization',
   document_events: 'property',
   issues: 'property',
   issue_events: 'property',
@@ -121,6 +127,15 @@ describe('esquema do banco', () => {
     const fks = (await foreignKeys()).filter((f) => f.onDelete === 'c');
     const orphans = Object.entries(TABLE_SCOPE)
       .filter(([table, scope]) => scope === 'user' && table !== 'users' && !fks.some((f) => f.table === table && f.target === 'users'))
+      .map(([table]) => table);
+    expect(orphans).toEqual([]);
+  });
+
+  it('tudo que é da administradora some com ela, em cascata', async () => {
+    const fks = (await foreignKeys()).filter((f) => f.onDelete === 'c');
+    const orphans = Object.entries(TABLE_SCOPE)
+      .filter(([table, scope]) => scope === 'organization' && table !== 'organizations')
+      .filter(([table]) => !fks.some((f) => f.table === table && f.target === 'organizations'))
       .map(([table]) => table);
     expect(orphans).toEqual([]);
   });

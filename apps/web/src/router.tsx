@@ -43,6 +43,8 @@ const ConnectPage = lazyRouteComponent(() => import('@/routes/app/connect'), 'Co
 const ImportNewPage = lazyRouteComponent(() => import('@/routes/app/import-new'), 'ImportNewPage');
 const ImportReviewPage = lazyRouteComponent(() => import('@/routes/app/import-review'), 'ImportReviewPage');
 const InvitePage = lazyRouteComponent(() => import('@/routes/public/invite'), 'InvitePage');
+const OrgInvitePage = lazyRouteComponent(() => import('@/routes/public/org-invite'), 'OrgInvitePage');
+const PortfolioPage = lazyRouteComponent(() => import('@/routes/app/portfolio'), 'PortfolioPage');
 const VerifyDossierPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierPage');
 const VerifyDossierFormPage = lazyRouteComponent(() => import('@/routes/public/verify-dossier'), 'VerifyDossierFormPage');
 
@@ -118,6 +120,14 @@ const inviteRoute = createRoute({
   component: InvitePage,
 });
 
+/** Link do convite para a equipe de uma administradora. */
+const orgInviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/convite-administradora',
+  validateSearch: z.object({ token: z.string().optional() }),
+  component: OrgInvitePage,
+});
+
 /** Página pública para quem recebeu um dossiê conferir a autenticidade. */
 const verifyDossierFormRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -173,6 +183,7 @@ const propertyRoute = createRoute({
         'edificio',
         'saude',
         'assembleias',
+        'administradora',
         'sobre',
       ])
       .transform((a) => (a === 'pendencias' ? 'solicitacoes' : a))
@@ -220,6 +231,15 @@ const inspectionRoute = createRoute({
   component: InspectionDetailPage,
 });
 
+const portfolioRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/carteira',
+  validateSearch: z.object({
+    org: z.string().uuid().optional().catch(undefined),
+    aba: z.enum(['painel', 'edificios', 'equipe']).optional().catch(undefined),
+  }),
+  component: PortfolioPage,
+});
 const professionalRoute = createRoute({ getParentRoute: () => appRoute, path: '/profissional', component: ProfessionalPage });
 const connectRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -236,6 +256,7 @@ const routeTree = rootRoute.addChildren([
   resetRoute,
   verifyRoute,
   inviteRoute,
+  orgInviteRoute,
   verifyDossierFormRoute,
   verifyDossierRoute,
   termsRoute,
@@ -252,6 +273,7 @@ const routeTree = rootRoute.addChildren([
     renovationRoute,
     inspectionRoute,
     professionalRoute,
+    portfolioRoute,
     connectRoute,
     notificationsRoute,
     transferRoute,

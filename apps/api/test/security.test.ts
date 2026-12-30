@@ -25,6 +25,8 @@ const PUBLIC = new Set([
   'POST /api/auth/forgot-password',
   'POST /api/auth/reset-password',
   'GET /api/invites/preview',
+  // Prévia do convite da equipe da administradora: só com o token (organizations.test).
+  'GET /api/organization-invites/preview',
   // Recusar pelo link do e-mail, com ou sem conta: só com o token (sharing.test).
   'POST /api/invites/decline',
   'GET /api/public/dossiers/:code',
@@ -139,6 +141,10 @@ describe('matriz de autorização', async () => {
       .meeting.id;
     const inviteId = (await owner.post(`/api/properties/${propertyId}/invites`, { email: 'x@exemplo.com', role: 'viewer' })).json()
       .invite.id;
+    const org = (await owner.post('/api/organizations', { name: 'Administradora' })).json().organization;
+    const orgInviteId = (await owner.post(`/api/organizations/${org.id}/invites`, { email: 'y@exemplo.com', role: 'manager' })).json().invite.id;
+    const managementId = (await owner.post(`/api/properties/${buildingId}/administration`, { code: org.connectCode })).json().administration
+      .current.id;
 
     const ids: Record<string, string> = {
       properties: propertyId,
@@ -165,6 +171,9 @@ describe('matriz de autorização', async () => {
       warranties: warrantyId,
       'building-units': unitRowId,
       meetings: meetingId,
+      organizations: org.id,
+      'organization-invites': orgInviteId,
+      'building-managements': managementId,
     };
 
     const stranger = await t.client();

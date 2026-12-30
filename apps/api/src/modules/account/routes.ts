@@ -15,6 +15,7 @@ import { anonymizeUserAudit, audit } from '../../lib/audit';
 import { hashPassword, verifyPassword } from '../../lib/crypto';
 import { passwordChangedMessage } from '../../lib/email-templates';
 import { AppError, errors } from '../../lib/errors';
+import { leaveOrganizationsForDeletion } from '../organizations/service';
 import { currentAuth, requireAuth } from '../../plugins/auth';
 import { toPublicUser } from '../auth/routes';
 import { clearSessionCookie, describeDevice, revokeOtherSessions } from '../auth/sessions';
@@ -149,6 +150,7 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
             `Antes de excluir a conta, transfira ou exclua ${active.length === 1 ? 'o imóvel' : 'os imóveis'} de que você é proprietário: ${names}.`,
           );
         }
+        await leaveOrganizationsForDeletion(tx, user.id, user.email);
         const { trashed, issued } = await accountDeletionTargets(tx, user.id);
 
         // Imóveis na lixeira: exclusão definitiva agora, como a do fim do prazo.

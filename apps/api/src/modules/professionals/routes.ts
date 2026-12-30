@@ -136,13 +136,16 @@ export const professionalRoutes: FastifyPluginAsyncZod = async (app) => {
       const property = await db.transaction(async (tx) => {
         // A mesma trava dos convites: evita passar do limite com cliques simultâneos.
         const [p] = await tx.select().from(properties).where(eq(properties.id, propertyId)).for('update');
-        const current = await tx.select({ userId: propertyMembers.userId }).from(propertyMembers).where(eq(propertyMembers.propertyId, propertyId));
+        const current = await tx
+          .select({ userId: propertyMembers.userId, organizationId: propertyMembers.organizationId })
+          .from(propertyMembers)
+          .where(eq(propertyMembers.propertyId, propertyId));
         if (current.some((m) => m.userId === pro.profile.userId)) {
           throw new AppError('CONFLICT', 'Essa pessoa já tem acesso a este imóvel. Para mudar o papel dela, use a lista de pessoas.', {
             code: 'Já tem acesso.',
           });
         }
-        if (current.length >= MAX_MEMBERS_PER_PROPERTY) {
+        if (current.filter((m) => !m.organizationId).length >= MAX_MEMBERS_PER_PROPERTY) {
           throw errors.forbidden(`Um imóvel pode ter até ${MAX_MEMBERS_PER_PROPERTY} pessoas com acesso.`);
         }
         await tx.insert(propertyMembers).values({ propertyId, userId: pro.profile.userId, role: 'professional' });

@@ -22,6 +22,7 @@ import { errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/format';
 import { healthHistoryQuery, healthQuery } from './queries';
+import { ReportButton } from '@/features/organizations/report-dialog';
 
 const LEVEL_STYLE: Record<HealthLevel, string> = {
   ok: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
@@ -36,7 +37,8 @@ type Tab = 'plano' | 'documentos' | 'vistorias' | 'solicitacoes' | 'assembleias'
  * Saúde do edifício: uma página que junta o que já está no Zelo, área por área, para o síndico
  * saber por onde começar. Não é laudo nem atestado: as regras estão em healthVerdicts.
  */
-export function HealthTab({ buildingId }: { buildingId: string }) {
+/** `report`: o nome do edifício, para quem é da gestão gerar o relatório mensal. */
+export function HealthTab({ buildingId, report }: { buildingId: string; report?: string }) {
   const health = useQuery(healthQuery(buildingId));
   if (health.isPending) {
     return (
@@ -81,6 +83,7 @@ export function HealthTab({ buildingId }: { buildingId: string }) {
                 .join(' · ')}
             </p>
           </div>
+          {report && <ReportButton buildingId={buildingId} buildingName={report} />}
         </div>
         <p className="flex items-start gap-2 border-t border-stone-100 px-5 py-3 text-[13px] text-stone-500 sm:px-6">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />

@@ -68,6 +68,7 @@ import { BuildingTab } from '@/features/buildings/building-tab';
 import { HealthTab } from '@/features/buildings/health-tab';
 import { MeetingsTab } from '@/features/buildings/meetings-tab';
 import { ManagerHandoverCard, UnitsTab } from '@/features/buildings/units-tab';
+import { AdministrationTab } from '@/features/organizations/administration-tab';
 import { ApiError, errorMessage } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/format';
@@ -93,13 +94,15 @@ const TABS = [
   // Só no edifício: as unidades. Só na unidade: o painel do edifício ligado.
   ['unidades', 'Unidades', 'property.view'],
   ['edificio', 'Edifício', 'building.view'],
+  // Só no edifício: a administradora (docs/ADMINISTRADORAS.md).
+  ['administradora', 'Administradora', 'members.view'],
   ['sobre', 'Sobre o imóvel', 'property.view'],
 ] as const satisfies readonly (readonly [string, string, Permission])[];
 
 /** O edifício não tem locação nem painel de edifício; a unidade não tem a lista de unidades. */
 const HIDDEN_FOR: Record<'building' | 'unit', readonly string[]> = {
   building: ['locacao', 'edificio'],
-  unit: ['unidades', 'saude', 'assembleias'],
+  unit: ['unidades', 'saude', 'assembleias', 'administradora'],
 };
 const BUILDING_TAB_LABEL: Record<string, string> = { ambientes: 'Áreas comuns', sobre: 'Sobre o edifício', reformas: 'Obras' };
 
@@ -259,8 +262,11 @@ export function PropertyDetailPage() {
         ))}
       </nav>
 
-      {tab === 'saude' && <HealthTab buildingId={p.id} />}
+      {tab === 'saude' && (
+        <HealthTab buildingId={p.id} report={['owner', 'editor', 'viewer'].includes(p.role) ? p.name : undefined} />
+      )}
       {tab === 'assembleias' && <MeetingsTab buildingId={p.id} canEdit={can(p.role, 'documents.edit')} />}
+      {tab === 'administradora' && <AdministrationTab buildingId={p.id} canManage={can(p.role, 'members.manage')} />}
       {tab === 'plano' && <PlanTab property={p} canEdit={can(p.role, 'plan.edit')} />}
       {tab === 'solicitacoes' && <IssuesTab propertyId={p.id} canEdit={can(p.role, 'issues.edit')} />}
       {tab === 'historico' && <HistoryTab propertyId={p.id} canEdit={can(p.role, 'records.edit')} />}

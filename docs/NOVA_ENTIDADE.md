@@ -7,7 +7,8 @@ para a `main`. Os itens marcados com 🔒 são conferidos automaticamente pelo C
 ## Banco
 
 - 🔒 **De quem é?** Declare a tabela em `TABLE_SCOPE` (`apps/api/test/schema-invariants.test.ts`):
-  `property` (some com o imóvel), `user` (some com a conta) ou `system`.
+  `property` (some com o imóvel), `user` (some com a conta), `organization` (some com a
+  administradora, ver ADMINISTRADORAS.md) ou `system`.
 - 🔒 **Apagar o imóvel apaga a linha?** Toda tabela `property` chega a `properties` por
   chaves estrangeiras `on delete cascade`.
 - 🔒 **Nada trava exclusão.** Chaves para `users` são `cascade` (dado da pessoa) ou
