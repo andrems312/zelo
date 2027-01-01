@@ -122,6 +122,8 @@ Primeira versão implementada; o modelo e as regras estão em [ADMINISTRADORAS.m
 
 ### O que falta para clientes reais
 
+Avaliação integrada, com medição de escala e proposta de evolução: [AVALIACAO_ADMINISTRADORAS.md](AVALIACAO_ADMINISTRADORAS.md).
+
 Em ordem de impacto:
 
 1. **Entrada em escala.** O pré-cadastro com convite ao síndico já existe
