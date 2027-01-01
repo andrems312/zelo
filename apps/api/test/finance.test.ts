@@ -181,11 +181,19 @@ describe('financeiro: contas recorrentes', () => {
 
   it('dia 31 continua dia 31 depois de um mês curto', async () => {
     const { owner, propertyId } = await setup();
-    await addRecurring(owner, propertyId, { firstDueOn: `${year + 1}-01-31`, intervalMonths: 1 });
+    // O próximo dia 31 depois de hoje: o teste não pode depender da data em que roda
+    // (em 1º de janeiro, "31 de janeiro do ano que vem" já saía da previsão de 12 meses).
+    const d = new Date(`${today}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 1);
+    while (new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate() !== 31) d.setUTCMonth(d.getUTCMonth() + 1, 1);
+    const first = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-31`;
+    await addRecurring(owner, propertyId, { firstDueOn: first, intervalMonths: 1 });
     const o = await overview(owner, propertyId);
     const dates = o.forecastItems.filter((i) => i.title === 'Condomínio').map((i) => i.date);
-    if (dates.includes(`${year + 1}-03-31`)) expect(dates).toContain(`${year + 1}-02-28`);
-    expect(dates.filter((d) => d.endsWith('-31')).length).toBeGreaterThan(0);
+    // Em 12 meses sempre há um mês curto seguido de um mês de 31 dias: o 31 volta depois do encurtado.
+    const shortened = dates.findIndex((x) => /-(28|29|30)$/.test(x));
+    expect(shortened).toBeGreaterThan(-1);
+    expect(dates.slice(shortened + 1).some((x) => x.endsWith('-31'))).toBe(true);
   });
 
   it('recusa fim antes do começo', async () => {
